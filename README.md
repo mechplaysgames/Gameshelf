@@ -20,6 +20,16 @@ That's it. Gameshelf opens and appears in your app menu, with no accounts or set
 
 Click **＋ Add game** to add anything else: an `.exe`, an AppImage, a ROM, or any command.
 
+## Highlights
+- **Game Mode:** ⚙ Settings → Game Mode adds your non-Steam games, with their artwork, to Steam, so they show up in Bazzite's Game Mode and Big Picture. 🎮 couch mode gives you a fullscreen interface you can drive with a controller. LB and RB switch shelves, X picks a random game, and Start toggles couch mode.
+- **One card per game:** if you have a recomp or PC port *and* the original ROM, you see the recomp. The original is listed under **Versions**, and so are copies you own on more than one store.
+- **The best Proton for each Windows game:** Gameshelf applies umu's per-game fixes. If a game crashes at startup, it tries the next Proton version, then remembers the one that works.
+- **Performance options for each game:** MangoHud, GameMode, Gamescope with FSR upscaling, HDR and an FPS limit, all in ✎ Edit → Launch.
+- **Recomp updates:** for games that come from GitHub projects, Gameshelf shows **UPDATE** when a new release is out and installs it in one click. It backs up the old version first.
+- **Save backups:** Gameshelf backs up a game's saves before every launch using [Ludusavi](https://github.com/mtkennerly/ludusavi), which you can install in one click from ⚙ Settings → Saves. Backups go to `~/Games/Save Backups`.
+- **Organizing:** mark games as Playing, Backlog, Beaten or Dropped, add them to your own collections, and press 🎲 when you can't decide what to play.
+- **Playtime:** tracked for every game, including ones you start from Steam, Heroic or Lutris directly.
+
 ## Covers and info
 These come from Steam's store, libretro's box-art collection (for ROMs) and Wikipedia, with no account needed. If something matches the wrong game, open it and choose **✎ Edit → Artwork → Find the right game on Steam**, or set your own image. For better art on games that aren't on Steam, add a free SteamGridDB key in **⚙ Settings → Artwork**.
 

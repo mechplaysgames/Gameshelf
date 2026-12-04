@@ -88,11 +88,25 @@ label.f{display:block;margin:0 0 14px}label.f>span{display:block;color:var(--mut
 .covers div{cursor:pointer;border-radius:9px;overflow:hidden;border:2px solid transparent;aspect-ratio:2/3;background:var(--panel2);position:relative}
 .covers div:hover{border-color:var(--accent)}.covers img{width:100%;height:100%;object-fit:cover}
 .covers small{position:absolute;left:0;right:0;bottom:0;background:#000b;font-size:11px;padding:3px 5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin:-4px 0 16px}
+.tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin:-4px 0 16px;overflow-x:auto}.tab{white-space:nowrap}
 .tab{padding:8px 12px;border-bottom:2px solid transparent;color:var(--mute);cursor:pointer}.tab.on{color:var(--text);border-color:var(--accent)}
 .flist .frow{display:grid;grid-template-columns:1fr 150px 160px 34px;gap:8px;margin-bottom:8px}
 .toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%) translateY(30px);background:#1d2330;border:1px solid var(--line);padding:11px 18px;border-radius:11px;opacity:0;transition:.25s;z-index:50;box-shadow:0 10px 30px #000a;max-width:80vw}
 .toast.show{opacity:1;transform:translateX(-50%)}.toast.err{border-color:#ff5d5d;color:#ffd0d0}
+.chips{display:flex;gap:6px;flex-wrap:wrap;align-items:center}.chipx{background:#ffffff12;border:1px solid #ffffff1f;border-radius:20px;padding:3px 6px 3px 10px;font-size:12.5px;display:inline-flex;gap:5px;align-items:center}
+.chipx button{background:none;border:none;color:var(--mute);padding:0 3px}.chipx button:hover{color:#fff}
+.card .vbadge{position:absolute;left:7px;bottom:7px;font-size:10.5px;font-weight:700;padding:2px 7px;border-radius:20px;background:#0009;color:#dfe4ee}
+.card .ubadge{position:absolute;right:7px;top:30px;font-size:10.5px;font-weight:800;padding:2px 7px;border-radius:20px;background:var(--ok);color:#06210f}
+.sec{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:12px 16px;margin-bottom:14px}
+.sec h5{margin:0 0 8px;font-size:12px;letter-spacing:.8px;text-transform:uppercase;color:var(--mute)}
+.ver{display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-top:1px solid var(--line)}.ver:first-of-type{border:none}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:6px 14px}
+body.couch .app{grid-template-columns:1fr}body.couch .side{display:none}body.couch .detail{left:0}
+body.couch .grid{--card:220px!important;gap:30px 24px;padding:24px 48px}body.couch .bar{padding:24px 48px 0}body.couch .bar h2{font-size:30px}
+body.couch .card:focus .poster{box-shadow:0 0 0 4px var(--accent),0 20px 40px #000c;transform:scale(1.06)}
+body.couch .cname{font-size:16px}body.couch #size,body.couch #sort{display:none}
+.couchnav{display:none;gap:8px;padding:10px 48px 0;overflow:auto}body.couch .couchnav{display:flex}
+.couchnav span{padding:8px 16px;border-radius:30px;background:var(--panel2);white-space:nowrap;color:#c9cfdb}.couchnav span.on{background:var(--accent);color:#1a0d06;font-weight:700}
 ::-webkit-scrollbar{width:10px;height:10px}::-webkit-scrollbar-thumb{background:#262c3a;border-radius:10px;border:2px solid var(--bg)}
 @media (max-width:860px){.app{grid-template-columns:1fr}.side{display:none}.detail{left:0}.dbody{grid-template-columns:1fr}.brand{width:auto}}
 </style></head>
@@ -108,12 +122,15 @@ label.f{display:block;margin:0 0 14px}label.f>span{display:block;color:var(--mut
     <input type="range" id="size" min="120" max="240" value="158" title="Cover size" style="width:90px;accent-color:var(--accent)">
     <div class="tb">
       <span class="status" id="status"><span class="dot"></span><span>Ready</span></span>
+      <button class="btn" onclick="randomPick()" title="What should I play?">🎲</button>
+      <button class="btn" onclick="toggleCouch()" title="Couch mode (controller, fullscreen)">🎮</button>
       <button class="btn" onclick="openAdd()">＋ Add game</button>
       <button class="btn ghost" onclick="openSettings()" title="Settings">⚙</button>
     </div>
   </div>
   <aside class="side" id="side"></aside>
   <main class="main" id="main">
+    <div class="couchnav" id="couchnav"></div>
     <div class="bar"><h2 id="vtitle">All games</h2><span class="count" id="vcount"></span></div>
     <div class="grid" id="grid"></div>
   </main>
@@ -134,9 +151,12 @@ const fmtTime=m=>!m?"Never":m<60?`${m} min`:`${(m/60).toFixed(m<600?1:0)} hrs`;
 const ago=t=>{if(!t)return"Never";const d=(Date.now()/1000-t);if(d<3600)return"Just now";if(d<86400)return Math.floor(d/3600)+"h ago";if(d<86400*30)return Math.floor(d/86400)+"d ago";return new Date(t*1000).toLocaleDateString()};
 
 /* ---------- data ---------- */
-async function load(){S.games=await api("/api/games");S.settings=S.settings||await api("/api/settings");S.showOff=!!S.settings.show_uninstalled;renderSide();renderGrid()}
+async function load(){S.tools=S.tools||await api("/api/tools").catch(()=>({}));S.games=await api("/api/games");S.settings=S.settings||await api("/api/settings");S.showOff=!!S.settings.show_uninstalled;renderSide();renderGrid();renderCouchNav()}
+const STATUSES=[["playing","▶ Playing"],["backlog","☰ Backlog"],["beaten","✔ Beaten"],["dropped","✕ Dropped"]];
 function inView(g){const v=S.view;
   if(g.hidden&&v.kind!=="hidden")return false; if(v.kind==="hidden")return!!g.hidden;
+  if(!g.primary&&!["store","platform","uninstalled"].includes(v.kind))return false;
+  if(v.kind==="status")return g.status===v.val; if(v.kind==="coll")return(g.collections||[]).includes(v.val);
   if(!g.installed&&!S.showOff&&v.kind!=="uninstalled")return false;
   if(v.kind==="fav")return!!g.favorite; if(v.kind==="recent")return!!g.last_played;
   if(v.kind==="store")return g.store===v.val; if(v.kind==="platform")return g.platform===v.val;
@@ -150,7 +170,9 @@ function renderSide(){const live=S.games.filter(g=>!g.hidden&&(g.installed||S.sh
   const cnt=(f)=>live.filter(f).length, by=k=>{const m={};live.forEach(g=>m[g[k]]=(m[g[k]]||0)+1);return Object.entries(m).sort((a,b)=>b[1]-a[1])};
   const nav=(kind,val,label,n)=>`<div class="nav ${S.view.kind===kind&&S.view.val===val?"on":""}" onclick='setView(${JSON.stringify({kind,val,label})})'><span>${esc(label)}</span><small>${n}</small></div>`;
   const off=S.games.filter(g=>!g.installed&&!g.hidden).length, hid=S.games.filter(g=>g.hidden).length;
-  $("#side").innerHTML=`<h4>Library</h4>${nav("all",undefined,"All games",live.length)}${nav("fav",undefined,"★ Favorites",cnt(g=>g.favorite))}${nav("recent",undefined,"Recently played",cnt(g=>g.last_played))}
+  $("#side").innerHTML=`<h4>Library</h4>${nav("all",undefined,"All games",cnt(g=>g.primary))}${nav("fav",undefined,"★ Favorites",cnt(g=>g.primary&&g.favorite))}${nav("recent",undefined,"Recently played",cnt(g=>g.primary&&g.last_played))}
+   ${STATUSES.map(([k,l])=>cnt(g=>g.primary&&g.status===k)?nav("status",k,l,cnt(g=>g.primary&&g.status===k)):"").join("")}
+   ${(()=>{const m={};live.forEach(g=>(g.collections||[]).forEach(c=>m[c]=(m[c]||0)+1));const e=Object.entries(m).sort();return e.length?`<h4>Collections</h4>${e.map(([k,n])=>nav("coll",k,k,n)).join("")}`:""})()}
    <h4>Stores & launchers</h4>${by("store").map(([k,n])=>nav("store",k,k,n)).join("")}
    <h4>Platforms</h4>${by("platform").map(([k,n])=>nav("platform",k,k,n)).join("")}
    <h4>More</h4>${off?nav("uninstalled",undefined,"Not installed",off):""}${hid?nav("hidden",undefined,"Hidden",hid):""}
@@ -165,6 +187,7 @@ function phEl(t){const d=document.createElement("div");d.className="ph";d.style.
 function renderGrid(){const list=visible();$("#vcount").textContent=`${list.length} game${list.length==1?"":"s"}`;
   $("#grid").innerHTML=list.length?list.map((g,i)=>`<div class="card ${g.installed?"":"off"}" tabindex="0" data-id="${esc(g.id)}" data-i="${i}" onclick="openGame(this.dataset.id)" onkeydown="cardKey(event,this)">
    <div class="poster">${poster(g)}<div class="badges"><span class="chip">${esc(g.store)}</span>${g.favorite?'<span class="chip star">★</span>':""}</div>
+   ${g.versions>1&&g.primary?`<span class="vbadge">${g.versions} versions</span>`:""}${g.update_available?'<span class="ubadge">UPDATE</span>':""}
    ${g.installed?`<button class="play-mini" title="Play" onclick="event.stopPropagation();play('${esc(g.id)}')">▶</button>`:""}</div>
    <div class="cname">${esc(g.title)}</div><div class="csub">${g.installed?(g.last_played?ago(g.last_played):esc(g.platform)):"Not installed"}</div></div>`).join("")
    :`<div class="empty">${S.games.length?"Nothing here.":"Looking for your games…"}</div>`}
@@ -183,7 +206,7 @@ async function openGame(id){const g=await api("/api/game?id="+encodeURIComponent
      <button class="btn" onclick="refreshMeta()">↻ Refresh info</button>
      <button class="btn ghost" onclick="${g.source==="manual"?"removeGame()":`flag('hidden',${g.hidden?0:1})`}">${g.source==="manual"?"Remove":g.hidden?"Unhide":"Hide"}</button></div>
    </div></div></div>
-   <div class="dbody"><div>${g.description?`<p>${esc(g.description)}</p>`:`<p style="color:var(--mute)">${g.meta==="pending"?"Looking up info for this game…":"No description yet. Use ✎ Edit to add one, or ↻ Refresh info to search again."}</p>`}</div>
+   <div class="dbody"><div>${detailExtras(g)}${g.description?`<p>${esc(g.description)}</p>`:`<p style="color:var(--mute)">${g.meta==="pending"?"Looking up info for this game…":"No description yet. Use ✎ Edit to add one, or ↻ Refresh info to search again."}</p>`}</div>
    <div class="facts">${[["Played",fmtTime(g.playtime)],["Last played",ago(g.last_played)],["Developer",g.developer],["Publisher",g.publisher],["Released",g.release],["Source",g.store],["Proton",(g.launch&&g.launch.type==="file"&&/\.exe$/i.test(g.launch.file||""))?(g.proton?"Pinned by you":g.proton_auto&&g.proton_auto.good?"Auto · found a working version":"Auto"):null],
      ["Location",g.path]].filter(x=>x[1]).map(([a,b])=>`<div class="fact"><span>${a}</span><span>${esc(b)}</span></div>`).join("")}</div></div>`;
   d.classList.add("show");d.scrollTop=0;history.pushState({g:id},"")}
@@ -195,6 +218,44 @@ async function refreshMeta(){await api("/api/game/refresh",{id:S.cur.id});toast(
 async function removeGame(){if(!confirm("Remove this game from Gameshelf? (Your files aren't touched.)"))return;await api("/api/game/delete",{id:S.cur.id});closeDetail();load()}
 function pollCur(n=0){const id=S.cur&&S.cur.id;if(!id||n>20)return;setTimeout(async()=>{const g=await api("/api/game?id="+encodeURIComponent(id));if(g.meta==="pending")return pollCur(n+1);await load();if(S.cur&&S.cur.id===id)openGame(id)},2500)}
 
+function detailExtras(g){
+  const vers=(g.versions||[]).length>1?`<div class="sec"><h5>Versions</h5>${g.versions.map(v=>`<div class="ver"><span>${esc(v.label)}${v.id===g.id?' <small style="color:var(--mute)">· showing</small>':""}</span><span class="row">${v.id!==g.id?`<button class="btn sm" onclick="openGame('${esc(v.id)}')">Details</button>`:""}${v.installed?`<button class="btn sm primary" onclick="play('${esc(v.id)}')">▶ Play</button>`:""}</span></div>`).join("")}</div>`:"";
+  const st=`<div class="sec"><h5>Status & collections</h5><div class="row" style="flex-wrap:wrap"><select class="btn sm" onchange="setMeta({status:this.value})"><option value="">No status</option>${STATUSES.map(([k,l])=>`<option value="${k}" ${g.status===k?"selected":""}>${l}</option>`).join("")}</select>
+    <div class="chips">${(g.collections||[]).map((c,i)=>`<span class="chipx">${esc(c)}<button onclick="dropColl(${i})">✕</button></span>`).join("")}
+    <input class="in" style="width:170px;padding:5px 9px" list="colls" placeholder="+ Add to collection" onkeydown="if(event.key==='Enter'&&this.value.trim()){setMeta({collections:[...(S.cur.collections||[]),this.value.trim()]})}"></div></div>
+    <datalist id="colls">${[...new Set(S.games.flatMap(x=>x.collections||[]))].map(c=>`<option value="${esc(c)}">`).join("")}</datalist></div>`;
+  const upd=g.gh_repo?`<div class="sec"><h5>Updates · ${esc(g.gh_repo)}</h5><div class="row"><span style="flex:1">${g.gh_latest?(g.gh_latest!==g.gh_tag?`<b style="color:var(--ok)">${esc(g.gh_latest)} is available</b>${g.gh_tag?` (you have ${esc(g.gh_tag)})`:""}`:`Up to date (${esc(g.gh_tag)})`):"Not checked yet"}</span>
+    <button class="btn sm" onclick="projCheck()">Check</button>${g.gh_latest&&g.gh_latest!==g.gh_tag?'<button class="btn sm primary" onclick="projInstall()">Update now</button>':""}</div></div>`:"";
+  const saves=g.source!=="rom"?`<div class="sec"><h5>Saves</h5><div class="row"><span style="flex:1;color:var(--mute)">${S.tools&&S.tools.ludusavi?(g.backup!==false?"Backed up automatically before each launch":"Automatic backups off for this game"):"Install Ludusavi in ⚙ Settings → Saves to back up saves"}</span>
+    ${S.tools&&S.tools.ludusavi?`<button class="btn sm" onclick="backup(false)">Back up now</button><button class="btn sm" onclick="backup(true)">Restore</button>`:""}</div></div>`:"";
+  return vers+upd+st+saves}
+function dropColl(i){const c=[...(S.cur.collections||[])];c.splice(i,1);setMeta({collections:c})}
+async function setMeta(b){try{await api("/api/game/meta",{id:S.cur.id,...b});await load();openGame(S.cur.id)}catch(e){toast(e.message,1)}}
+async function projCheck(){toast("Checking for updates…");try{const r=await api("/api/game/project",{id:S.cur.id});toast(r.repo?(r.update?`${r.latest} is available`:`Up to date (${r.latest||"no releases"})`):"No GitHub project set — add one in ✎ Edit → Launch");openGame(S.cur.id)}catch(e){toast(e.message,1)}}
+async function projInstall(){if(!confirm("Download and install the update? The current version is backed up first."))return;toast("Updating… this can take a minute");try{const r=await api("/api/game/project",{id:S.cur.id,install:true});toast(r.message);await load();openGame(S.cur.id)}catch(e){toast(e.message,1)}}
+async function backup(restore){if(restore&&!confirm("Restore the last backup? This overwrites your current saves for this game."))return;toast(restore?"Restoring…":"Backing up…");try{const r=await api("/api/game/backup",{id:S.cur.id,restore});toast(r.message)}catch(e){toast(e.message,1)}}
+function randomPick(){const pool=S.games.filter(g=>g.primary&&g.installed&&!g.hidden);const back=pool.filter(g=>g.status==="backlog");
+  const src=back.length?back:pool;if(!src.length)return toast("No installed games yet");const g=src[Math.floor(Math.random()*src.length)];
+  modal(`<header><h3>🎲 How about…</h3><button class="btn ghost" onclick="closeModal()">✕</button></header><div class="body" style="display:flex;gap:20px;align-items:center">
+   <div style="width:160px;flex:none" class="poster">${poster(g)}</div><div><h2 style="margin:0 0 6px">${esc(g.title)}</h2><p style="color:var(--mute);margin:0 0 14px">${esc(g.store)} · ${esc(g.platform)}${g.playtime?` · ${fmtTime(g.playtime)} played`:" · never played"}</p>
+   <p class="hint">${back.length?"Picked from your backlog.":"Picked from all installed games. Mark games as Backlog to pick from those."}</p></div></div>
+   <footer><button class="btn" onclick="randomPick()">🎲 Another</button><button class="btn" onclick="closeModal();openGame('${esc(g.id)}')">Details</button><button class="btn primary" onclick="closeModal();play('${esc(g.id)}')">▶ Play</button></footer>`)}
+function perfBlock(g){const p=g.perf||{},t=S.tools||{},d=(S.settings&&S.settings.perf_defaults)||{};const on=k=>(p[k]!==undefined?p[k]:d[k])?"checked":"";
+  const cb=(k,l,ok)=>`<label class="toggle" style="padding:4px 0;${ok?"":"opacity:.45"}"><input type="checkbox" id="pf_${k}" ${on(k)} ${ok?"":"disabled"}> ${l}</label>`;
+  return `<div class="sec"><h5>Performance</h5><div class="grid2">${cb("mangohud","MangoHud (FPS overlay)",t.mangohud)}${cb("gamemode","GameMode (CPU boost)",t.gamemode)}${cb("gamescope","Gamescope (fullscreen wrapper)",t.gamescope)}${cb("fsr","FSR upscaling (needs Gamescope)",t.gamescope)}${cb("hdr","HDR",true)}</div>
+   <div class="row" style="margin-top:8px"><label class="f" style="flex:1;margin:0"><span>FPS limit</span><input class="in" id="pf_fps" type="number" min="0" placeholder="Off" value="${p.fps_cap||""}"></label>
+   <label class="f" style="flex:1;margin:0"><span>Output size (Gamescope)</span><input class="in" id="pf_res" placeholder="e.g. 2560x1440" value="${p.width?p.width+"x"+p.height:""}"></label>
+   <label class="f" style="flex:1;margin:0"><span>Render size (for FSR)</span><input class="in" id="pf_rres" placeholder="e.g. 1920x1080" value="${p.render_width?p.render_width+"x"+p.render_height:""}"></label></div></div>`}
+function readPerf(){if(!$("#pf_mangohud"))return null;const r=x=>{const m=(x||"").match(/(\d+)\s*[x×]\s*(\d+)/);return m?[+m[1],+m[2]]:[null,null]};const [w,h]=r($("#pf_res").value),[rw,rh]=r($("#pf_rres").value);
+  return {mangohud:$("#pf_mangohud").checked,gamemode:$("#pf_gamemode").checked,gamescope:$("#pf_gamescope").checked,fsr:$("#pf_fsr").checked,hdr:$("#pf_hdr").checked,fps_cap:+$("#pf_fps").value||null,width:w,height:h,render_width:rw,render_height:rh}}
+/* ---------- couch mode ---------- */
+function couchViews(){const v=[{kind:"all",label:"All games"},{kind:"recent",label:"Recently played"},{kind:"fav",label:"★ Favorites"}];
+  STATUSES.forEach(([k,l])=>{if(S.games.some(g=>g.status===k))v.push({kind:"status",val:k,label:l})});
+  [...new Set(S.games.filter(g=>g.installed&&!g.hidden).map(g=>g.platform))].sort().forEach(p=>v.push({kind:"platform",val:p,label:p}));return v}
+function renderCouchNav(){if(!document.body.classList.contains("couch"))return;const v=couchViews();$("#couchnav").innerHTML=v.map(x=>`<span class="${S.view.kind===x.kind&&S.view.val===x.val?"on":""}">${esc(x.label)}</span>`).join("")}
+function couchStep(d){const v=couchViews();let i=v.findIndex(x=>x.kind===S.view.kind&&x.val===S.view.val);i=(i+d+v.length)%v.length;setView(v[i]);renderCouchNav();setTimeout(()=>focusCard(0),50)}
+function toggleCouch(on){on=on===undefined?!document.body.classList.contains("couch"):on;document.body.classList.toggle("couch",on);
+  if(on){document.documentElement.requestFullscreen&&document.documentElement.requestFullscreen().catch(()=>{});renderCouchNav();setTimeout(()=>focusCard(0),100)}else if(document.fullscreenElement)document.exitFullscreen()}
 /* ---------- modals ---------- */
 function modal(html){$("#sheet").innerHTML=html;$("#modal").classList.add("show");setTimeout(()=>{const f=$("#sheet input,#sheet textarea");f&&f.focus()},50)}
 function closeModal(){$("#modal").classList.remove("show")}
@@ -227,6 +288,8 @@ async function openEdit(){if(!S.protons)S.protons=await api("/api/protons").catc
   ${(g.candidates||[]).length>1?`<label class="f"><span>Program to start</span><select class="in" id="e_cand"><option value="">Keep current</option>${g.candidates.map(c=>`<option ${c===L.file?"selected":""} value="${esc(c)}">${esc(c.split("/").slice(-2).join("/"))}</option>`).join("")}</select></label>`:""}
   <label class="f"><span>${(g.candidates||[]).length>1?"…or another file":"Game file"}</span><div class="row"><input class="in" id="e_file" value="${isFile&&!(g.candidates||[]).includes(L.file)?esc(L.file):""}" placeholder="${isFile?esc(L.file):"Choose a file"}"><button class="btn" onclick="pick('file','#e_file')">Browse…</button></div></label>
   <label class="f"><span>…or a full command</span><input class="in" id="e_cmd" value="${L.type==="command"?esc(L.command):""}"></label>
+  ${["file","rom","command"].includes(L.type)?perfBlock(g):`<p class="hint">Performance options for ${esc(g.store)} games are set in ${esc(g.store)} itself.</p>`}
+  ${g.source==="folder"?`<label class="f"><span>GitHub project (owner/repo) — for one-click updates</span><input class="in" id="e_repo" value="${esc(g.gh_repo||"")}" placeholder="e.g. someone/game-recomp"></label>`:""}
   <label class="f"><span>Extra launch options</span><input class="in" id="e_args" value="${esc(g.args||"")}" placeholder="e.g. -windowed -skipintro"></label>
   ${isFile&&/\.exe$/i.test(L.file||"")?`<label class="f"><span>Proton version</span><select class="in" id="e_proton"><option value="">Automatic — pick the best one for this game (recommended)</option>${(S.protons||[]).map(p=>`<option value="${esc(p.value)}" ${g.proton===p.value?"selected":""}>${esc(p.name)}</option>`).join("")}</select></label>
   <p class="hint">${g.proton_auto&&g.proton_auto.good?`Automatic has found that <b>${esc(((S.protons||[]).find(p=>p.value===g.proton_auto.good)||{name:g.proton_auto.good}).name)}</b> works for this game. <a href="#" style="color:var(--accent2)" onclick="event.preventDefault();resetProton()">Start over</a>`:"Automatic applies this game's known fixes and, if it crashes at startup, tries the next Proton version on the next launch."}</p>`:""}
@@ -240,8 +303,10 @@ async function saveEdit(){const g=S.cur,v=id=>{const e=$(id);return e?e.value.tr
  if(v("#e_title")!==g.title)b.title=v("#e_title");if(v("#e_desc")!==(g.description||""))b.description=v("#e_desc");
  if(v("#e_dev")!==(g.developer||""))b.developer=v("#e_dev");if(v("#e_rel")!==(g.release||""))b.release=v("#e_rel");if(v("#e_gen")!==(g.genres||""))b.genres=v("#e_gen");
  if(v("#e_cover"))b.cover=v("#e_cover");if(v("#e_hero"))b.hero=v("#e_hero");
- if(v("#e_file"))b.launch_file=v("#e_file");else if(v("#e_cand"))b.launch_file=v("#e_cand");
+ const curFile=(g.launch||{}).file;
+ if(v("#e_file")&&v("#e_file")!==curFile)b.launch_file=v("#e_file");else if(v("#e_cand")&&v("#e_cand")!==curFile)b.launch_file=v("#e_cand");
  if(v("#e_cmd"))b.launch_command=v("#e_cmd");b.args=v("#e_args")||"";if($("#e_prefix"))b.prefix=v("#e_prefix");if($("#e_proton"))b.proton=$("#e_proton").value;
+ const perf=readPerf(),repo=$("#e_repo")?$("#e_repo").value.trim():undefined;if(perf||repo!==undefined){try{await api("/api/game/meta",{id:g.id,...(perf?{perf}:{}),...(repo!==undefined?{gh_repo:repo}:{})})}catch(e){}}
  try{await api("/api/game/update",b);closeModal();toast("Saved");await load();openGame(g.id)}catch(e){toast(e.message,1)}}
 
 /* ---------- settings ---------- */
@@ -251,7 +316,7 @@ const frows=()=>S.settings.folders.map((f,i)=>`<div class="frow"><input class="i
 async function openSettings(){S.settings=await api("/api/settings");const s=S.settings;const P=s.platforms;
  const det=s.detected;
  modal(`<header><h3>Settings</h3><button class="btn ghost" onclick="closeModal()">✕</button></header><div class="body">
- <div class="tabs">${["Sources","Game folders","Emulators","Windows games","Artwork","Updates"].map((t,i)=>`<div class="tab ${i?"":"on"}" onclick="etab(${i})">${t}</div>`).join("")}</div>
+ <div class="tabs">${["Sources","Game folders","Emulators","Windows games","Artwork","Game Mode","Saves","Updates"].map((t,i)=>`<div class="tab ${i?"":"on"}" onclick="etab(${i})">${t}</div>`).join("")}</div>
  <div class="etab">${[["steam","Steam",det.steam],["heroic","Heroic (Epic, GOG, Amazon)",det.heroic],["lutris","Lutris",det.lutris],["folders","Game & ROM folders",s.folders.map(f=>f.path)]].map(([k,n,d])=>
    `<label class="toggle" style="padding-left:0"><input type="checkbox" id="src_${k}" ${s.sources[k]?"checked":""}> <b>${n}</b> <span style="color:var(--mute)">— ${d&&d.length?"found":"not found"}</span></label>`).join("")}
    <p class="hint" style="margin-top:10px">Gameshelf checks for new games every 15 minutes and whenever you click Rescan.</p><button class="btn" onclick="rescan()">↻ Rescan now</button></div>
@@ -265,6 +330,18 @@ async function openSettings(){S.settings=await api("/api/settings");const s=S.se
    <p class="hint">umu-run: ${det.umu?esc(det.umu):"<b>not found</b> — Windows games need it (Bazzite includes it)"}</p></div>
  <div class="etab" style="display:none"><p class="hint" style="margin:0 0 12px">Covers and info come from Steam, the libretro box-art project and Wikipedia — no account needed. For even better artwork on games that aren't on Steam, add a free SteamGridDB key (steamgriddb.com → Preferences → API).</p>
    <label class="f"><span>SteamGridDB API key (optional)</span><input class="in" id="s_sgdb" value="${esc(s.steamgriddb_key)}"></label></div>
+ <div class="etab" style="display:none"><p class="hint" style="margin:0 0 12px">Adds your non-Steam games to Steam with their artwork, so they show up in Bazzite's Game Mode and Big Picture. They launch through Gameshelf, so Proton choice, performance options and save backups all still apply.</p>
+   <label class="toggle" style="padding-left:0"><input type="checkbox" id="ss_en" ${s.steam_sync&&s.steam_sync.enabled?"checked":""}> Keep Steam updated automatically (after each scan)</label>
+   <p class="hint" style="margin:10px 0 4px">Include games from:</p><div class="grid2">${[["folder","Your game folders & recomps"],["rom","Emulated games (ROMs)"],["heroic","Heroic (Epic/GOG/Amazon)"],["lutris","Lutris"],["manual","Games you added"]].map(([k,l])=>`<label class="toggle" style="padding:3px 0"><input type="checkbox" class="ss_src" value="${k}" ${(s.steam_sync&&s.steam_sync.sources||[]).includes(k)?"checked":""}> ${l}</label>`).join("")}</div>
+   <label class="toggle" style="padding-left:0"><input type="checkbox" id="ss_gs" ${!s.steam_sync||s.steam_sync.add_gameshelf!==false?"checked":""}> Also add Gameshelf itself (opens in couch mode)</label>
+   <p class="hint">Close Steam before syncing (Steam menu → Exit); it reads the list when it starts again.</p><button class="btn primary" onclick="syncSteam(this)">Sync to Steam now</button></div>
+ <div class="etab" style="display:none"><p class="hint" style="margin:0 0 12px">Save backups use <b>Ludusavi</b>, which knows where thousands of games keep their saves (including inside Proton prefixes). Backups go to <code>~/Games/Save Backups</code>.</p>
+   <p>Ludusavi: ${S.tools&&S.tools.ludusavi?'<b style="color:var(--ok)">installed</b>':'<b>not installed</b> <button class="btn sm primary" onclick="installLudusavi(this)">Install (Flatpak, ~10 MB)</button>'}</p>
+   <label class="toggle" style="padding-left:0"><input type="checkbox" id="s_bk" ${s.backup_before_launch!==false?"checked":""}> Back up a game's saves every time I launch it</label>
+   <button class="btn" onclick="api('/api/backups/open',{})">Open backups folder</button>
+   <h5 style="margin:22px 0 8px;color:var(--mute);letter-spacing:.8px;text-transform:uppercase;font-size:12px">Default performance options</h5>
+   <label class="toggle" style="padding-left:0"><input type="checkbox" id="pd_mh" ${s.perf_defaults&&s.perf_defaults.mangohud?"checked":""}> MangoHud on for every game</label>
+   <label class="toggle" style="padding-left:0"><input type="checkbox" id="pd_gm" ${!s.perf_defaults||s.perf_defaults.gamemode!==false?"checked":""}> GameMode on for every game</label></div>
  <div class="etab" style="display:none"><p style="margin-top:0">You're on <b>Gameshelf ${esc(S.version||"")}</b>.</p>
    <label class="toggle" style="padding-left:0"><input type="checkbox" id="s_auto" ${s.auto_update!==false?"checked":""}> Install updates automatically</label>
    <p class="hint" style="margin-top:6px">Gameshelf checks for a new version when it starts and every 6 hours, installs it quietly, and restarts itself (never while a game you launched from here is running).</p>
@@ -277,8 +354,13 @@ async function fdetect(){const r=await api("/api/settings/detect",{});S.settings
 function redrawFolders(){$("#flist").innerHTML=frows()}
 async function saveSettings(){const s=S.settings;const em={};document.querySelectorAll("[data-emu]").forEach(e=>em[e.dataset.emu]=e.value.trim());
  const body={sources:{steam:$("#src_steam").checked,heroic:$("#src_heroic").checked,lutris:$("#src_lutris").checked,folders:$("#src_folders").checked},
-  folders:s.folders,emulators:em,auto_update:$("#s_auto").checked,proton:$("#s_proton").value.trim()||"GE-Proton",wineprefix:$("#s_prefix").value.trim(),steamgriddb_key:$("#s_sgdb").value.trim()};
+  folders:s.folders,emulators:em,auto_update:$("#s_auto").checked,backup_before_launch:$("#s_bk").checked,
+  perf_defaults:{mangohud:$("#pd_mh").checked,gamemode:$("#pd_gm").checked},
+  steam_sync:{enabled:$("#ss_en").checked,sources:[...document.querySelectorAll(".ss_src:checked")].map(x=>x.value),add_gameshelf:$("#ss_gs").checked},proton:$("#s_proton").value.trim()||"GE-Proton",wineprefix:$("#s_prefix").value.trim(),steamgriddb_key:$("#s_sgdb").value.trim()};
  await api("/api/settings",body);closeModal();toast("Saved — rescanning…");setTimeout(load,2500)}
+async function syncSteam(btn){btn.disabled=true;try{await api("/api/settings",{steam_sync:{enabled:$("#ss_en").checked,sources:[...document.querySelectorAll(".ss_src:checked")].map(x=>x.value),add_gameshelf:$("#ss_gs").checked}});
+  const r=await api("/api/steam/sync",{});toast(`Added ${r.games} games to Steam — start Steam (or Game Mode) to see them`)}catch(e){toast(e.message,1)}btn.disabled=false}
+async function installLudusavi(btn){btn.disabled=true;btn.textContent="Installing…";try{await api("/api/ludusavi/install",{});toast("Installing Ludusavi — this takes a minute");setTimeout(async()=>{S.tools=await api("/api/tools");toast(S.tools.ludusavi?"Ludusavi installed ✓":"Still installing… reopen Settings in a minute")},45000)}catch(e){toast(e.message,1)}}
 async function rescan(){await api("/api/rescan",{});toast("Rescanning your games…");setTimeout(load,3000)}
 
 async function checkUpdate(btn){btn.disabled=true;$("#upd_msg").textContent=" Checking…";
@@ -303,9 +385,11 @@ document.addEventListener("keydown",e=>{if(e.key==="/"&&document.activeElement.t
   if(e.key==="Escape"){if($("#modal").classList.contains("show"))closeModal();else if($("#detail").classList.contains("show"))closeDetail();else{$("#q").value="";S.q="";renderGrid()}}
   if(e.key==="Enter"&&$("#detail").classList.contains("show")&&!$("#modal").classList.contains("show")&&S.cur&&document.activeElement===document.body)play(S.cur.id)});
 let padPrev={};function pad(){const p=[...(navigator.getGamepads?navigator.getGamepads():[])].find(Boolean);
-  if(p){const b=i=>p.buttons[i]&&p.buttons[i].pressed, ax=p.axes||[];const st={a:b(0),b:b(1),y:b(3),up:b(12)||ax[1]<-.6,down:b(13)||ax[1]>.6,left:b(14)||ax[0]<-.6,right:b(15)||ax[0]>.6};
+  if(p){const b=i=>p.buttons[i]&&p.buttons[i].pressed, ax=p.axes||[];const st={a:b(0),b:b(1),x:b(2),y:b(3),lb:b(4),rb:b(5),start:b(9),up:b(12)||ax[1]<-.6,down:b(13)||ax[1]>.6,left:b(14)||ax[0]<-.6,right:b(15)||ax[0]>.6};
    const hit=k=>st[k]&&!padPrev[k];const cur=document.activeElement&&document.activeElement.classList.contains("card")?+document.activeElement.dataset.i:-1;
    const det=$("#detail").classList.contains("show");
+   if(hit("lb"))couchStep(-1);if(hit("rb"))couchStep(1);if(hit("start"))toggleCouch();if(hit("x")&&!det)randomPick();
+   if($("#modal").classList.contains("show")){if(hit("b"))closeModal();padPrev=st;return requestAnimationFrame(pad)}
    if(!det){if(hit("right"))focusCard(cur+1);if(hit("left"))focusCard(cur-1);if(hit("down"))focusCard(cur<0?0:cur+cols());if(hit("up"))focusCard(cur-cols());if(hit("a")&&cur>=0)openGame(document.activeElement.dataset.id)}
    else{if(hit("a")&&S.cur)play(S.cur.id);if(hit("b"))closeDetail();if(hit("y")&&S.cur)flag("favorite",S.cur.favorite?0:1)}padPrev=st}
   requestAnimationFrame(pad)}
@@ -316,5 +400,6 @@ $("#q").addEventListener("input",e=>{S.q=e.target.value;renderGrid()});
 $("#sort").value=S.sort;$("#sort").onchange=e=>{S.sort=e.target.value;localStorage.setItem("gs_sort",S.sort);renderGrid()};
 const sz=localStorage.getItem("gs_size");if(sz){$("#size").value=sz;document.documentElement.style.setProperty("--card",sz+"px")}
 $("#size").oninput=e=>{document.documentElement.style.setProperty("--card",e.target.value+"px");localStorage.setItem("gs_size",e.target.value)};
-load().then(poll);setInterval(poll,3000);
+if(new URLSearchParams(location.search).get("couch"))document.body.classList.add("couch");
+load().then(()=>{api("/api/settings").then(x=>S.settings=x);poll();if(document.body.classList.contains("couch"))setTimeout(()=>focusCard(0),300)});setInterval(poll,3000);
 </script></body></html>
