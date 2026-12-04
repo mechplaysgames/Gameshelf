@@ -36,7 +36,7 @@ from datetime import date as _date, datetime, timedelta as _td
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-VERSION = "1.8.1"
+VERSION = "1.8.2"
 UPDATE_REPO = "mechplaysgames/Gameshelf"
 APP = "Gameshelf"
 HOME = Path.home()
@@ -763,6 +763,7 @@ def import_lutris(steam_titles: set[str]) -> list[dict]:
                         if p.exists():
                             return str(p)
                 return None
+            gfile = lutris_game_file(r.get("configpath"), fp)
             url = f"lutris:rungameid/{r['id']}"
             cmd = ["flatpak", "run", "net.lutris.Lutris", url] if fp else (["lutris", url] if shutil.which("lutris") else ["xdg-open", url])
             plat = r.get("platform") or "PC"
@@ -770,8 +771,26 @@ def import_lutris(steam_titles: set[str]) -> list[dict]:
             games.append(G("lutris", f"{'fp' if fp else 'n'}:{r['id']}", r["name"], store="Lutris", platform=plat,
                            launch={"type": "cmd", "cmd": cmd}, cover=art("coverart"), hero=art("banners"),
                            playtime=int(float(r.get("playtime") or 0) * 60), last_played=int(r.get("lastplayed") or 0),
-                           release=str(r["year"]) if r.get("year") else None, path=r.get("directory")))
+                           release=str(r["year"]) if r.get("year") else None, path=gfile or r.get("directory")))
     return games
+
+
+def lutris_game_file(configpath: str | None, flatpak: bool) -> str | None:
+    """The disc image / exe a Lutris game runs, from its config: far more specific than its 'directory'."""
+    if not configpath:
+        return None
+    dirs = [HOME / ".var/app/net.lutris.Lutris/config/lutris/games", HOME / ".var/app/net.lutris.Lutris/data/lutris/games"] if flatpak \
+        else [HOME / ".config/lutris/games", HOME / ".local/share/lutris/games"]
+    for d in dirs:
+        f = d / f"{configpath}.yml"
+        if f.exists():
+            try:
+                m = re.search(r"^\s+(?:main_file|exe|iso|rom|disc|path):\s*['\"]?(.+?)['\"]?\s*$", f.read_text(errors="ignore"), re.M)
+            except OSError:
+                return None
+            if m and Path(os.path.expanduser(m.group(1))).is_file():
+                return os.path.expanduser(m.group(1))
+    return None
 
 
 # ---- Your own folders -------------------------------------------------------- #
@@ -2132,16 +2151,29 @@ class PlaytimeWatcher(threading.Thread):
             out.append(p.lower() + "/")
         return out
 
+    @staticmethod
+    def shared_dirs(games: list[dict]) -> set[str]:
+        """Folders that hold more than one game (or are library folders): seeing them running says nothing."""
+        paths = sorted({(g.get("path") or "").lower().rstrip("/") for g in games if g.get("path")})
+        out = {os.path.expanduser(f.get("path", "")).lower().rstrip("/") + "/" for f in load_config().get("folders", [])}
+        out |= {str(HOME).lower() + "/", str(HOME).lower() + "/games/"}
+        for i, p in enumerate(paths):
+            if i + 1 < len(paths) and paths[i + 1].startswith(p + "/"):
+                out.add(p + "/")
+        return out
+
     def run(self):
         while True:
             time.sleep(self.TICK)
             try:
                 procs = " \n ".join(c + " " for c in running_cmdlines())
                 now = time.time()
-                for g in self.db.all("installed=1"):
+                games = self.db.all("installed=1")
+                shared = self.shared_dirs(games)
+                for g in games:
                     if g["id"] in self.launcher.running:
                         continue
-                    on = any(m in procs for m in self.markers(g))
+                    on = any(m in procs for m in self.markers(g) if m not in shared)
                     if on:
                         last = self.active.get(g["id"])
                         if last:
@@ -4467,6 +4499,23 @@ def serve():
         with db.lock:
             db.c.execute("UPDATE games SET meta='pending' WHERE meta IN ('notfound','error')")
             db.c.commit()
+        if vtuple(cfg.get("meta_version") or "0") < (1, 8, 2):
+            # 1.8.2: games whose 'folder' was a whole library folder (Lutris Jak II = PS2 Games) were credited
+            # with other games' play time. Reset them to what their launcher says.
+            try:
+                shared = PlaytimeWatcher.shared_dirs(db.all("installed=1"))
+                truth = {g["id"]: g for g in import_lutris(set())}
+                for g in db.all("installed=1"):
+                    if (g.get("path") or "").lower().rstrip("/") + "/" in shared and g["source"] == "lutris" and g["id"] in truth:
+                        t = truth.get(g["id"], {})
+                        with db.lock:
+                            db.c.execute("UPDATE games SET playtime=?, last_played=?, path=COALESCE(?, path) WHERE id=?",
+                                         (t.get("playtime", 0), t.get("last_played", 0), t.get("path"), g["id"]))
+                            db.c.execute("DELETE FROM play_log WHERE game_id=?", (g["id"],))
+                            db.c.commit()
+                        log("reset play time for", g["title"], "to", t.get("playtime", 0), "min")
+            except Exception as e:  # noqa: BLE001
+                log("1.8.2 play time fix:", e)
         if vtuple(cfg.get("meta_version") or "0") < (1, 8, 1):
             for g in db.all("source IN ('folder','manual')"):       # 1.8.1: rename recomps the earlier check skipped
                 if is_port(g) and "title" not in json.loads(g.get("locked") or "[]"):
