@@ -35,7 +35,7 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-VERSION = "1.5.1"
+VERSION = "1.5.2"
 UPDATE_REPO = "mechplaysgames/Gameshelf"
 APP = "Gameshelf"
 HOME = Path.home()
@@ -70,10 +70,27 @@ def norm(s: str) -> str:
     return " ".join(s.split())
 
 
+ROMAN = {"ii": 2, "iii": 3, "iv": 4, "v": 5, "vi": 6, "vii": 7, "viii": 8, "ix": 9, "x": 10, "xi": 11, "xii": 12, "xiii": 13}
+
+
+def sequel_numbers(t: str) -> set[int]:
+    """{2} for 'Blitz: The League II' / 'Spyro 2', {} for 'Blitz: The League'. Years and big numbers are ignored."""
+    t = re.sub(r"[\(\[][^\)\]]*[\)\]]", " ", t.lower())        # not '(Disc 2)', '(Rev 1)' ...
+    out = set()
+    for w in re.findall(r"[a-z0-9]+", t):
+        if w in ROMAN:
+            out.add(ROMAN[w])
+        elif w.isdigit() and 2 <= int(w) <= 20:
+            out.add(int(w))
+    return out
+
+
 def similar(a: str, b: str) -> float:
     na, nb = norm(a), norm(b)
     if not na or not nb:
         return 0.0
+    if sequel_numbers(a) != sequel_numbers(b):
+        return min(0.5, difflib.SequenceMatcher(None, na, nb).ratio())   # Blitz 1 is never Blitz 2
     if na == nb:
         return 1.0
     return difflib.SequenceMatcher(None, na, nb).ratio()
@@ -1090,10 +1107,17 @@ class Metadata(threading.Thread):
                 nn = norm(clean_rom_title(n))
                 if not nn or nn[:2] != base[:2]:
                     continue
-                sc = difflib.SequenceMatcher(None, base, nn).ratio() + (0.03 if "(USA" in n else 0) - (0.02 if "(Rev" in n or "Demo" in n or "Beta" in n else 0)
+                if sequel_numbers(clean_rom_title(cand)) != sequel_numbers(clean_rom_title(n)):
+                    continue                      # never match a different entry in a series
+                raw = difflib.SequenceMatcher(None, base, nn).ratio()
+                if raw < 0.9 and len(base) >= 10 and (nn.startswith(base + " ") or base.startswith(nn + " ")):
+                    raw = 0.9          # 'Fatal Frame II' -> 'Fatal Frame II - Crimson Butterfly'
+                if raw < 0.9:
+                    continue
+                sc = raw + (0.03 if "(USA" in n else 0) - (0.02 if "(Rev" in n or "Demo" in n or "Beta" in n else 0)
                 if sc > score:
                     best, score = n, sc
-        return best if score >= 0.9 else None
+        return best
 
     def libretro_art(self, system: str, rom_name: str, title: str, extra_titles=()) -> dict:
         match = self.libretro_find(system, [rom_name, title, *extra_titles], exact_first=rom_name)
@@ -2956,6 +2980,19 @@ def serve():
         with db.lock:
             db.c.execute("UPDATE games SET meta='pending' WHERE meta IN ('notfound','error')")
             db.c.commit()
+        if vtuple(cfg.get("meta_version") or "0") < (1, 5, 2):
+            for g in db.all("source IN ('folder','manual','rom')"):      # sequels were sometimes matched to the original
+                locked = set(json.loads(g.get("locked") or "[]"))
+                ex = json.loads(g.get("extra") or "{}")
+                if not ex.get("lr_match") or "cover" in locked:
+                    continue
+                for k in ("lr_match", "lr_match_done"):
+                    ex.pop(k, None)
+                ex["force_refresh"] = True
+                upd = {"extra": json.dumps(ex), "meta": "pending"}
+                if "/gameshelf/img/" in str(g.get("cover") or ""):
+                    upd["cover"] = None
+                db.update(g["id"], **upd)
         if vtuple(cfg.get("meta_version") or "0") < (1, 5, 1):
             for g in db.all("source IN ('folder','manual')"):
                 locked = set(json.loads(g.get("locked") or "[]"))
