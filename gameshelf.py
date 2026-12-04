@@ -35,7 +35,7 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-VERSION = "1.4.0"
+VERSION = "1.4.1"
 UPDATE_REPO = "mechplaysgames/Gameshelf"
 APP = "Gameshelf"
 HOME = Path.home()
@@ -479,6 +479,71 @@ def steam_playtimes(root: Path) -> dict[str, tuple[int, int]]:
     return out
 
 
+STEAM_STORE_CACHE = CACHE_DIR / "steam_store.json"
+
+
+def steam_store_cache() -> dict:
+    try:
+        return json.loads(STEAM_STORE_CACHE.read_text())
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def owned_steam_appids() -> set[str]:
+    """Every app in your Steam library has a folder of cached artwork, installed or not."""
+    out = set()
+    for root in steam_roots():
+        lc = root / "appcache/librarycache"
+        if lc.is_dir():
+            for d in lc.iterdir():
+                if d.name.isdigit():
+                    out.add(d.name)
+                else:
+                    m = re.match(r"^(\d+)_library_600x900", d.name)   # older flat layout
+                    if m:
+                        out.add(m.group(1))
+    return out
+
+
+def fill_steam_store_cache(appids: list[str]) -> int:
+    """Look up names/types for many apps at once (Steam's public store service, no key needed)."""
+    cache = steam_store_cache()
+    todo = [a for a in appids if a not in cache or time.time() - cache[a].get("t", 0) > 60 * 86400]
+    done = 0
+    for i in range(0, len(todo), 100):
+        batch = todo[i:i + 100]
+        q = json.dumps({"ids": [{"appid": int(a)} for a in batch],
+                        "context": {"language": "english", "country_code": "US"}, "data_request": {}})
+        try:
+            r = http_get("https://api.steampowered.com/IStoreBrowseService/GetItems/v1/?input_json=" + urllib.parse.quote(q),
+                         timeout=30)
+        except Exception as e:  # noqa: BLE001
+            log("steam store lookup failed:", e)
+            break
+        for it in (r.get("response") or {}).get("store_items", []):
+            a = str(it.get("id"))
+            cache[a] = {"name": it.get("name") or "", "type": it.get("type"), "ok": it.get("success") == 1, "t": int(time.time())}
+            done += 1
+        time.sleep(1.5)
+    if done:
+        STEAM_STORE_CACHE.parent.mkdir(parents=True, exist_ok=True)
+        STEAM_STORE_CACHE.write_text(json.dumps(cache))
+    return done
+
+
+def steam_schema_name(root: Path, appid: str) -> str | None:
+    """Fallback name for games no longer on the store, from Steam's achievement schema."""
+    p = root / "appcache/stats" / f"UserGameStatsSchema_{appid}.bin"
+    if not p.exists():
+        return None
+    try:
+        m = re.search(rb"gamename\x00([^\x00]{2,120})\x00", p.read_bytes()[:4096])
+        n = m.group(1).decode("utf-8", "ignore") if m else None
+        return None if not n or n.startswith("ValveTestApp") else n
+    except OSError:
+        return None
+
+
 def import_steam() -> list[dict]:
     games, seen = [], set()
     for root in steam_roots():
@@ -509,6 +574,29 @@ def import_steam() -> list[dict]:
                                path=str(lib / "common" / st.get("installdir", "")),
                                cover=art.get("cover"), hero=art.get("hero"), logo=art.get("logo"),
                                playtime=pt, last_played=lp, extra=json.dumps({"header": art.get("header")})))
+        # games you own but haven't installed
+        store = steam_store_cache()
+        for appid in sorted(owned_steam_appids() - seen):
+            info = store.get(appid)
+            if info and info.get("ok"):
+                if info.get("type") != 0 or not info.get("name"):
+                    continue                  # DLC, soundtracks, videos, software...
+                name = info["name"]
+            else:
+                name = steam_schema_name(root, appid)   # delisted games: only if Steam knows its achievements
+                if not name or info is None:
+                    continue
+            if STEAM_TOOLS.match(name):
+                continue
+            art = steam_art(root, appid)
+            if not art.get("cover") and not art.get("header"):
+                continue
+            seen.add(appid)
+            pt, lp = times.get(appid, (0, 0))
+            games.append(G("steam", appid, name, store="Steam", steam_appid=appid, installed=0,
+                           launch={"type": "url", "url": f"steam://install/{appid}"},
+                           cover=art.get("cover"), hero=art.get("hero"), logo=art.get("logo"),
+                           playtime=pt, last_played=lp, extra=json.dumps({"header": art.get("header")})))
     return games
 
 
@@ -1439,7 +1527,8 @@ class Launcher:
         self.last_proc = p
         self.last_launch, self.last_launch_id = time.time(), gid
         start = int(time.time())
-        self.db.update(gid, last_played=start)
+        if g.get("installed"):
+            self.db.update(gid, last_played=start)
         L = json.loads(g.get("launch") or "{}")
         if L.get("type") in ("file", "rom", "command"):  # we own the process -> track playtime
             self.running[gid] = p
@@ -2743,6 +2832,17 @@ def serve():
                     time.sleep(3)
             time.sleep(12 * 3600)
     threading.Thread(target=project_checks, daemon=True).start()
+
+    def steam_owned_names():
+        time.sleep(30)
+        while True:
+            try:
+                if load_config()["sources"].get("steam", True) and fill_steam_store_cache(sorted(owned_steam_appids())):
+                    lib.scan(); meta.wake.set()
+            except Exception as e:  # noqa: BLE001
+                log("steam owned games:", e)
+            time.sleep(12 * 3600)
+    threading.Thread(target=steam_owned_names, daemon=True).start()
     log(f"{APP} {VERSION} on http://127.0.0.1:{PORT}")
     threading.Thread(target=lambda: (lib.scan(), meta.start()), daemon=True).start()
 
