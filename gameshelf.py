@@ -35,7 +35,7 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-VERSION = "1.3.0"
+VERSION = "1.3.1"
 UPDATE_REPO = "mechplaysgames/Gameshelf"
 APP = "Gameshelf"
 HOME = Path.home()
@@ -143,6 +143,7 @@ def alt_titles(g: dict) -> list[str]:
                                                                                "binaries", "app", "files", "build", "release"):
             out.append(camel_split(par))
     out += [expand_abbrev(t) for t in list(out)]
+    out += [re.sub(r"\bthe(?=[a-z]{4,}\b)", "the ", t, flags=re.I) for t in list(out) if re.search(r"\bthe[a-z]{4,}\b", t, re.I)]
     seen, res = set(), []
     for t in out:
         t = re.sub(r"\b(recomp|recompiled|decomp|native|port|pc port|public|remix|enhanced|windows|linux|steamdeck|reloaded)\b", "", t, flags=re.I)
@@ -339,6 +340,18 @@ def load_config() -> dict:
     if changed:
         save_config(cfg)
     return cfg
+
+
+CONFIG_LOCK = threading.RLock()
+
+
+def update_config(**kw) -> dict:
+    """Change some settings without overwriting changes made at the same time elsewhere."""
+    with CONFIG_LOCK:
+        cfg = load_config()
+        cfg.update(kw)
+        save_config(cfg)
+        return cfg
 
 
 def save_config(cfg):
@@ -786,7 +799,7 @@ class Library:
                 run("rom", import_roms, cfg["folders"])
             self.merge(found)
             if not cfg.get("library_created"):
-                cfg2 = load_config(); cfg2["library_created"] = int(time.time()) + 600; save_config(cfg2)
+                update_config(library_created=int(time.time()) + 600)
             if (cfg.get("steam_sync") or {}).get("enabled"):
                 try:
                     sync_steam(self.db, auto=True)
@@ -828,8 +841,18 @@ class Library:
                     ex.update(json.loads(g["extra"]))
                     upd["extra"] = json.dumps(ex)
                 self.db.update(g["id"], **upd)
-            for gid, old in existing.items():
-                if gid not in seen:
+            gone = [gid for gid in existing if gid not in seen]
+            if not games and len(existing) > 3:
+                log(f"scan: {source} returned nothing (was {len(existing)}) - keeping the library as it was")
+                continue
+            for gid in gone:
+                old = existing[gid]
+                has_user_data = (old.get("favorite") or old.get("status") or (old.get("playtime") or 0) > 0
+                                 or json.loads(old.get("collections") or "[]") or json.loads(old.get("locked") or "[]"))
+                if has_user_data or source == "rom":
+                    if old.get("installed"):
+                        self.db.update(gid, installed=0)   # keep your status, playtime, etc. in case it comes back
+                else:
                     self.db.delete(gid)
 
 
@@ -1277,6 +1300,9 @@ class Launcher:
             for tok in shlex.split(tmpl):
                 tok = re.sub(r"\{core:([^}]+)\}", lambda m: retroarch_core(m.group(1)), tok)
                 parts.append(tok.replace("{rom}", L["file"]))
+            if parts[:2] == ["flatpak", "run"]:
+                # sandboxed emulators can't always see ~/Games: give this one access to the game's folder
+                parts.insert(2, f"--filesystem={Path(L['file']).parent}")
             return parts + args, env, str(Path(L["file"]).parent)
         if t == "file":
             f = Path(L["file"])
@@ -1410,18 +1436,20 @@ class Updater(threading.Thread):
         """(version, zip url) of the newest release or version tag."""
         api = f"https://api.github.com/repos/{repo}"
         hdr = {"Accept": "application/vnd.github+json"}
+        rel = None
         try:
-            r = http_get(f"{api}/releases/latest", headers=hdr)
-            asset = next((a["browser_download_url"] for a in r.get("assets", []) if a["name"].endswith(".zip")), None)
-            return r["tag_name"], asset or r["zipball_url"]
+            rel = http_get(f"{api}/releases/latest", headers=hdr)
         except urllib.error.HTTPError as e:
             if e.code != 404:
                 raise
         tags = [t["name"] for t in http_get(f"{api}/tags?per_page=100", headers=hdr) if re.match(r"^v?\d+\.\d+", t["name"])]
-        if not tags:
+        best = max(tags, key=vtuple) if tags else None
+        if rel and (not best or vtuple(rel["tag_name"]) >= vtuple(best)):
+            asset = next((a["browser_download_url"] for a in rel.get("assets", []) if a["name"].endswith(".zip")), None)
+            return rel["tag_name"], asset or rel["zipball_url"]
+        if not best:
             return None
-        tag = max(tags, key=vtuple)
-        return tag, f"https://codeload.github.com/{repo}/zip/refs/tags/{tag}"
+        return best, f"https://codeload.github.com/{repo}/zip/refs/tags/{best}"
 
     def check(self, install=True) -> dict:
         cfg = load_config()
@@ -1576,6 +1604,12 @@ def sync_steam(db: "DB", dry=False, auto=False) -> dict:
     if not users:
         raise RuntimeError("Couldn't find your Steam user folder. Open Steam once, then try again.")
     games = [g for g in db.all("installed=1 AND hidden=0") if g["source"] in srcs]
+    seen_names: dict[str, int] = {}
+    for g in games:
+        n = seen_names.get(g["title"].lower(), 0)
+        seen_names[g["title"].lower()] = n + 1
+        if n:
+            g["title"] = f"{g['title']} ({g.get('platform') or g.get('store')})" if n == 1 else f"{g['title']} ({n + 1})"
     exe = gameshelf_cmd()
     entries = []
     for g in games:
@@ -1703,7 +1737,12 @@ def check_project_update(g: dict) -> dict:
     repo = extra.get("gh_repo") or guess_repo(Path(g.get("path") or "").name)
     if not repo:
         return {"repo": None}
-    rel = gh_api(f"repos/{repo}/releases/latest")
+    try:
+        rel = gh_api(f"repos/{repo}/releases/latest")
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            return {"repo": repo, "latest": None, "current": extra.get("gh_tag"), "update": False, "note": "no releases yet"}
+        raise
     asset = pick_asset(rel.get("assets", []), json.loads(g.get("launch") or "{}").get("file", ""))
     cur = extra.get("gh_tag")
     return {"repo": repo, "latest": rel.get("tag_name"), "current": cur, "asset": asset and asset["name"],
@@ -1808,7 +1847,7 @@ class PlaytimeWatcher(threading.Thread):
             out.append(f"appid={g['steam_appid']} ")
         p = g.get("path")
         if p and len(p) > 12 and g["source"] != "steam":
-            out.append(p.lower())
+            out.append(p.lower() if g["source"] in ("rom", "manual") and Path(p).suffix else p.lower().rstrip("/") + "/")
         if g["source"] == "steam" and p and len(p) > 12:
             out.append(p.lower() + "/")
         return out
@@ -1991,7 +2030,8 @@ def emulator_health(db: "DB") -> list[dict]:
 
 def fix_emulator(kind: str, ident: str) -> str:
     if kind == "flatpak":
-        if not re.fullmatch(r"[A-Za-z0-9._-]+", ident) or ident not in set(EMU_FLATPAK.values()):
+        configured = set(re.findall(r"flatpak run (?:--\S+ )*([A-Za-z0-9._-]+)", " ".join(load_config()["emulators"].values())))
+        if not re.fullmatch(r"[A-Za-z0-9._-]+\.[A-Za-z0-9._-]+", ident) or ident not in set(EMU_FLATPAK.values()) | configured:
             raise RuntimeError("Unknown emulator")
         subprocess.Popen(["flatpak", "install", "--user", "-y", "--noninteractive", "flathub", ident],
                          stdout=open(DATA_DIR / "emulator-install.log", "w"), stderr=subprocess.STDOUT, start_new_session=True)
@@ -2056,7 +2096,7 @@ def group_keys(g: dict) -> set[str]:
         keys.add("steam:" + str(g["steam_appid"]))
     if ex.get("lr_match"):
         keys.add("t:" + norm(ex["lr_match"].split("|", 1)[1]))
-    titles = [g["title"]] + (alt_titles(g)[1:] if g["source"] in ("folder", "manual") else [])
+    titles = [g["title"]] + (alt_titles(g) if g["source"] in ("folder", "manual") else [])
     for t in titles:
         n = norm(t)
         if len(n) >= 6:
@@ -2217,7 +2257,6 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
                 if not g:
                     return self.send(404, {"error": "not found"})
                 pg = public(g, True)
-                key = group_key(g)
                 grp = next((lst for k, lst in grouped([x for x in db.all() if not x.get("hidden")]).items()
                             if any(x["id"] == g["id"] for x in lst)), [g])
                 pg["versions"] = [{"id": x["id"], "label": version_label(x), "installed": x["installed"], "title": x["title"]}
@@ -2354,12 +2393,9 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
             if path == "/api/pick":
                 return {"path": pick_path(b.get("kind", "file"), b.get("start", ""))}
             if path == "/api/settings":
-                cfg = load_config()
-                for k in ("sources", "folders", "emulators", "steamgriddb_key", "proton", "wineprefix", "show_uninstalled",
-                          "auto_update", "perf_defaults", "backup_before_launch", "steam_sync"):
-                    if k in b:
-                        cfg[k] = b[k]
-                save_config(cfg)
+                update_config(**{k: b[k] for k in ("sources", "folders", "emulators", "steamgriddb_key", "proton", "wineprefix",
+                                                   "show_uninstalled", "auto_update", "perf_defaults", "backup_before_launch",
+                                                   "steam_sync") if k in b})
                 if any(k in b for k in ("sources", "folders")):
                     threading.Thread(target=lambda: (lib.scan(), meta.wake.set()), daemon=True).start()
                 if b.get("steamgriddb_key"):
@@ -2371,6 +2407,11 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
                     threading.Thread(target=updater.check, daemon=True).start()
                     return {**st, "installing": True}
                 return st
+            if path == "/api/update/auto":     # the window was opened: check if we haven't recently
+                if load_config().get("auto_update", True) and time.time() - updater.state.get("checked", 0) > 1800 \
+                        and not updater.state.get("busy") and os.access(HERE, os.W_OK):
+                    threading.Thread(target=updater.check, daemon=True).start()
+                return {"ok": True}
             if path == "/api/update/seen":
                 (DATA_DIR / "update.json").unlink(missing_ok=True)
                 return {"ok": True}
@@ -2454,8 +2495,7 @@ def serve():
                     if k not in locked:
                         upd[k] = None
                 db.update(g["id"], **upd)
-        cfg["meta_version"] = VERSION
-        save_config(cfg)
+        update_config(meta_version=VERSION)
     srv = ThreadingHTTPServer(("127.0.0.1", PORT), make_handler(db, lib, meta, launcher, updater))
     updater.start()
     launcher.watcher = PlaytimeWatcher(db, launcher)
@@ -2483,8 +2523,14 @@ def serve():
     threading.Thread(target=lambda: (lib.scan(), meta.start()), daemon=True).start()
 
     def periodic():
+        n = 0
         while True:
             time.sleep(15 * 60)
+            n += 1
+            if n % 96 == 0:      # once a day: try again for games whose art/info couldn't be found
+                with db.lock:
+                    db.c.execute("UPDATE games SET meta='pending' WHERE meta IN ('notfound','error') AND installed=1")
+                    db.c.commit()
             lib.scan(); meta.wake.set()
     threading.Thread(target=periodic, daemon=True).start()
     srv.serve_forever()

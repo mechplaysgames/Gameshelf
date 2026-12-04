@@ -143,6 +143,7 @@ body.couch .cname{font-size:16px}body.couch #size,body.couch #sort{display:none}
 <script>
 const TOKEN="__TOKEN__";
 const S={games:[],view:{kind:"all"},q:"",sort:localStorage.getItem("gs_sort")||"recent",showOff:false,showHidden:false,settings:null,cur:null};
+const jsq=x=>esc(JSON.stringify(x??""));   // embed a value as a JS string inside an HTML attribute
 const $=s=>document.querySelector(s), esc=s=>(s??"").toString().replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 async function api(path,body){const r=await fetch(path,{method:body?"POST":"GET",headers:{"X-Token":TOKEN,"Content-Type":"application/json"},body:body?JSON.stringify(body):undefined});
   const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||("Error "+r.status));return j}
@@ -173,7 +174,7 @@ function visible(){const q=S.q.trim().toLowerCase();return sorted(S.games.filter
 /* ---------- sidebar ---------- */
 function renderSide(){const live=S.games.filter(g=>!g.hidden&&(g.installed||S.showOff));
   const cnt=(f)=>live.filter(f).length, by=k=>{const m={};live.forEach(g=>m[g[k]]=(m[g[k]]||0)+1);return Object.entries(m).sort((a,b)=>b[1]-a[1])};
-  const nav=(kind,val,label,n)=>`<div class="nav ${S.view.kind===kind&&S.view.val===val?"on":""}" onclick='setView(${JSON.stringify({kind,val,label})})'><span>${esc(label)}</span><small>${n}</small></div>`;
+  const nav=(kind,val,label,n)=>`<div class="nav ${S.view.kind===kind&&S.view.val===val?"on":""}" onclick="setView(${esc(JSON.stringify({kind,val,label}))})"><span>${esc(label)}</span><small>${n}</small></div>`;
   const off=S.games.filter(g=>!g.installed&&!g.hidden).length, hid=S.games.filter(g=>g.hidden).length;
   $("#side").innerHTML=`<h4>Library</h4>${nav("all",undefined,"All games",cnt(g=>g.primary))}${nav("fav",undefined,"★ Favorites",cnt(g=>g.primary&&g.favorite))}${nav("recent",undefined,"Recently played",cnt(g=>g.primary&&g.last_played))}
    ${STATUSES.map(([k,l])=>cnt(g=>g.primary&&g.status===k)?nav("status",k,l,cnt(g=>g.primary&&g.status===k)):"").join("")}
@@ -191,24 +192,25 @@ async function toggleOff(on){S.showOff=on;S.settings.show_uninstalled=on;api("/a
 /* ---------- grid ---------- */
 function poster(g,cls=""){return g.cover?`<img loading="lazy" src="${esc(g.cover)}" alt="" onerror="this.replaceWith(phEl(this.dataset.t))" data-t="${esc(g.title)}">`:
   `<div class="ph" style="--h:${hue(g.title)}">${esc(g.title)}</div>`}
+function logoFail(img){const h=document.createElement("h1");h.className="htitle";h.textContent=img.dataset.t;img.replaceWith(h)}
 function phEl(t){const d=document.createElement("div");d.className="ph";d.style.setProperty("--h",hue(t||""));d.textContent=t;return d}
 function renderGrid(){const list=visible();$("#vcount").textContent=`${list.length} game${list.length==1?"":"s"}`;
   $("#grid").innerHTML=list.length?list.map((g,i)=>`<div class="card ${g.installed?"":"off"}" tabindex="0" data-id="${esc(g.id)}" data-i="${i}" onclick="openGame(this.dataset.id)" onkeydown="cardKey(event,this)">
    <div class="poster">${poster(g)}<div class="badges"><span class="chip">${esc(g.store)}</span>${g.favorite?'<span class="chip star">★</span>':""}</div>
    ${g.versions>1&&g.primary?`<span class="vbadge">${g.versions} versions</span>`:""}${g.update_available?'<span class="ubadge">UPDATE</span>':""}
-   ${g.installed?`<button class="play-mini" title="Play" onclick="event.stopPropagation();play('${esc(g.id)}')">▶</button>`:""}</div>
+   ${g.installed?`<button class="play-mini" title="Play" onclick="event.stopPropagation();play(${jsq(g.id)})">▶</button>`:""}</div>
    <div class="cname">${esc(g.title)}</div><div class="csub">${g.installed?(g.last_played?ago(g.last_played):esc(g.platform)):"Not installed"}</div></div>`).join("")
    :`<div class="empty">${S.games.length?"Nothing here.":"Looking for your games…"}</div>`}
 
 /* ---------- detail ---------- */
 async function openGame(id){const g=await api("/api/game?id="+encodeURIComponent(id));S.cur=g;
   const hero=g.hero||g.header||g.cover||"";const d=$("#detail");
-  d.innerHTML=`<div class="hero" style="background-image:url('${esc(hero)}')">
+  d.innerHTML=`<div class="hero" style="background-image:url(&quot;${esc(hero)}&quot;)">
    <button class="btn back" onclick="closeDetail()">← Library</button>
    <div class="hcontent"><div class="hcover">${poster(g)}</div><div style="flex:1;min-width:0">
-    ${g.logo?`<img class="hlogo" src="${esc(g.logo)}" onerror="this.outerHTML='<h1 class=htitle>${esc(g.title).replace(/'/g,"&#39;")}</h1>'">`:`<h1 class="htitle">${esc(g.title)}</h1>`}
+    ${g.logo?`<img class="hlogo" src="${esc(g.logo)}" data-t="${esc(g.title)}" onerror="logoFail(this)">`:`<h1 class="htitle">${esc(g.title)}</h1>`}
     <div class="hmeta"><span class="pill">${esc(g.store)}</span><span class="pill">${esc(g.platform)}</span>${g.genres?g.genres.split(",").slice(0,3).map(x=>`<span class="pill">${esc(x.trim())}</span>`).join(""):""}${g.release?`<span class="pill">${esc(g.release)}</span>`:""}</div>
-    <div class="actions">${g.installed?`<button class="btn primary play" onclick="play('${esc(g.id)}')">▶ Play</button>`:`<button class="btn primary play" onclick="play('${esc(g.id)}')">Install in ${esc(g.store==="Steam"?"Steam":"Heroic")}</button>`}
+    <div class="actions">${g.installed?`<button class="btn primary play" onclick="play(${jsq(g.id)})">▶ Play</button>`:`<button class="btn primary play" onclick="play(${jsq(g.id)})">Install in ${esc(g.store==="Steam"?"Steam":"Heroic")}</button>`}
      <button class="btn" onclick="flag('favorite',${g.favorite?0:1})">${g.favorite?"★ Favorited":"☆ Favorite"}</button>
      <button class="btn" onclick="openEdit()">✎ Edit</button>
      <button class="btn" onclick="refreshMeta()">↻ Refresh info</button>
@@ -227,7 +229,7 @@ async function removeGame(){if(!confirm("Remove this game from Gameshelf? (Your 
 function pollCur(n=0){const id=S.cur&&S.cur.id;if(!id||n>20)return;setTimeout(async()=>{const g=await api("/api/game?id="+encodeURIComponent(id));if(g.meta==="pending")return pollCur(n+1);await load();if(S.cur&&S.cur.id===id)openGame(id)},2500)}
 
 function detailExtras(g){
-  const vers=(g.versions||[]).length>1?`<div class="sec"><h5>Versions</h5>${g.versions.map(v=>`<div class="ver"><span>${esc(v.label)}${v.id===g.id?' <small style="color:var(--mute)">· showing</small>':""}</span><span class="row">${v.id!==g.id?`<button class="btn sm" onclick="openGame('${esc(v.id)}')">Details</button>`:""}${v.installed?`<button class="btn sm primary" onclick="play('${esc(v.id)}')">▶ Play</button>`:""}</span></div>`).join("")}</div>`:"";
+  const vers=(g.versions||[]).length>1?`<div class="sec"><h5>Versions</h5>${g.versions.map(v=>`<div class="ver"><span>${esc(v.label)}${v.id===g.id?' <small style="color:var(--mute)">· showing</small>':""}</span><span class="row">${v.id!==g.id?`<button class="btn sm" onclick="openGame(${jsq(v.id)})">Details</button>`:""}${v.installed?`<button class="btn sm primary" onclick="play(${jsq(v.id)})">▶ Play</button>`:""}</span></div>`).join("")}</div>`:"";
   const st=`<div class="sec"><h5>Status & collections</h5><div class="row" style="flex-wrap:wrap"><select class="btn sm" onchange="setMeta({status:this.value})"><option value="">No status</option>${STATUSES.map(([k,l])=>`<option value="${k}" ${g.status===k?"selected":""}>${l}</option>`).join("")}</select>
     <div class="chips">${(g.collections||[]).map((c,i)=>`<span class="chipx">${esc(c)}<button onclick="dropColl(${i})">✕</button></span>`).join("")}
     <input class="in" style="width:170px;padding:5px 9px" list="colls" placeholder="+ Add to collection" onkeydown="if(event.key==='Enter'&&this.value.trim()){setMeta({collections:[...(S.cur.collections||[]),this.value.trim()]})}"></div></div>
@@ -247,7 +249,7 @@ function randomPick(){const pool=S.games.filter(g=>g.primary&&g.installed&&!g.hi
   modal(`<header><h3>🎲 How about…</h3><button class="btn ghost" onclick="closeModal()">✕</button></header><div class="body" style="display:flex;gap:20px;align-items:center">
    <div style="width:160px;flex:none" class="poster">${poster(g)}</div><div><h2 style="margin:0 0 6px">${esc(g.title)}</h2><p style="color:var(--mute);margin:0 0 14px">${esc(g.store)} · ${esc(g.platform)}${g.playtime?` · ${fmtTime(g.playtime)} played`:" · never played"}</p>
    <p class="hint">${back.length?"Picked from your backlog.":"Picked from all installed games. Mark games as Backlog to pick from those."}</p></div></div>
-   <footer><button class="btn" onclick="randomPick()">🎲 Another</button><button class="btn" onclick="closeModal();openGame('${esc(g.id)}')">Details</button><button class="btn primary" onclick="closeModal();play('${esc(g.id)}')">▶ Play</button></footer>`)}
+   <footer><button class="btn" onclick="randomPick()">🎲 Another</button><button class="btn" onclick="closeModal();openGame(${jsq(g.id)})">Details</button><button class="btn primary" onclick="closeModal();play(${jsq(g.id)})">▶ Play</button></footer>`)}
 function perfBlock(g){const p=g.perf||{},t=S.tools||{},d=(S.settings&&S.settings.perf_defaults)||{};const on=k=>(p[k]!==undefined?p[k]:d[k])?"checked":"";
   const cb=(k,l,ok)=>`<label class="toggle" style="padding:4px 0;${ok?"":"opacity:.45"}"><input type="checkbox" id="pf_${k}" ${on(k)} ${ok?"":"disabled"}> ${l}</label>`;
   return `<div class="sec"><h5>Performance</h5><div class="grid2">${cb("mangohud","MangoHud (FPS overlay)",t.mangohud)}${cb("gamemode","GameMode (CPU boost)",t.gamemode)}${cb("gamescope","Gamescope (fullscreen wrapper)",t.gamescope)}${cb("fsr","FSR upscaling (needs Gamescope)",t.gamescope)}${cb("hdr","HDR",true)}</div>
@@ -267,9 +269,9 @@ function toggleCouch(on){on=on===undefined?!document.body.classList.contains("co
 /* ---------- 1.3: debug info, screenshots, health ---------- */
 async function copyDebug(id){try{const r=await api("/api/debug"+(id?"?id="+encodeURIComponent(id):""));
   try{await navigator.clipboard.writeText(r.text);toast("Debug info copied — paste it to Claude")}catch(_){modal(`<header><h3>Debug info</h3><button class="btn ghost" onclick="closeModal()">✕</button></header><div class="body"><p class="hint">Copy this and paste it to Claude:</p><textarea class="in" style="min-height:360px;font:12px monospace">${esc(r.text)}</textarea></div>`)}}catch(e){toast(e.message,1)}}
-async function showLog(id){const r=await api("/api/debug?id="+encodeURIComponent(id));modal(`<header><h3>Last launch details</h3><button class="btn ghost" onclick="closeModal()">✕</button></header><div class="body"><pre style="white-space:pre-wrap;font:12px/1.5 monospace;background:var(--bg);padding:12px;border-radius:9px;max-height:60vh;overflow:auto">${esc(r.text)}</pre></div><footer><button class="btn" onclick="copyDebug('${esc(id)}')">Copy</button><button class="btn primary" onclick="closeModal()">Close</button></footer>`)}
+async function showLog(id){const r=await api("/api/debug?id="+encodeURIComponent(id));modal(`<header><h3>Last launch details</h3><button class="btn ghost" onclick="closeModal()">✕</button></header><div class="body"><pre style="white-space:pre-wrap;font:12px/1.5 monospace;background:var(--bg);padding:12px;border-radius:9px;max-height:60vh;overflow:auto">${esc(r.text)}</pre></div><footer><button class="btn" onclick="copyDebug(${jsq(id)})">Copy</button><button class="btn primary" onclick="closeModal()">Close</button></footer>`)}
 function lastExitLine(g){const x=g.last_exit;if(!x)return"";const bad=x.code&&x.seconds<60;
-  return `<div class="sec" style="${bad?"border-color:#ff5d5d80":""}"><h5>Last launch</h5><div class="row"><span style="flex:1">${bad?`⚠ Closed with error ${x.code} after ${x.seconds}s`:`Ran for ${fmtTime(Math.round(x.seconds/60))||"under a minute"}`} · ${ago(x.time)}</span><button class="btn sm" onclick="showLog('${esc(g.id)}')">Show log</button><button class="btn sm" onclick="copyDebug('${esc(g.id)}')">Copy debug info</button></div></div>`}
+  return `<div class="sec" style="${bad?"border-color:#ff5d5d80":""}"><h5>Last launch</h5><div class="row"><span style="flex:1">${bad?`⚠ Closed with error ${x.code} after ${x.seconds}s`:`Ran for ${fmtTime(Math.round(x.seconds/60))||"under a minute"}`} · ${ago(x.time)}</span><button class="btn sm" onclick="showLog(${jsq(g.id)})">Show log</button><button class="btn sm" onclick="copyDebug(${jsq(g.id)})">Copy debug info</button></div></div>`}
 async function loadShots(id){try{const s=await api("/api/screens?id="+encodeURIComponent(id));const box=$("#shots");if(!box||!S.cur||S.cur.id!==id)return;
   box.innerHTML=s.length?`<div class="sec"><h5>Screenshots · ${s.length}</h5><div style="display:flex;gap:8px;overflow-x:auto;padding-bottom:4px">${s.map((u,i)=>`<img src="${u}" loading="lazy" onclick="lightbox(${i})" style="height:110px;border-radius:8px;cursor:pointer;flex:none">`).join("")}</div></div>`:"";S._shots=s}catch(e){}}
 function lightbox(i){const s=S._shots||[];if(!s.length)return;i=(i+s.length)%s.length;S._lb=i;
@@ -279,7 +281,7 @@ function lightbox(i){const s=S._shots||[];if(!s.length)return;i=(i+s.length)%s.l
 async function healthPanel(){const box=$("#health");if(!box)return;box.innerHTML='<p class="hint">Checking your emulators…</p>';
   try{const h=await api("/api/emulators/health");if(!h.length){box.innerHTML="";return}
    box.innerHTML=`<div class="sec"><h5>Emulator check</h5>${h.map(x=>`<div class="ver" style="align-items:flex-start"><span><b>${x.ok?"✅":"⚠"} ${esc(x.name)}</b> <small style="color:var(--mute)">· ${x.games} game${x.games>1?"s":""}</small>${x.problems.map(p=>`<br><small style="color:#ffb3a1">${esc(p)}</small>`).join("")}</span>
-    <span class="row" style="flex-wrap:wrap;justify-content:flex-end">${x.fixes.map(f=>`<button class="btn sm ${f.kind==="folder"?"":"primary"}" onclick='fixEmu(${JSON.stringify(f.kind)},${JSON.stringify(f.id)},this)'>${esc(f.label)}</button>`).join("")}</span></div>`).join("")}</div>`}catch(e){box.innerHTML=`<p class="hint">${esc(e.message)}</p>`}}
+    <span class="row" style="flex-wrap:wrap;justify-content:flex-end">${x.fixes.map(f=>`<button class="btn sm ${f.kind==="folder"?"":"primary"}" onclick="fixEmu(${jsq(f.kind)},${jsq(f.id)},this)">${esc(f.label)}</button>`).join("")}</span></div>`).join("")}</div>`}catch(e){box.innerHTML=`<p class="hint">${esc(e.message)}</p>`}}
 async function fixEmu(kind,id,btn){btn.disabled=true;try{const r=await api("/api/emulators/fix",{kind,id});toast(r.message);setTimeout(healthPanel,kind==="flatpak"?60000:1500)}catch(e){toast(e.message,1);btn.disabled=false}}
 /* ---------- modals ---------- */
 function modal(html){$("#sheet").innerHTML=html;$("#modal").classList.add("show");setTimeout(()=>{const f=$("#sheet input,#sheet textarea");f&&f.focus()},50)}
@@ -322,7 +324,7 @@ async function openEdit(){if(!S.protons)S.protons=await api("/api/protons").catc
  </div></div><footer><button class="btn" onclick="closeModal()">Cancel</button><button class="btn primary" onclick="saveEdit()">Save</button></footer>`)}
 function etab(i){document.querySelectorAll(".tab").forEach((t,j)=>t.classList.toggle("on",i===j));if(document.querySelectorAll(".tab")[i]&&document.querySelectorAll(".tab")[i].textContent==="Emulators")healthPanel();document.querySelectorAll(".etab").forEach((t,j)=>t.style.display=i===j?"":"none")}
 async function findMatches(){const box=$("#e_matches");box.innerHTML='<p class="hint">Searching…</p>';
- try{const m=await api("/api/game/matches",{id:S.cur.id,query:$("#e_q").value});box.innerHTML=m.length?m.map(x=>`<div onclick="useMatch(${x.appid})" title="${esc(x.name)}"><img src="${esc(x.cover)}" onerror="this.src='${esc(x.header||"")}'"><small>${esc(x.name)}</small></div>`).join(""):'<p class="hint">No matches. Try a shorter name.</p>'}catch(e){box.innerHTML=`<p class="hint">${esc(e.message)}</p>`}}
+ try{const m=await api("/api/game/matches",{id:S.cur.id,query:$("#e_q").value});box.innerHTML=m.length?m.map(x=>`<div onclick="useMatch(${x.appid})" title="${esc(x.name)}"><img src="${esc(x.cover)}" onerror="this.src=${jsq(x.header||"")}"><small>${esc(x.name)}</small></div>`).join(""):'<p class="hint">No matches. Try a shorter name.</p>'}catch(e){box.innerHTML=`<p class="hint">${esc(e.message)}</p>`}}
 async function useMatch(appid){await api("/api/game/refresh",{id:S.cur.id,steam_appid:appid,reset_art:true});closeModal();toast("Updating artwork and info…");pollCur()}
 async function saveEdit(){const g=S.cur,v=id=>{const e=$(id);return e?e.value.trim():undefined};const b={id:g.id};
  if(v("#e_title")!==g.title)b.title=v("#e_title");if(v("#e_desc")!==(g.description||""))b.description=v("#e_desc");
@@ -436,5 +438,5 @@ $("#sort").value=S.sort;$("#sort").onchange=e=>{S.sort=e.target.value;localStora
 const sz=localStorage.getItem("gs_size");if(sz){$("#size").value=sz;document.documentElement.style.setProperty("--card",sz+"px")}
 $("#size").oninput=e=>{document.documentElement.style.setProperty("--card",e.target.value+"px");localStorage.setItem("gs_size",e.target.value)};
 if(new URLSearchParams(location.search).get("couch"))document.body.classList.add("couch");
-load().then(()=>{api("/api/settings").then(x=>S.settings=x);poll();if(document.body.classList.contains("couch"))setTimeout(()=>focusCard(0),300)});setInterval(poll,3000);
+load().then(()=>{api("/api/settings").then(x=>S.settings=x);api("/api/update/auto",{}).catch(()=>{});poll();if(document.body.classList.contains("couch"))setTimeout(()=>focusCard(0),300)});setInterval(poll,3000);
 </script></body></html>
