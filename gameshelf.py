@@ -35,7 +35,7 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-VERSION = "1.3.1"
+VERSION = "1.4.0"
 UPDATE_REPO = "mechplaysgames/Gameshelf"
 APP = "Gameshelf"
 HOME = Path.home()
@@ -327,7 +327,8 @@ def load_config() -> dict:
                 "proton": "GE-Proton", "wineprefix": str(HOME / "Games/umu/umu-default"),
                 "show_uninstalled": False, "auto_update": True, "update_repo": UPDATE_REPO,
                 "perf_defaults": {"mangohud": False, "gamemode": True}, "backup_before_launch": True,
-                "steam_sync": {"enabled": False, "sources": ["folder", "rom", "manual", "heroic", "lutris"], "add_gameshelf": True}}
+                "steam_sync": {"enabled": False, "sources": ["folder", "rom", "manual", "heroic", "lutris"], "add_gameshelf": True},
+                "autostart": True}
     for k, v in defaults.items():
         if k not in cfg:
             cfg[k] = v; changed = True
@@ -731,13 +732,14 @@ def import_roms(folder_cfgs) -> list[dict]:
             continue
         pname, _, exts, _ = PLATFORMS[pid]
         groups: dict[str, list[Path]] = {}
+        disc_re = re.compile(r"\s*[\(\[]\s*(?:dis[ck]|cd)\s*\d+(?:\s*of\s*\d+)?\s*[\)\]]", re.I)
         for p in root.rglob("*"):
             rel = p.relative_to(root)
             if len(rel.parts) > 3 or any(part.startswith(".") for part in rel.parts) or not p.is_file():
                 continue
             if p.suffix.lower() not in exts or BIOS_RE.match(p.name):
                 continue
-            key = rel.parts[0] if len(rel.parts) > 1 else p.name
+            key = rel.parts[0] if len(rel.parts) > 1 else disc_re.sub("", p.stem) + "\0disc"  # 'Game (Disc 1).cue' + 'Game (Disc 2).cue' -> one game
             groups.setdefault(key, []).append(p)
         for key, files in sorted(groups.items()):
             cues = {f.with_suffix("").name.lower() for f in files if f.suffix.lower() in (".cue", ".m3u", ".gdi")}
@@ -745,13 +747,24 @@ def import_roms(folder_cfgs) -> list[dict]:
             if not files:
                 continue
             rank = {e: i for i, e in enumerate(exts)}
-            best = sorted(files, key=lambda f: (rank.get(f.suffix.lower(), 99), -f.stat().st_size))[0]
-            name_src = best.stem if best.parent == root else (best.stem if len(files) == 1 else Path(key).name)
+            # one preferred file per disc (e.g. the .cue rather than its .bin)
+            per_disc: dict[int, Path] = {}
+            for f in sorted(files, key=lambda f: (rank.get(f.suffix.lower(), 99), -f.stat().st_size)):
+                m = re.search(r"(?:dis[ck]|cd)\s*(\d+)", f.stem, re.I)
+                per_disc.setdefault(int(m.group(1)) if m else 0, f)
+            discs = [per_disc[k] for k in sorted(per_disc)] if len(per_disc) > 1 and 0 not in per_disc else []
+            best = discs[0] if discs else sorted(files, key=lambda f: (rank.get(f.suffix.lower(), 99), -f.stat().st_size))[0]
+            key = key.replace("\0disc", "")
+            name_src = disc_re.sub("", best.stem) if discs else (best.stem if best.parent == root else (best.stem if len(files) == 1 else Path(key).name))
             if re.search(r"\[[0-9a-f]{16}\]", name_src, re.I):  # switch-style "[titleid][v123]"
                 name_src = re.sub(r"\[[^\]]*\]", "", name_src)
+            launch = {"type": "rom", "platform": pid, "file": str(best)}
+            if discs:
+                launch["discs"] = [str(d) for d in discs]
             games.append(G("rom", f"{pid}:{best}", clean_rom_title(name_src), store="Emulated", platform=pname,
-                           launch={"type": "rom", "platform": pid, "file": str(best)}, path=str(best),
-                           extra=json.dumps({"rom_name": best.stem, "pid": pid})))
+                           launch=launch, path=str(best),
+                           extra=json.dumps({"rom_name": disc_re.sub("", best.stem) if discs else best.stem, "pid": pid,
+                                             "discs": len(discs) or None})))
     return games
 
 
@@ -826,7 +839,10 @@ class Library:
                     continue
                 locked = set(json.loads(old.get("locked") or "[]"))
                 upd = {}
+                identified = bool(json.loads(old.get("extra") or "{}").get("rom_id", {}).get("name"))
                 for k in ("title", "installed", "launch", "path", "store", "platform", "steam_appid"):
+                    if k == "title" and identified:
+                        continue
                     if k in g and k not in locked and g[k] != old.get(k):
                         upd[k] = g[k]
                 for k in ("cover", "hero", "logo", "description", "developer", "release"):
@@ -838,7 +854,10 @@ class Library:
                     upd["last_played"] = g["last_played"]
                 if "extra" in g:
                     ex = json.loads(old.get("extra") or "{}")
-                    ex.update(json.loads(g["extra"]))
+                    new_ex = json.loads(g["extra"])
+                    if ex.get("rom_id", {}).get("name"):
+                        new_ex.pop("rom_name", None)
+                    ex.update(new_ex)
                     upd["extra"] = json.dumps(ex)
                 self.db.update(g["id"], **upd)
             gone = [gid for gid in existing if gid not in seen]
@@ -1066,6 +1085,24 @@ class Metadata(threading.Thread):
             art.setdefault("cover", f"{cdn}/library_600x900_2x.jpg")
             art.setdefault("hero", f"{cdn}/library_hero.jpg")
             art.setdefault("logo", f"{cdn}/logo.png")
+        if is_rom and not extra.get("rom_id_done"):
+            try:
+                ident = identify_rom(g)
+            except Exception as e:  # noqa: BLE001
+                ident = None
+                log("rom id failed for", g["title"], e)
+            extra["rom_id_done"] = True
+            if ident:
+                extra["rom_id"] = {k: ident.get(k) for k in ("name", "serial") if ident.get(k)}
+                if ident.get("name"):
+                    extra["rom_name"] = ident["name"]       # exact name -> exact box art match
+                    if "title" not in locked:
+                        info["title"] = clean_rom_title(ident["name"])
+                for k_src, k_dst in (("description", "description"), ("developer", "developer"), ("publisher", "publisher"),
+                                     ("genre", "genres"), ("releaseyear", "release")):
+                    if ident.get(k_src):
+                        info[k_dst] = ident[k_src]
+                need_art = True
         if is_rom and need_art:
             system = PLATFORMS.get(extra.get("pid", ""), ("", "", [], ""))[3]
             if system:
@@ -1098,6 +1135,8 @@ class Metadata(threading.Thread):
         for k in ("description", "developer", "publisher", "release", "genres", "steam_appid"):
             if info.get(k) and k not in locked and (force or not g.get(k)):
                 upd[k] = info[k]
+        if info.get("title") and info["title"] != g["title"]:
+            upd["title"] = info["title"]
         for kind in ("cover", "hero", "logo"):
             if kind in locked or (g.get(kind) and not force and (not str(g[kind]).startswith("http"))):
                 continue
@@ -1296,13 +1335,24 @@ class Launcher:
             tmpl = cfg["emulators"].get(L["platform"], "")
             if not tmpl:
                 raise RuntimeError(f"No emulator set for {PLATFORMS[L['platform']][0]}. Add one in Settings → Emulators.")
+            rom = L["file"]
+            dirs = {str(Path(rom).parent)}
+            if L.get("discs") and len(L["discs"]) > 1:
+                # multi-disc game: an .m3u playlist lets the emulator swap discs
+                m3u_dir = DATA_DIR / "m3u"
+                m3u_dir.mkdir(parents=True, exist_ok=True)
+                m3u = m3u_dir / (re.sub(r"[^A-Za-z0-9 ._-]+", "_", g["title"])[:80] + ".m3u")
+                m3u.write_text("\n".join(L["discs"]) + "\n")
+                rom = str(m3u)
+                dirs |= {str(Path(d).parent) for d in L["discs"]} | {str(m3u_dir)}
             parts = []
             for tok in shlex.split(tmpl):
                 tok = re.sub(r"\{core:([^}]+)\}", lambda m: retroarch_core(m.group(1)), tok)
-                parts.append(tok.replace("{rom}", L["file"]))
+                parts.append(tok.replace("{rom}", rom))
             if parts[:2] == ["flatpak", "run"]:
-                # sandboxed emulators can't always see ~/Games: give this one access to the game's folder
-                parts.insert(2, f"--filesystem={Path(L['file']).parent}")
+                # sandboxed emulators can't always see ~/Games: give this one access to the game's folder(s)
+                for d in sorted(dirs):
+                    parts.insert(2, f"--filesystem={d}")
             return parts + args, env, str(Path(L["file"]).parent)
         if t == "file":
             f = Path(L["file"])
@@ -1882,6 +1932,167 @@ class PlaytimeWatcher(threading.Thread):
 
 
 # =========================================================================== #
+# ROM identification: disc serials (PS1/PS2/PSP) and cartridge checksums
+# =========================================================================== #
+LRDB = "https://raw.githubusercontent.com/libretro/libretro-database/master/metadat/"
+DISC_DB = {"ps1": "Sony - PlayStation.dat", "ps2": "Sony - PlayStation 2.dat", "psp": "Sony - PlayStation Portable.dat"}
+CART_DB = {"gba": "Nintendo - Game Boy Advance", "gb": "Nintendo - Game Boy", "gbc": "Nintendo - Game Boy Color",
+           "n64": "Nintendo - Nintendo 64", "snes": "Nintendo - Super Nintendo Entertainment System",
+           "nes": "Nintendo - Nintendo Entertainment System", "genesis": "Sega - Mega Drive - Genesis",
+           "nds": "Nintendo - Nintendo DS"}
+_DATS: dict[str, list[dict]] = {}
+_DAT_LOCK = threading.Lock()
+
+
+def load_dat(path: str) -> list[dict]:
+    """Parse a clrmamepro .dat from libretro-database (cached for 30 days)."""
+    with _DAT_LOCK:
+        if path in _DATS:
+            return _DATS[path]
+        cache = CACHE_DIR / "romdb" / (re.sub(r"[^A-Za-z0-9]+", "_", path) + ".dat")
+        text = ""
+        if cache.exists() and time.time() - cache.stat().st_mtime < 30 * 86400:
+            text = cache.read_text(errors="ignore")
+        else:
+            try:
+                text = http_get(LRDB + urllib.parse.quote(path), timeout=90, raw=True).decode("utf-8", "ignore")
+                cache.parent.mkdir(parents=True, exist_ok=True)
+                cache.write_text(text)
+            except Exception as e:  # noqa: BLE001
+                log("rom database download failed:", path, e)
+                text = cache.read_text(errors="ignore") if cache.exists() else ""
+        games = []
+        for block in re.split(r"\n(?=game \()", text):
+            if not block.startswith("game ("):
+                continue
+            d = {k: v for k, v in re.findall(r'^\t(\w+) "((?:[^"\\]|\\.)*)"', block, re.M)}
+            crc = re.search(r"\bcrc ([0-9A-Fa-f]{8})", block)
+            if crc:
+                d["crc"] = crc.group(1).upper()
+            d["name"] = d.get("name") or d.get("comment") or ""
+            if d["name"]:
+                games.append(d)
+        _DATS[path] = games
+        return games
+
+
+def iso_read_file(path: Path, want: str, max_bytes=65536) -> bytes | None:
+    """Read a small file from the root of an ISO9660 image (.iso, or raw 2352-byte .bin)."""
+    with open(path, "rb") as f:
+        layout = None
+        for size, off in ((2048, 0), (2352, 24), (2352, 16)):
+            f.seek(16 * size + off + 1)
+            if f.read(5) == b"CD001":
+                layout = (size, off)
+                break
+        if not layout:
+            return None
+        size, off = layout
+
+        def sector(lba, n=1):
+            out = b""
+            for i in range(n):
+                f.seek((lba + i) * size + off)
+                out += f.read(2048)
+            return out
+        pvd = sector(16)
+        root_lba = struct.unpack_from("<I", pvd, 156 + 2)[0]
+        root_len = struct.unpack_from("<I", pvd, 156 + 10)[0]
+        data = sector(root_lba, max(1, min(16, (root_len + 2047) // 2048)))
+        i = 0
+        while i < len(data):
+            ln = data[i]
+            if ln == 0:
+                i = (i // 2048 + 1) * 2048
+                continue
+            lba = struct.unpack_from("<I", data, i + 2)[0]
+            flen = struct.unpack_from("<I", data, i + 10)[0]
+            nlen = data[i + 32]
+            name = data[i + 33:i + 33 + nlen].decode("ascii", "ignore").split(";")[0].upper()
+            if name == want.upper():
+                return sector(lba, max(1, (min(flen, max_bytes) + 2047) // 2048))[:min(flen, max_bytes)]
+            i += ln
+    return None
+
+
+def disc_serial(rom: Path, pid: str) -> str | None:
+    p = rom
+    if p.suffix.lower() == ".cue":       # read the first track's .bin
+        m = re.search(r'FILE\s+"([^"]+)"', p.read_text(errors="ignore"), re.I)
+        p = p.parent / m.group(1) if m else p
+    if p.suffix.lower() not in (".iso", ".bin", ".img"):
+        return None                     # .chd / .cso are compressed: we can't peek inside
+    try:
+        if pid == "psp":
+            umd = iso_read_file(p, "UMD_DATA.BIN", 64)
+            m = re.match(rb"([A-Z]{4})-?(\d{5})", umd or b"")
+            return f"{m.group(1).decode()}-{m.group(2).decode()}" if m else None
+        cnf = iso_read_file(p, "SYSTEM.CNF", 4096)
+        m = re.search(rb"([A-Z]{4})[_-](\d{3})\.?(\d{2})", cnf or b"")
+        return f"{m.group(1).decode()}-{m.group(2).decode()}{m.group(3).decode()}" if m else None
+    except (OSError, struct.error):
+        return None
+
+
+def file_crc32(path: Path, limit=256 * 1024 * 1024) -> str | None:
+    if path.stat().st_size > limit:
+        return None
+    crc = 0
+    with open(path, "rb") as f:
+        while chunk := f.read(1 << 20):
+            crc = zlib.crc32(chunk, crc)
+    return f"{crc & 0xFFFFFFFF:08X}"
+
+
+def identify_rom(g: dict) -> dict | None:
+    """Exact game for a ROM file: {'name': 'Max Payne (USA)', 'serial': ..., 'description': ...}."""
+    ex = json.loads(g.get("extra") or "{}")
+    pid = ex.get("pid")
+    L = json.loads(g.get("launch") or "{}")
+    rom = Path(L.get("file") or "")
+    if not pid or not rom.is_file():
+        return None
+    if pid in DISC_DB:
+        serial = disc_serial(rom, pid)
+        if serial:
+            for d in load_dat(DISC_DB[pid]):
+                if d.get("serial", "").upper().replace("_", "-") == serial:
+                    return {**d, "serial": serial}
+            return {"serial": serial}
+        return None
+    if pid in CART_DB and rom.suffix.lower() not in (".zip", ".7z"):
+        crc = file_crc32(rom)
+        if crc:
+            for d in load_dat(f"no-intro/{CART_DB[pid]}.dat"):
+                if d.get("crc") == crc:
+                    return d
+    return None
+
+
+# =========================================================================== #
+# Start in the background at login
+# =========================================================================== #
+AUTOSTART = Path(os.environ.get("XDG_CONFIG_HOME", HOME / ".config")) / "autostart" / "gameshelf-background.desktop"
+
+
+def set_autostart(on: bool):
+    if on:
+        AUTOSTART.parent.mkdir(parents=True, exist_ok=True)
+        AUTOSTART.write_text(f"""[Desktop Entry]
+Type=Application
+Name=Gameshelf (background)
+Comment=Keeps Gameshelf ready: instant window, playtime tracking and updates
+Exec={gameshelf_cmd()} background
+Icon=gameshelf
+NoDisplay=true
+X-KDE-autostart-after=panel
+X-GNOME-Autostart-enabled=true
+""")
+    elif AUTOSTART.exists():
+        AUTOSTART.unlink()
+
+
+# =========================================================================== #
 # Debug info (for bug reports)
 # =========================================================================== #
 def debug_info(db: "DB", gid: str | None, launcher: "Launcher") -> str:
@@ -2158,6 +2369,9 @@ def public(g: dict, full=False) -> dict:
     out["collections"] = json.loads(g.get("collections") or "[]")
     ym = re.search(r"(19[5-9]\d|20\d\d)", g.get("release") or "")
     out["year"] = int(ym.group(1)) if ym else None
+    _ex = json.loads(g.get("extra") or "{}")
+    out["discs"] = _ex.get("discs")
+    out["serial"] = (_ex.get("rom_id") or {}).get("serial")
     ex0 = json.loads(g.get("extra") or "{}")
     out["update_available"] = bool(ex0.get("gh_latest") and ex0.get("gh_latest") != ex0.get("gh_tag"))
     for kind in ("cover", "hero", "logo"):
@@ -2395,7 +2609,9 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
             if path == "/api/settings":
                 update_config(**{k: b[k] for k in ("sources", "folders", "emulators", "steamgriddb_key", "proton", "wineprefix",
                                                    "show_uninstalled", "auto_update", "perf_defaults", "backup_before_launch",
-                                                   "steam_sync") if k in b})
+                                                   "steam_sync", "autostart") if k in b})
+                if "autostart" in b:
+                    set_autostart(bool(b["autostart"]))
                 if any(k in b for k in ("sources", "folders")):
                     threading.Thread(target=lambda: (lib.scan(), meta.wake.set()), daemon=True).start()
                 if b.get("steamgriddb_key"):
@@ -2473,10 +2689,18 @@ def serve():
     launcher = Launcher(db)
     updater = Updater(launcher)
     cfg = load_config()
+    try:
+        set_autostart(cfg.get("autostart", True))
+    except OSError as e:
+        log("autostart:", e)
     if cfg.get("meta_version") != VERSION:   # new version may find art the old one couldn't
         with db.lock:
             db.c.execute("UPDATE games SET meta='pending' WHERE meta IN ('notfound','error')")
             db.c.commit()
+        if vtuple(cfg.get("meta_version") or "0") < (1, 4, 0):
+            with db.lock:      # 1.4.0 can identify ROMs from their contents: look at every ROM once
+                db.c.execute("UPDATE games SET meta='pending' WHERE source='rom'")
+                db.c.commit()
         if vtuple(cfg.get("meta_version") or "0") < (1, 2, 2):
             # 1.2.2 fixes bad Steam / box-art matches: redo automatic matches (anything you set by hand is kept)
             for g in db.all("source IN ('folder','manual','rom')"):
@@ -2582,6 +2806,13 @@ def main(argv=None):
             p.wait()
             if argv[1] in L.running or True:
                 time.sleep(2)   # let playtime / Proton bookkeeping finish
+        return 0
+    if cmd == "background":       # started at login: run the service, no window
+        if server_up():
+            return 0
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "serve"],
+                         stdout=open(LOG_FILE, "a"), stderr=subprocess.STDOUT, start_new_session=True)
         return 0
     if cmd == "sync-steam":
         print(json.dumps(sync_steam(DB()), indent=2))
