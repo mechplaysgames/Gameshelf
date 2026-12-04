@@ -16,7 +16,7 @@ button{cursor:pointer}
 .search input:focus{border-color:var(--accent)}
 .search:before{content:"⌕";position:absolute;left:12px;top:6px;color:var(--mute);font-size:17px}
 .tb{display:flex;gap:8px;margin-left:auto;align-items:center}
-.btn{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:8px 12px;display:inline-flex;gap:7px;align-items:center;transition:.15s}
+.btn{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:8px 12px;display:inline-flex;gap:7px;align-items:center;transition:.15s;white-space:nowrap}
 .btn:hover{border-color:#3a4257;background:#1c2130}.btn.primary{background:var(--accent);border-color:var(--accent);color:#1a0d06;font-weight:700}
 .btn.primary:hover{background:#ff8c5e}.btn.ghost{background:transparent}.btn.sm{padding:5px 9px;font-size:13px}
 select.btn{padding-right:8px}
@@ -58,6 +58,7 @@ select.btn{padding-right:8px}
 .hero:after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,#0a0c1000 30%,#0a0c10cc 75%,var(--bg)),linear-gradient(90deg,#0a0c10d0,#0a0c1000 60%)}
 .hcontent{position:absolute;left:36px;right:36px;bottom:26px;z-index:2;display:flex;gap:28px;align-items:flex-end}
 .hcover{width:170px;aspect-ratio:2/3;border-radius:var(--r);overflow:hidden;box-shadow:0 12px 40px #000c;flex:none;position:relative;background:var(--panel2)}
+.poster{isolation:isolate}
 .hcover img{width:100%;height:100%;object-fit:cover}
 .hlogo{max-width:440px;max-height:150px;object-fit:contain;object-position:left bottom;filter:drop-shadow(0 4px 20px #000)}
 .htitle{font-size:40px;font-weight:800;margin:0;line-height:1.05;text-shadow:0 4px 24px #000}
@@ -107,6 +108,9 @@ body.couch .card:focus .poster{box-shadow:0 0 0 4px var(--accent),0 20px 40px #0
 body.couch .cname{font-size:16px}body.couch #size,body.couch #sort{display:none}
 .couchnav{display:none;gap:8px;padding:10px 48px 0;overflow:auto}body.couch .couchnav{display:flex}
 .couchnav span{padding:8px 16px;border-radius:30px;background:var(--panel2);white-space:nowrap;color:#c9cfdb}.couchnav span.on{background:var(--accent);color:#1a0d06;font-weight:700}
+.poster.fitbg::before{content:"";position:absolute;inset:-24px;background:var(--bg) center/cover no-repeat;filter:blur(18px) brightness(.5) saturate(1.2)}
+.poster img.fit,.hcover img.fit{object-fit:contain;position:relative;z-index:1;filter:drop-shadow(0 6px 14px #000a)}
+.hcover.fitbg::before{content:"";position:absolute;inset:-24px;background:var(--bg) center/cover no-repeat;filter:blur(18px) brightness(.5)}
 ::-webkit-scrollbar{width:10px;height:10px}::-webkit-scrollbar-thumb{background:#262c3a;border-radius:10px;border:2px solid var(--bg)}
 @media (max-width:860px){.app{grid-template-columns:1fr}.side{display:none}.detail{left:0}.dbody{grid-template-columns:1fr}.brand{width:auto}}
 </style></head>
@@ -190,7 +194,10 @@ function setView(v){S.view=v;$("#vtitle").textContent=v.label||(v.kind==="decade
 async function toggleOff(on){S.showOff=on;S.settings.show_uninstalled=on;api("/api/settings",{show_uninstalled:on});renderSide();renderGrid()}
 
 /* ---------- grid ---------- */
-function poster(g,cls=""){return g.cover?`<img loading="lazy" src="${esc(g.cover)}" alt="" onerror="this.replaceWith(phEl(this.dataset.t))" data-t="${esc(g.title)}">`:
+// covers that aren't poster-shaped (square PS1 boxes, wide N64/SNES boxes, banners) are shown whole over a blurred copy
+function fitCover(img){const ar=img.naturalWidth/img.naturalHeight;if(!ar||Math.abs(ar-2/3)<=0.1)return;img.classList.add("fit");
+  const p=img.parentElement;p.classList.add("fitbg");p.style.setProperty("--bg",`url("${img.src.replace(/"/g,"%22")}")`)}
+function poster(g,cls=""){return g.cover?`<img loading="lazy" src="${esc(g.cover)}" alt="" onload="fitCover(this)" onerror="this.replaceWith(phEl(this.dataset.t))" data-t="${esc(g.title)}">`:
   `<div class="ph" style="--h:${hue(g.title)}">${esc(g.title)}</div>`}
 function logoFail(img){const h=document.createElement("h1");h.className="htitle";h.textContent=img.dataset.t;img.replaceWith(h)}
 function phEl(t){const d=document.createElement("div");d.className="ph";d.style.setProperty("--h",hue(t||""));d.textContent=t;return d}

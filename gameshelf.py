@@ -35,7 +35,7 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-VERSION = "1.5.0"
+VERSION = "1.5.1"
 UPDATE_REPO = "mechplaysgames/Gameshelf"
 APP = "Gameshelf"
 HOME = Path.home()
@@ -1224,7 +1224,7 @@ class Metadata(threading.Thread):
                     info["publisher"] = ", ".join(d.get("publishers") or []) or None
                     info["release"] = (d.get("release_date") or {}).get("date") or None
                     info["genres"] = ", ".join(x.get("description", "") for x in d.get("genres") or []) or None
-                    extra["header"] = extra.get("header") or d.get("header_image")
+                    extra["header"] = d.get("header_image") or extra.get("header")
             cdn = f"https://cdn.cloudflare.steamstatic.com/steam/apps/{appid}"
             art.setdefault("cover", f"{cdn}/library_600x900_2x.jpg")
             art.setdefault("hero", f"{cdn}/library_hero.jpg")
@@ -1295,7 +1295,8 @@ class Metadata(threading.Thread):
                 if w.get("cover"):
                     p = self.fetch_image(w["cover"], g["id"], kind)
                     extra["art_source"] = "wikipedia"
-            if kind == "cover" and not p and extra.get("header"):
+            header_ok = g["source"] in ("steam", "heroic", "lutris") or bool(appid)
+            if kind == "cover" and not p and extra.get("header") and header_ok:
                 p = self.fetch_image(extra["header"], g["id"], "header")      # last resort: wide banner
             if kind == "hero" and not p and art.get("hero2"):
                 p = self.fetch_image(art["hero2"], g["id"], "hero")
@@ -2955,6 +2956,18 @@ def serve():
         with db.lock:
             db.c.execute("UPDATE games SET meta='pending' WHERE meta IN ('notfound','error')")
             db.c.commit()
+        if vtuple(cfg.get("meta_version") or "0") < (1, 5, 1):
+            for g in db.all("source IN ('folder','manual')"):
+                locked = set(json.loads(g.get("locked") or "[]"))
+                ex = json.loads(g.get("extra") or "{}")
+                if "cover" in locked:
+                    continue
+                stale_hdr = ex.pop("header", None)
+                cov = str(g.get("cover") or "")
+                upd = {"extra": json.dumps(ex)}
+                if stale_hdr and cov.endswith(("_header.jpg", "_header.png")):
+                    upd.update(cover=None, meta="pending")     # it was showing an old match's banner
+                db.update(g["id"], **upd)
         if vtuple(cfg.get("meta_version") or "0") < (1, 5, 0):
             for g in db.all("source IN ('folder','manual')"):   # 1.5.0 reads games' own files to identify them
                 locked = set(json.loads(g.get("locked") or "[]"))
