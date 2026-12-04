@@ -117,7 +117,7 @@ body.couch .cname{font-size:16px}body.couch #size,body.couch #sort{display:none}
     <div class="search"><input id="q" placeholder="Search your games…  ( / )" autocomplete="off"></div>
     <select class="btn" id="sort" title="Sort">
       <option value="recent">Recently played</option><option value="name">A → Z</option>
-      <option value="added">Recently added</option><option value="playtime">Most played</option>
+      <option value="added">Recently added</option><option value="playtime">Most played</option><option value="year">Release date</option>
     </select>
     <input type="range" id="size" min="120" max="240" value="158" title="Cover size" style="width:90px;accent-color:var(--accent)">
     <div class="tb">
@@ -157,13 +157,17 @@ const STATUSES=[["playing","▶ Playing"],["backlog","☰ Backlog"],["beaten","�
 function inView(g){const v=S.view;
   if(g.hidden&&v.kind!=="hidden")return false; if(v.kind==="hidden")return!!g.hidden;
   if(!g.primary&&!["store","platform","uninstalled"].includes(v.kind))return false;
+  const day=86400,now=Date.now()/1000;
+  if(v.kind==="shelf"){if(v.val==="new")return now-(g.added_at||0)<30*day&&(g.added_at||0)>((S.settings&&S.settings.library_created)||0);if(v.val==="never")return g.installed&&!g.last_played&&!g.playtime;if(v.val==="old")return g.last_played&&now-g.last_played>90*day}
+  if(v.kind==="genre")return(g.genres||"").split(",").map(x=>x.trim()).includes(v.val);
+  if(v.kind==="decade")return g.year&&Math.floor(g.year/10)*10===v.val;
   if(v.kind==="status")return g.status===v.val; if(v.kind==="coll")return(g.collections||[]).includes(v.val);
   if(!g.installed&&!S.showOff&&v.kind!=="uninstalled")return false;
   if(v.kind==="fav")return!!g.favorite; if(v.kind==="recent")return!!g.last_played;
   if(v.kind==="store")return g.store===v.val; if(v.kind==="platform")return g.platform===v.val;
   if(v.kind==="uninstalled")return!g.installed; return true}
 function sorted(list){const s=S.sort;return list.sort(s==="name"?(a,b)=>a.title.localeCompare(b.title):s==="added"?(a,b)=>(b.added_at||0)-(a.added_at||0):
-  s==="playtime"?(a,b)=>(b.playtime||0)-(a.playtime||0)||a.title.localeCompare(b.title):(a,b)=>(b.last_played||0)-(a.last_played||0)||a.title.localeCompare(b.title))}
+  s==="playtime"?(a,b)=>(b.playtime||0)-(a.playtime||0)||a.title.localeCompare(b.title):s==="year"?(a,b)=>(b.year||0)-(a.year||0)||a.title.localeCompare(b.title):(a,b)=>(b.last_played||0)-(a.last_played||0)||a.title.localeCompare(b.title))}
 function visible(){const q=S.q.trim().toLowerCase();return sorted(S.games.filter(g=>inView(g)&&(!q||g.title.toLowerCase().includes(q)||(g.store||"").toLowerCase().includes(q)||(g.platform||"").toLowerCase().includes(q))))}
 
 /* ---------- sidebar ---------- */
@@ -174,11 +178,14 @@ function renderSide(){const live=S.games.filter(g=>!g.hidden&&(g.installed||S.sh
   $("#side").innerHTML=`<h4>Library</h4>${nav("all",undefined,"All games",cnt(g=>g.primary))}${nav("fav",undefined,"★ Favorites",cnt(g=>g.primary&&g.favorite))}${nav("recent",undefined,"Recently played",cnt(g=>g.primary&&g.last_played))}
    ${STATUSES.map(([k,l])=>cnt(g=>g.primary&&g.status===k)?nav("status",k,l,cnt(g=>g.primary&&g.status===k)):"").join("")}
    ${(()=>{const m={};live.forEach(g=>(g.collections||[]).forEach(c=>m[c]=(m[c]||0)+1));const e=Object.entries(m).sort();return e.length?`<h4>Collections</h4>${e.map(([k,n])=>nav("coll",k,k,n)).join("")}`:""})()}
+   <h4>Shelves</h4>${(()=>{const d=86400,n=Date.now()/1000;return[["new","✦ Recently added",g=>n-(g.added_at||0)<30*d&&(g.added_at||0)>((S.settings&&S.settings.library_created)||0)],["never","◌ Never played",g=>g.installed&&!g.last_played&&!g.playtime],["old","↺ Haven't played in a while",g=>g.last_played&&n-g.last_played>90*d]].map(([k,l,f])=>{const c=cnt(g=>g.primary&&f(g));return c?nav("shelf",k,l,c):""}).join("")})()}
+   ${(()=>{const m={};live.filter(g=>g.primary).forEach(g=>(g.genres||"").split(",").map(x=>x.trim()).filter(Boolean).forEach(x=>m[x]=(m[x]||0)+1));const e=Object.entries(m).sort((a,b)=>b[1]-a[1]).slice(0,12);return e.length?`<h4>Genres</h4>${e.map(([k,c])=>nav("genre",k,k,c)).join("")}`:""})()}
+   ${(()=>{const m={};live.filter(g=>g.primary&&g.year).forEach(g=>{const d=Math.floor(g.year/10)*10;m[d]=(m[d]||0)+1});const e=Object.entries(m).sort((a,b)=>b[0]-a[0]);return e.length?`<h4>Released</h4>${e.map(([k,c])=>nav("decade",+k,k+"s",c)).join("")}`:""})()}
    <h4>Stores & launchers</h4>${by("store").map(([k,n])=>nav("store",k,k,n)).join("")}
    <h4>Platforms</h4>${by("platform").map(([k,n])=>nav("platform",k,k,n)).join("")}
    <h4>More</h4>${off?nav("uninstalled",undefined,"Not installed",off):""}${hid?nav("hidden",undefined,"Hidden",hid):""}
    <label class="toggle"><input type="checkbox" ${S.showOff?"checked":""} onchange="toggleOff(this.checked)"> Show games that aren't installed</label>`}
-function setView(v){S.view=v;$("#vtitle").textContent=v.label||"All games";closeDetail();renderSide();renderGrid();$("#main").scrollTop=0}
+function setView(v){S.view=v;$("#vtitle").textContent=v.label||(v.kind==="decade"?v.val+"s":"All games");closeDetail();renderSide();renderGrid();$("#main").scrollTop=0}
 async function toggleOff(on){S.showOff=on;S.settings.show_uninstalled=on;api("/api/settings",{show_uninstalled:on});renderSide();renderGrid()}
 
 /* ---------- grid ---------- */
@@ -210,10 +217,10 @@ async function openGame(id){const g=await api("/api/game?id="+encodeURIComponent
    <div class="dbody"><div>${detailExtras(g)}${g.description?`<p>${esc(g.description)}</p>`:`<p style="color:var(--mute)">${g.meta==="pending"?"Looking up info for this game…":"No description yet. Use ✎ Edit to add one, or ↻ Refresh info to search again."}</p>`}</div>
    <div class="facts">${[["Played",fmtTime(g.playtime)],["Last played",ago(g.last_played)],["Developer",g.developer],["Publisher",g.publisher],["Released",g.release],["Source",g.store],["Proton",(g.launch&&g.launch.type==="file"&&/\.exe$/i.test(g.launch.file||""))?(g.proton?"Pinned by you":g.proton_auto&&g.proton_auto.good?"Auto · found a working version":"Auto"):null],
      ["Location",g.path]].filter(x=>x[1]).map(([a,b])=>`<div class="fact"><span>${a}</span><span>${esc(b)}</span></div>`).join("")}</div></div>`;
-  d.classList.add("show");d.scrollTop=0;history.pushState({g:id},"")}
+  d.classList.add("show");d.scrollTop=0;history.pushState({g:id},"");loadShots(id)}
 function closeDetail(){$("#detail").classList.remove("show");S.cur=null}
 window.onpopstate=()=>{if($("#modal").classList.contains("show"))closeModal();else closeDetail()};
-async function play(id){try{S.running=[{id,title:""}];const r=await api("/api/launch",{id});toast(r.result==="already running"?"Already running":"Launching…");setTimeout(load,1500)}catch(e){toast(e.message,1)}}
+async function play(id){try{S.running=[{id,title:""}];const r=await api("/api/launch",{id});toast(r.result==="already running"?"Already running":"Launching…");setTimeout(load,1500)}catch(e){S.running=[];toast(e.message+(/emulator/i.test(e.message)?" (see ⚙ Settings → Emulators)":""),1)}}
 async function flag(k,v){await api("/api/game/flag",{id:S.cur.id,[k]:v});await load();openGame(S.cur.id)}
 async function refreshMeta(){await api("/api/game/refresh",{id:S.cur.id});toast("Searching for info and artwork…");pollCur()}
 async function removeGame(){if(!confirm("Remove this game from Gameshelf? (Your files aren't touched.)"))return;await api("/api/game/delete",{id:S.cur.id});closeDetail();load()}
@@ -229,7 +236,7 @@ function detailExtras(g){
     <button class="btn sm" onclick="projCheck()">Check</button>${g.gh_latest&&g.gh_latest!==g.gh_tag?'<button class="btn sm primary" onclick="projInstall()">Update now</button>':""}</div></div>`:"";
   const saves=g.source!=="rom"?`<div class="sec"><h5>Saves</h5><div class="row"><span style="flex:1;color:var(--mute)">${S.tools&&S.tools.ludusavi?(g.backup!==false?"Backed up automatically before each launch":"Automatic backups off for this game"):"Install Ludusavi in ⚙ Settings → Saves to back up saves"}</span>
     ${S.tools&&S.tools.ludusavi?`<button class="btn sm" onclick="backup(false)">Back up now</button><button class="btn sm" onclick="backup(true)">Restore</button>`:""}</div></div>`:"";
-  return vers+upd+st+saves}
+  return lastExitLine(g)+vers+upd+st+saves+'<div id="shots"></div>'}
 function dropColl(i){const c=[...(S.cur.collections||[])];c.splice(i,1);setMeta({collections:c})}
 async function setMeta(b){try{await api("/api/game/meta",{id:S.cur.id,...b});await load();openGame(S.cur.id)}catch(e){toast(e.message,1)}}
 async function projCheck(){toast("Checking for updates…");try{const r=await api("/api/game/project",{id:S.cur.id});toast(r.repo?(r.update?`${r.latest} is available`:`Up to date (${r.latest||"no releases"})`):"No GitHub project set — add one in ✎ Edit → Launch");openGame(S.cur.id)}catch(e){toast(e.message,1)}}
@@ -257,6 +264,23 @@ function renderCouchNav(){if(!document.body.classList.contains("couch"))return;c
 function couchStep(d){const v=couchViews();let i=v.findIndex(x=>x.kind===S.view.kind&&x.val===S.view.val);i=(i+d+v.length)%v.length;setView(v[i]);renderCouchNav();setTimeout(()=>focusCard(0),50)}
 function toggleCouch(on){on=on===undefined?!document.body.classList.contains("couch"):on;document.body.classList.toggle("couch",on);
   if(on){document.documentElement.requestFullscreen&&document.documentElement.requestFullscreen().catch(()=>{});renderCouchNav();setTimeout(()=>focusCard(0),100)}else if(document.fullscreenElement)document.exitFullscreen()}
+/* ---------- 1.3: debug info, screenshots, health ---------- */
+async function copyDebug(id){try{const r=await api("/api/debug"+(id?"?id="+encodeURIComponent(id):""));
+  try{await navigator.clipboard.writeText(r.text);toast("Debug info copied — paste it to Claude")}catch(_){modal(`<header><h3>Debug info</h3><button class="btn ghost" onclick="closeModal()">✕</button></header><div class="body"><p class="hint">Copy this and paste it to Claude:</p><textarea class="in" style="min-height:360px;font:12px monospace">${esc(r.text)}</textarea></div>`)}}catch(e){toast(e.message,1)}}
+async function showLog(id){const r=await api("/api/debug?id="+encodeURIComponent(id));modal(`<header><h3>Last launch details</h3><button class="btn ghost" onclick="closeModal()">✕</button></header><div class="body"><pre style="white-space:pre-wrap;font:12px/1.5 monospace;background:var(--bg);padding:12px;border-radius:9px;max-height:60vh;overflow:auto">${esc(r.text)}</pre></div><footer><button class="btn" onclick="copyDebug('${esc(id)}')">Copy</button><button class="btn primary" onclick="closeModal()">Close</button></footer>`)}
+function lastExitLine(g){const x=g.last_exit;if(!x)return"";const bad=x.code&&x.seconds<60;
+  return `<div class="sec" style="${bad?"border-color:#ff5d5d80":""}"><h5>Last launch</h5><div class="row"><span style="flex:1">${bad?`⚠ Closed with error ${x.code} after ${x.seconds}s`:`Ran for ${fmtTime(Math.round(x.seconds/60))||"under a minute"}`} · ${ago(x.time)}</span><button class="btn sm" onclick="showLog('${esc(g.id)}')">Show log</button><button class="btn sm" onclick="copyDebug('${esc(g.id)}')">Copy debug info</button></div></div>`}
+async function loadShots(id){try{const s=await api("/api/screens?id="+encodeURIComponent(id));const box=$("#shots");if(!box||!S.cur||S.cur.id!==id)return;
+  box.innerHTML=s.length?`<div class="sec"><h5>Screenshots · ${s.length}</h5><div style="display:flex;gap:8px;overflow-x:auto;padding-bottom:4px">${s.map((u,i)=>`<img src="${u}" loading="lazy" onclick="lightbox(${i})" style="height:110px;border-radius:8px;cursor:pointer;flex:none">`).join("")}</div></div>`:"";S._shots=s}catch(e){}}
+function lightbox(i){const s=S._shots||[];if(!s.length)return;i=(i+s.length)%s.length;S._lb=i;
+  modal(`<div style="position:relative;background:#000;border-radius:16px;overflow:hidden"><img src="${s[i]}" style="width:100%;display:block;max-height:80vh;object-fit:contain">
+  <button class="btn" style="position:absolute;left:10px;top:50%" onclick="lightbox(S._lb-1)">‹</button><button class="btn" style="position:absolute;right:10px;top:50%" onclick="lightbox(S._lb+1)">›</button>
+  <button class="btn" style="position:absolute;right:10px;top:10px" onclick="closeModal()">✕</button></div>`);$("#sheet").style.width="min(1200px,100%)"}
+async function healthPanel(){const box=$("#health");if(!box)return;box.innerHTML='<p class="hint">Checking your emulators…</p>';
+  try{const h=await api("/api/emulators/health");if(!h.length){box.innerHTML="";return}
+   box.innerHTML=`<div class="sec"><h5>Emulator check</h5>${h.map(x=>`<div class="ver" style="align-items:flex-start"><span><b>${x.ok?"✅":"⚠"} ${esc(x.name)}</b> <small style="color:var(--mute)">· ${x.games} game${x.games>1?"s":""}</small>${x.problems.map(p=>`<br><small style="color:#ffb3a1">${esc(p)}</small>`).join("")}</span>
+    <span class="row" style="flex-wrap:wrap;justify-content:flex-end">${x.fixes.map(f=>`<button class="btn sm ${f.kind==="folder"?"":"primary"}" onclick='fixEmu(${JSON.stringify(f.kind)},${JSON.stringify(f.id)},this)'>${esc(f.label)}</button>`).join("")}</span></div>`).join("")}</div>`}catch(e){box.innerHTML=`<p class="hint">${esc(e.message)}</p>`}}
+async function fixEmu(kind,id,btn){btn.disabled=true;try{const r=await api("/api/emulators/fix",{kind,id});toast(r.message);setTimeout(healthPanel,kind==="flatpak"?60000:1500)}catch(e){toast(e.message,1);btn.disabled=false}}
 /* ---------- modals ---------- */
 function modal(html){$("#sheet").innerHTML=html;$("#modal").classList.add("show");setTimeout(()=>{const f=$("#sheet input,#sheet textarea");f&&f.focus()},50)}
 function closeModal(){$("#modal").classList.remove("show")}
@@ -296,7 +320,7 @@ async function openEdit(){if(!S.protons)S.protons=await api("/api/protons").catc
   <p class="hint">${g.proton_auto&&g.proton_auto.good?`Automatic has found that <b>${esc(((S.protons||[]).find(p=>p.value===g.proton_auto.good)||{name:g.proton_auto.good}).name)}</b> works for this game. <a href="#" style="color:var(--accent2)" onclick="event.preventDefault();resetProton()">Start over</a>`:"Automatic applies this game's known fixes and, if it crashes at startup, tries the next Proton version on the next launch."}</p>`:""}
   ${isFile&&/\.exe$/i.test(L.file||"")?`<label class="f"><span>Wine/Proton prefix for this game (where its saves live)</span><div class="row"><input class="in" id="e_prefix" value="${esc(g.prefix||"")}" placeholder="${esc(S.settings.wineprefix)}"><button class="btn" onclick="pick('dir','#e_prefix')">Browse…</button></div></label>`:""}
  </div></div><footer><button class="btn" onclick="closeModal()">Cancel</button><button class="btn primary" onclick="saveEdit()">Save</button></footer>`)}
-function etab(i){document.querySelectorAll(".tab").forEach((t,j)=>t.classList.toggle("on",i===j));document.querySelectorAll(".etab").forEach((t,j)=>t.style.display=i===j?"":"none")}
+function etab(i){document.querySelectorAll(".tab").forEach((t,j)=>t.classList.toggle("on",i===j));if(document.querySelectorAll(".tab")[i]&&document.querySelectorAll(".tab")[i].textContent==="Emulators")healthPanel();document.querySelectorAll(".etab").forEach((t,j)=>t.style.display=i===j?"":"none")}
 async function findMatches(){const box=$("#e_matches");box.innerHTML='<p class="hint">Searching…</p>';
  try{const m=await api("/api/game/matches",{id:S.cur.id,query:$("#e_q").value});box.innerHTML=m.length?m.map(x=>`<div onclick="useMatch(${x.appid})" title="${esc(x.name)}"><img src="${esc(x.cover)}" onerror="this.src='${esc(x.header||"")}'"><small>${esc(x.name)}</small></div>`).join(""):'<p class="hint">No matches. Try a shorter name.</p>'}catch(e){box.innerHTML=`<p class="hint">${esc(e.message)}</p>`}}
 async function useMatch(appid){await api("/api/game/refresh",{id:S.cur.id,steam_appid:appid,reset_art:true});closeModal();toast("Updating artwork and info…");pollCur()}
@@ -324,7 +348,7 @@ async function openSettings(){S.settings=await api("/api/settings");const s=S.se
  <div class="etab" style="display:none"><div class="flist" id="flist">${frows()}</div>
    <div class="row" style="margin-top:6px"><button class="btn" onclick="fadd()">＋ Add folder…</button><button class="btn ghost" onclick="fdetect()">Detect from ~/Games again</button></div>
    <p class="hint" style="margin-top:12px"><b>Folder of games</b>: each sub-folder is a game. <b>One game</b>: the folder itself is a game. <b>ROMs</b>: each ROM file (or ROM sub-folder) is a game.</p></div>
- <div class="etab" style="display:none"><p class="hint" style="margin:0 0 12px">Command used to start each system's games. <code>{rom}</code> is the game file; <code>{core:name}</code> picks a RetroArch core.</p>
+ <div class="etab" style="display:none"><div id="health"></div><p class="hint" style="margin:0 0 12px">Command used to start each system's games. <code>{rom}</code> is the game file; <code>{core:name}</code> picks a RetroArch core.</p>
    ${Object.entries(P).map(([k,n])=>`<label class="f"><span>${esc(n)}</span><input class="in" data-emu="${k}" value="${esc(s.emulators[k]||"")}" placeholder="Not set"></label>`).join("")}</div>
  <div class="etab" style="display:none"><label class="f"><span>Proton version (umu downloads it automatically)</span><input class="in" id="s_proton" value="${esc(s.proton)}"></label>
    <label class="f"><span>Default Wine prefix (where Windows games keep their saves)</span><div class="row"><input class="in" id="s_prefix" value="${esc(s.wineprefix)}"><button class="btn" onclick="pick('dir','#s_prefix')">Browse…</button></div></label>
@@ -346,7 +370,7 @@ async function openSettings(){S.settings=await api("/api/settings");const s=S.se
  <div class="etab" style="display:none"><p style="margin-top:0">You're on <b>Gameshelf ${esc(S.version||"")}</b>.</p>
    <label class="toggle" style="padding-left:0"><input type="checkbox" id="s_auto" ${s.auto_update!==false?"checked":""}> Install updates automatically</label>
    <p class="hint" style="margin-top:6px">Gameshelf checks for a new version when it starts and every 6 hours, installs it quietly, and restarts itself (never while a game you launched from here is running).</p>
-   <button class="btn" onclick="checkUpdate(this)">Check for updates now</button> <span class="hint" id="upd_msg"></span></div>
+   <button class="btn" onclick="checkUpdate(this)">Check for updates now</button> <button class="btn" onclick="copyDebug()">Copy debug info</button> <span class="hint" id="upd_msg"></span></div>
  </div><footer><button class="btn" onclick="closeModal()">Cancel</button><button class="btn primary" onclick="saveSettings()">Save</button></footer>`)}
 function fset(i,k,v){S.settings.folders[i][k]=v;if(k==="type"){if(v==="roms"&&!S.settings.folders[i].platform)S.settings.folders[i].platform="ps2";redrawFolders()}}
 function fdel(i){S.settings.folders.splice(i,1);redrawFolders()}
