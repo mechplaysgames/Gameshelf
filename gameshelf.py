@@ -35,7 +35,7 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-VERSION = "1.5.2"
+VERSION = "1.6.0"
 UPDATE_REPO = "mechplaysgames/Gameshelf"
 APP = "Gameshelf"
 HOME = Path.home()
@@ -1059,7 +1059,8 @@ class Metadata(threading.Thread):
     # ---------- libretro thumbnails (ROMs) ----------
     LR_SYSTEMS_FOR_PC_PORTS = ["Sony - PlayStation 2", "Sony - PlayStation", "Nintendo - Nintendo 64", "Nintendo - GameCube",
                                "Microsoft - Xbox", "Nintendo - Super Nintendo Entertainment System", "Nintendo - Game Boy Advance",
-                               "Sega - Dreamcast", "Nintendo - Wii", "Sony - PlayStation 3", "Microsoft - Xbox 360"]
+                               "Sega - Dreamcast", "Nintendo - Wii", "Sony - PlayStation 3", "Microsoft - Xbox 360",
+                               "Nintendo - Nintendo DS", "Sony - PlayStation Portable"]
 
     @staticmethod
     def lr_repo(system: str) -> str:
@@ -1101,18 +1102,20 @@ class Metadata(threading.Thread):
         best, score = None, 0.0
         for cand in candidates:
             base = norm(clean_rom_title(cand))
-            if not base:
+            if not base or len(base) < 5:
                 continue
+            single = " " not in base
             for n in names:
-                nn = norm(clean_rom_title(n))
+                nn = norm(clean_rom_title(n.replace(" _ ", " & ")))   # libretro writes '&' as '_'
                 if not nn or nn[:2] != base[:2]:
                     continue
                 if sequel_numbers(clean_rom_title(cand)) != sequel_numbers(clean_rom_title(n)):
                     continue                      # never match a different entry in a series
                 raw = difflib.SequenceMatcher(None, base, nn).ratio()
-                if raw < 0.9 and len(base) >= 10 and (nn.startswith(base + " ") or base.startswith(nn + " ")):
+                if raw < 0.9 and len(base) >= 10 and (nn.startswith(base + " ")
+                                                      or (base.startswith(nn + " ") and len(nn) >= 0.75 * len(base))):
                     raw = 0.9          # 'Fatal Frame II' -> 'Fatal Frame II - Crimson Butterfly'
-                if raw < 0.9:
+                if raw < 0.9 or (single and nn != base):
                     continue
                 sc = raw + (0.03 if "(USA" in n else 0) - (0.02 if "(Rev" in n or "Demo" in n or "Beta" in n else 0)
                 if sc > score:
@@ -1223,7 +1226,9 @@ class Metadata(threading.Thread):
                         break
             if fid.get("company") and "developer" not in locked and not g.get("developer"):
                 info["developer"] = fid["company"]
-            extra["folder_id"] = {k: fid.get(k) for k in ("names", "company", "steam_appid", "gog_name") if fid.get(k)}
+            extra["folder_id"] = {k: fid.get(k) for k in ("names", "company", "steam_appid", "gog_name", "original") if fid.get(k)}
+            if fid.get("original"):
+                extra["original"] = fid["original"]
             if new_title and "title" not in locked and norm(new_title) != norm(g["title"]):
                 info["title"] = new_title
                 extra["folder_id"]["title"] = new_title
@@ -1279,19 +1284,29 @@ class Metadata(threading.Thread):
                     extra["lr_match"] = found.pop("match")
                 art.update({k: v for k, v in found.items() if k not in art})
         elif need_art and not appid and port:
-            # PC ports / recomps of console games: look for the original game's box art
-            for system in self.LR_SYSTEMS_FOR_PC_PORTS:
-                found = self.libretro_art(system, "", titles[0], titles[1:])
+            # PC ports / recomps of console games: use the original game's box art
+            orig = extra.get("original") or {}
+            # the identified original game only; otherwise the recomp's own names, never a bare one-word series name
+            cands = [orig["title"]] if orig.get("title") else [t for t in titles if " " in norm(t)]
+            systems = ([orig["system"]] if orig.get("system") else []) + [x for x in self.LR_SYSTEMS_FOR_PC_PORTS if x != orig.get("system")]
+            found = {}
+            for cand in cands:                       # most specific name first, searched on every console
+                for system in systems:
+                    found = self.libretro_art(system, "", cand)
+                    if found:
+                        break
                 if found:
-                    extra["lr_match"] = found.pop("match", None)
-                    art.update({k: v for k, v in found.items() if k not in art})
                     break
+            if found:
+                extra["lr_match"] = found.pop("match", None)
+                art.update({k: v for k, v in found.items() if k not in art})
         if cfg.get("steamgriddb_key") and (need_art or not g.get("hero") or not g.get("logo")):
             for k, v in self.sgdb(cfg["steamgriddb_key"], g["title"]).items():
                 if force or k not in art or not appid:
                     art[k] = v
         if (need_info and not info.get("description")) or (need_art and not art.get("cover")):
-            w = self.wikipedia(titles, g.get("platform") or "PC")
+            otitle = (extra.get("original") or {}).get("title")
+            w = self.wikipedia(([otitle] if otitle else []) + titles, g.get("platform") or "PC")
             if w.get("description") and not info.get("description"):
                 info["description"] = w["description"]
             if w.get("cover") and not art.get("cover"):
@@ -2296,6 +2311,127 @@ def clean_company(c: str) -> str:
     return " ".join(re.sub(r"[^A-Za-z0-9 ]+", " ", c).split()).lower()
 
 
+PLATFORM_HINTS = [   # words in a recomp's description -> libretro box-art collection
+    (r"playstation 2|\bps2\b", "Sony - PlayStation 2"), (r"playstation 3|\bps3\b", "Sony - PlayStation 3"),
+    (r"playstation portable|\bpsp\b", "Sony - PlayStation Portable"), (r"playstation|\bps1\b|\bpsx\b", "Sony - PlayStation"),
+    (r"gamecube|\.gcm\b|\bG[A-Z0-9]{3}[0-9]{2}\b", "Nintendo - GameCube"), (r"nintendo 64|\bn64\b|\.z64\b", "Nintendo - Nintendo 64"),
+    (r"game ?boy advance|\bgba\b", "Nintendo - Game Boy Advance"), (r"super nintendo|\bsnes\b|super famicom", "Nintendo - Super Nintendo Entertainment System"),
+    (r"nintendo ds\b|\bnds\b|\bDS (?:pokemon|games?)\b", "Nintendo - Nintendo DS"), (r"xbox 360", "Microsoft - Xbox 360"),
+    (r"\bxbox\b", "Microsoft - Xbox"), (r"dreamcast", "Sega - Dreamcast"), (r"\bwii\b", "Nintendo - Wii"),
+]
+KNOWN_PORTS = {   # well-known projects whose files don't name the game
+    "opengoal": ("Jak and Daxter: The Precursor Legacy", "Sony - PlayStation 2"), "shipwright": ("The Legend of Zelda: Ocarina of Time", "Nintendo - Nintendo 64"),
+    "soh": ("The Legend of Zelda: Ocarina of Time", "Nintendo - Nintendo 64"), "2ship": ("The Legend of Zelda: Majora's Mask", "Nintendo - Nintendo 64"),
+    "zelda64recomp": ("The Legend of Zelda: Majora's Mask", "Nintendo - Nintendo 64"), "starship": ("Star Fox 64", "Nintendo - Nintendo 64"),
+    "spaghettikart": ("Mario Kart 64", "Nintendo - Nintendo 64"), "ghostship": ("Super Mario 64", "Nintendo - Nintendo 64"),
+    "sm64": ("Super Mario 64", "Nintendo - Nintendo 64"), "paperboat": ("Paper Mario", "Nintendo - Nintendo 64"),
+    "banjorecomp": ("Banjo-Kazooie", "Nintendo - Nintendo 64"), "dk64recomp": ("Donkey Kong 64", "Nintendo - Nintendo 64"),
+    "perfectdark": ("Perfect Dark", "Nintendo - Nintendo 64"), "sonicunleashedrecomp": ("Sonic Unleashed", "Microsoft - Xbox 360"),
+    "unleashedrecomp": ("Sonic Unleashed", "Microsoft - Xbox 360"), "sotn": ("Castlevania: Symphony of the Night", "Sony - PlayStation"),
+    "ctrnative": ("Crash Team Racing", "Sony - PlayStation"), "darkwatch": ("Darkwatch", "Sony - PlayStation 2"),
+    "dragonageorigins": ("Dragon Age: Origins", "Microsoft - Xbox 360"), "earthbound": ("EarthBound", "Nintendo - Super Nintendo Entertainment System"),
+}
+_T = r"[*_]*(?P<t>[A-Z0-9][^*_,(\n]{2,70}?)[*_]*"
+_E = r"(?=\s*(?:\(|,|\.\s|\.$| for | version| disc| rom|: [a-z]|\n|$))"
+_ORIG_PATTERNS = [
+    r"(?i:cop(?:y|ies) of):?\s+(?:the )?" + _T + _E,
+    r"(?i:your)\s+" + _T + r"(?= (?i:disc image|rom|cartridge))",
+    r"(?i:re-?compil(?:ation|ed)(?: runtime)? of)\s+(?:the )?" + _T + _E,
+    r"(?i:ports? of)\s+(?:the )?(?:(?:PS\d|Xbox|Xbox 360|GameCube|N64|original) version of )?" + _T + _E,
+    r"^[#*_ ]*" + _T + r"(?: \([^)\n]*\))?,? (?i:running natively)",
+    r"(?i:native)\s+" + _T + r" (?i:for (?:windows|linux|pc))",
+    _T + r" \((?i:native)",
+    r"(?:\*\*|\*|_)(?P<t>[A-Z0-9][^*_\n]{2,70}?)(?:\*\*|\*|_) \((?P<p>[^,)\n]+)",   # *Title* (PS2, ...)
+    r"^#\s+" + _T + r"\s+(?:[-–—]|for)\s+.*(?i:native|recomp|port|linux|windows|\bpc\b)",
+]
+_BAD_ORIG = re.compile(r"(?i)\b(release|version|files?|bios|image|launcher|data|assets|disc|rom)\s*$|^(?:the )?game$|^(?:your|own|this|it)\b")
+ROM_EXT_SYSTEM = {".z64": "Nintendo - Nintendo 64", ".n64": "Nintendo - Nintendo 64", ".v64": "Nintendo - Nintendo 64",
+                  ".gba": "Nintendo - Game Boy Advance", ".sfc": "Nintendo - Super Nintendo Entertainment System",
+                  ".smc": "Nintendo - Super Nintendo Entertainment System", ".nds": "Nintendo - Nintendo DS",
+                  ".iso": None, ".bin": None, ".cue": None, ".chd": None, ".rvz": "Nintendo - GameCube"}
+
+
+ORIG_ALIASES = {"slycooper": "Sly Cooper and the Thievius Raccoonus", "papermario64": "Paper Mario",
+                "pokemonblack": "Pokemon Black Version", "pokemonemerald": "Pokemon Emerald Version",
+                "crashteamracing": "CTR - Crash Team Racing", "dragonageorigins": "Dragon Age: Origins"}
+
+
+def _platform_in(text: str) -> str | None:
+    return next((sysname for pat, sysname in PLATFORM_HINTS if text and re.search(pat, text, re.I)), None)
+
+
+def identify_original(folder: Path) -> dict | None:
+    o = _identify_original(folder)
+    if o:
+        o["title"] = ORIG_ALIASES.get(norm(o["title"]), o["title"])
+    return o
+
+
+def _identify_original(folder: Path) -> dict | None:
+    """Which game a recomp / port plays: {'title': 'Ratchet & Clank', 'system': 'Sony - PlayStation 2'}."""
+    texts = []
+    rl = folder / "recomplauncher.json"
+    if rl.exists():
+        try:
+            d = json.loads(rl.read_text(errors="ignore"))
+            labels = [i.get("label", "") for i in d.get("inputs", []) if isinstance(i, dict)] + [(d.get("game") or {}).get("label", "")]
+            texts += [l for l in labels if l]
+        except (json.JSONDecodeError, OSError, AttributeError):
+            pass
+    for f in list(folder.glob("*.desktop"))[:2]:
+        try:
+            texts += re.findall(r"^(?:GenericName|Comment)=(.+)$", f.read_text(errors="ignore"), re.M)
+        except OSError:
+            pass
+    for f in sorted([*folder.glob("README*"), *folder.glob("readme*"), *folder.glob("usr/README*"), *folder.glob("usr/bin/README*")])[:3]:
+        try:
+            lines = [l for l in f.read_text(errors="ignore").splitlines() if l.strip() and not l.lstrip().startswith(("<", "!", "[!", "|", "> [!"))]
+            texts.append("\n".join(l.lstrip("> ") for l in lines[:16]))
+        except OSError:
+            pass
+    blob = "\n".join(texts)
+    for text in texts:
+        for i, pat in enumerate(_ORIG_PATTERNS):
+            for m in re.finditer(pat, text, re.M):
+                t = re.sub(r"[*_`]+", "", m.group("t")).strip(" -:,!")
+                t = re.sub(r"(?i)\s+(?:games?|rom|port)$", "", t).strip()
+                if len(t) < 3 or _BAD_ORIG.search(t):
+                    continue
+                after = text[m.start(): m.end() + 60]
+                sysname = _platform_in(m.groupdict().get("p") or "") or _platform_in(after)
+                if i == 7 and not _platform_in(m.group("p")):
+                    continue                              # *emphasis* only counts when a console follows
+                return {"title": t, "system": sysname or _platform_in(blob)}
+    for f in sorted(folder.iterdir()) if folder.is_dir() else []:   # the original's ROM / disc image sitting in the folder
+        if f.is_file() and f.suffix.lower() in ROM_EXT_SYSTEM and f.stat().st_size > 1_000_000:
+            t = clean_rom_title(f.stem)
+            if len(norm(t)) >= 4:
+                return {"title": t, "system": ROM_EXT_SYSTEM[f.suffix.lower()] or _platform_in(blob)}
+    key = re.sub(r"[^a-z0-9]", "", folder.name.lower())
+    for k, (t, sysname) in KNOWN_PORTS.items():
+        if k in key:
+            return {"title": t, "system": sysname}
+    return None
+
+
+def project_name(folder: Path) -> str | None:
+    """A recomp's own name: 'FrightWorks: Night of 100 Frights', 'Savage Wind', 'SuperSaga'."""
+    rl = folder / "recomplauncher.json"
+    if rl.exists():
+        try:
+            n = json.loads(rl.read_text(errors="ignore")).get("name")
+            if n:
+                return n
+        except (json.JSONDecodeError, OSError):
+            pass
+    for f in list(folder.glob("*.desktop"))[:1]:
+        m = re.search(r"^Name=(.+)$", f.read_text(errors="ignore"), re.M)
+        if m:
+            n = m.group(1).strip()
+            return camel_split(n) if " " not in n and re.search(r"[a-z][A-Z]", n) else n
+    return None
+
+
 def identify_folder(g: dict) -> dict:
     """Names, developer and Steam id found inside a game's folder."""
     folder = Path(g.get("path") or "")
@@ -2343,6 +2479,12 @@ def identify_folder(g: dict) -> dict:
                 if v.get("CompanyName") and not GENERIC_PRODUCT.search(v["CompanyName"]) and "epic games" not in v["CompanyName"].lower():
                     out.setdefault("company", v["CompanyName"])
                 break
+    pn = project_name(folder)
+    if pn:
+        out["names"].insert(0, pn)
+    orig = identify_original(folder)
+    if orig:
+        out["original"] = orig
     seen, names = set(), []
     for n in out["names"]:
         if norm(n) and norm(n) not in seen:
@@ -2589,6 +2731,8 @@ def group_keys(g: dict) -> set[str]:
         keys.add("steam:" + str(g["steam_appid"]))
     if ex.get("lr_match"):
         keys.add("t:" + norm(ex["lr_match"].split("|", 1)[1]))
+    if (ex.get("original") or {}).get("title") and len(norm(ex["original"]["title"])) >= 6:
+        keys.add("t:" + norm(ex["original"]["title"]))
     titles = [g["title"]] + (alt_titles(g) if g["source"] in ("folder", "manual") else [])
     for t in titles:
         n = norm(t)
@@ -2654,6 +2798,7 @@ def public(g: dict, full=False) -> dict:
     _ex = json.loads(g.get("extra") or "{}")
     out["discs"] = _ex.get("discs")
     out["serial"] = (_ex.get("rom_id") or {}).get("serial")
+    out["original"] = _ex.get("original")
     ex0 = json.loads(g.get("extra") or "{}")
     out["update_available"] = bool(ex0.get("gh_latest") and ex0.get("gh_latest") != ex0.get("gh_tag"))
     for kind in ("cover", "hero", "logo"):
@@ -2980,6 +3125,19 @@ def serve():
         with db.lock:
             db.c.execute("UPDATE games SET meta='pending' WHERE meta IN ('notfound','error')")
             db.c.commit()
+        if vtuple(cfg.get("meta_version") or "0") < (1, 6, 0):
+            for g in db.all("source IN ('folder','manual')"):       # 1.6.0 finds the game each recomp plays
+                if not is_port(g):
+                    continue
+                locked = set(json.loads(g.get("locked") or "[]"))
+                ex = json.loads(g.get("extra") or "{}")
+                for k in ("folder_id_done", "lr_match", "lr_match_done", "original"):
+                    ex.pop(k, None)
+                ex["force_refresh"] = "cover" not in locked
+                upd = {"extra": json.dumps(ex), "meta": "pending"}
+                if "cover" not in locked and "/gameshelf/img/" in str(g.get("cover") or ""):
+                    upd["cover"] = None
+                db.update(g["id"], **upd)
         if vtuple(cfg.get("meta_version") or "0") < (1, 5, 2):
             for g in db.all("source IN ('folder','manual','rom')"):      # sequels were sometimes matched to the original
                 locked = set(json.loads(g.get("locked") or "[]"))
