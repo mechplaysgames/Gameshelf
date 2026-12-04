@@ -1,0 +1,31 @@
+# Publishes a GitHub release automatically whenever VERSION in gameshelf.py changes on main.
+# Installed copies of Gameshelf pick the new release up on their own.
+name: Release
+on:
+  push:
+    branches: [main]
+    paths: [gameshelf.py]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read version
+        id: v
+        run: echo "version=$(grep -m1 -oP '^VERSION = "\K[^"]+' gameshelf.py)" >> "$GITHUB_OUTPUT"
+      - name: Check gameshelf.py compiles
+        run: python3 -m py_compile gameshelf.py
+      - name: Publish release if this version is new
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.v.outputs.version }}
+        run: |
+          if gh release view "v$VERSION" >/dev/null 2>&1; then
+            echo "v$VERSION already released"; exit 0
+          fi
+          notes="$(git log -1 --pretty=%B | sed '/^Co-Authored-By:/d;/^Claude-Session:/d')"
+          mkdir -p dist && git archive --format=zip --prefix=gameshelf/ -o dist/gameshelf.zip HEAD
+          gh release create "v$VERSION" dist/gameshelf.zip --title "Gameshelf $VERSION" --notes "$notes" --target "$GITHUB_SHA"
