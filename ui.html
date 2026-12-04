@@ -400,7 +400,9 @@ async function poll(){try{const s=await api("/api/status");
   if(S.version&&s.version!==S.version){location.reload();return} S.version=s.version;
   const ju=s.update&&s.update.just_updated;if(ju&&!S._toldUpdate){S._toldUpdate=1;toast(`Gameshelf updated to ${ju.to} ✨`);api("/api/update/seen",{})}const busy=s.scanning||s.meta_pending>0;
   $("#status").innerHTML=`<span class="dot ${busy?"busy":""}"></span><span>${s.scanning?"Scanning…":s.meta_pending?`Fetching artwork · ${s.meta_pending} left`:"Up to date"}</span>`;
-  if(busy||S._wasBusy){if(Date.now()-(S._lastLoad||0)>8000&&!$("#modal").classList.contains("show")){S._lastLoad=Date.now();const keep=$("#main").scrollTop;await load();$("#main").scrollTop=keep}}
+  const changed=S._rev!==undefined&&s.rev!==S._rev;
+  if((busy||S._wasBusy||changed)&&Date.now()-(S._lastLoad||0)>(busy?8000:2500)&&!$("#modal").classList.contains("show")){S._lastLoad=Date.now();S._rev=s.rev;const keep=$("#main").scrollTop;await load();$("#main").scrollTop=keep}
+  if(S._rev===undefined)S._rev=s.rev;
   for(const ev of (s.events||[])){if(ev.t>(S._evT||0)){if(S._evT)toast(ev.msg);S._evT=ev.t}} if(!S._evT)S._evT=Date.now()/1000;
   S._wasBusy=busy}catch(e){$("#status").innerHTML='<span class="dot busy"></span><span>Reconnecting…</span>';
   try{const r=await fetch("/api/ping");if(r.ok)location.reload()}catch(_){}}}
