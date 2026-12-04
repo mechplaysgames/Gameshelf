@@ -111,6 +111,25 @@ body.couch .cname{font-size:16px}body.couch #size,body.couch #sort{display:none}
 .poster.fitbg::before{content:"";position:absolute;inset:-24px;background:var(--bg) center/cover no-repeat;filter:blur(18px) brightness(.5) saturate(1.2)}
 .poster img.fit,.hcover img.fit{object-fit:contain;position:relative;z-index:1;filter:drop-shadow(0 6px 14px #000a)}
 .hcover.fitbg::before{content:"";position:absolute;inset:-24px;background:var(--bg) center/cover no-repeat;filter:blur(18px) brightness(.5)}
+a.btn{color:inherit;text-decoration:none}
+.page{grid-column:1/-1;max-width:1100px;width:100%}
+.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:12px;margin-bottom:16px}
+.tile{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:14px 16px}.tile>b{display:block;font-size:24px}.tile>span{color:var(--mute);font-size:12.5px}
+.tile.on{border-color:var(--accent)}
+.bars{display:flex;align-items:flex-end;gap:6px;height:160px;padding-top:6px}
+.bcol{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100%;gap:4px;min-width:0}
+.bfill{width:100%;max-width:40px;background:linear-gradient(var(--accent),#ff4f7b);border-radius:6px 6px 2px 2px;min-height:2px}
+.bcol small{font-size:10.5px;color:var(--mute);white-space:nowrap}.bval{font-size:10.5px;color:var(--accent2);min-height:14px}
+.hrow{display:grid;grid-template-columns:150px 1fr 76px;gap:10px;align-items:center;padding:4px 0;font-size:13px}
+.hbar{height:8px;border-radius:6px;background:var(--panel2);overflow:hidden}.hbar i{display:block;height:100%;background:var(--accent)}.hbar i.o{background:#4a5266}
+.lrow{display:grid;grid-template-columns:44px 1fr auto;gap:12px;align-items:center;padding:8px 0;border-top:1px solid var(--line)}
+.sec .lrow:first-of-type,.sec>div>.lrow:first-child{border-top:none}
+.thumb{width:44px;height:58px;border-radius:6px;object-fit:cover;background:var(--panel2);display:block}
+.thumbw{width:120px;height:45px;border-radius:6px;object-fit:cover;background:var(--panel2);display:block}
+.pdb-platinum{color:#dbe7f3}.pdb-gold{color:#f2cf4a}.pdb-silver{color:#c9c9c9}.pdb-bronze{color:#e09a55}.pdb-borked{color:#ff6b6b}.pdb-native{color:#62d394}.pdb-pending{color:var(--mute)}
+.chip.pdb{text-transform:uppercase;font-size:9.5px}
+.badges{gap:4px}.badges>.chip:first-child{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}.chip.pdb{white-space:nowrap}
+.sale{background:var(--ok);color:#06210f;font-weight:800;font-size:11px;padding:1px 7px;border-radius:20px}.strike{text-decoration:line-through;color:var(--mute)}
 ::-webkit-scrollbar{width:10px;height:10px}::-webkit-scrollbar-thumb{background:#262c3a;border-radius:10px;border:2px solid var(--bg)}
 @media (max-width:860px){.app{grid-template-columns:1fr}.side{display:none}.detail{left:0}.dbody{grid-template-columns:1fr}.brand{width:auto}}
 </style></head>
@@ -181,6 +200,7 @@ function renderSide(){const live=S.games.filter(g=>!g.hidden&&(g.installed||S.sh
   const nav=(kind,val,label,n)=>`<div class="nav ${S.view.kind===kind&&S.view.val===val?"on":""}" onclick="setView(${esc(JSON.stringify({kind,val,label}))})"><span>${esc(label)}</span><small>${n}</small></div>`;
   const off=S.games.filter(g=>!g.installed&&!g.hidden).length, hid=S.games.filter(g=>g.hidden).length;
   $("#side").innerHTML=`<h4>Library</h4>${nav("all",undefined,"All games",cnt(g=>g.primary))}${nav("fav",undefined,"★ Favorites",cnt(g=>g.primary&&g.favorite))}${nav("recent",undefined,"Recently played",cnt(g=>g.primary&&g.last_played))}
+   <h4>Insights</h4>${nav("page","stats","📊 Play stats","")}${nav("page","storage","💾 Storage","")}${nav("page","wish","🛒 Wishlist",S.wishN||"")}
    ${STATUSES.map(([k,l])=>cnt(g=>g.primary&&g.status===k)?nav("status",k,l,cnt(g=>g.primary&&g.status===k)):"").join("")}
    ${(()=>{const m={};live.forEach(g=>(g.collections||[]).forEach(c=>m[c]=(m[c]||0)+1));const e=Object.entries(m).sort();return e.length?`<h4>Collections</h4>${e.map(([k,n])=>nav("coll",k,k,n)).join("")}`:""})()}
    <h4>Shelves</h4>${(()=>{const d=86400,n=Date.now()/1000;return[["new","✦ Recently added",g=>n-(g.added_at||0)<30*d&&(g.added_at||0)>((S.settings&&S.settings.library_created)||0)],["never","◌ Never played",g=>g.installed&&!g.last_played&&!g.playtime],["old","↺ Haven't played in a while",g=>g.last_played&&n-g.last_played>90*d]].map(([k,l,f])=>{const c=cnt(g=>g.primary&&f(g));return c?nav("shelf",k,l,c):""}).join("")})()}
@@ -190,7 +210,7 @@ function renderSide(){const live=S.games.filter(g=>!g.hidden&&(g.installed||S.sh
    <h4>Platforms</h4>${by("platform").map(([k,n])=>nav("platform",k,k,n)).join("")}
    <h4>More</h4>${off?nav("uninstalled",undefined,"Not installed",off):""}${hid?nav("hidden",undefined,"Hidden",hid):""}
    <label class="toggle"><input type="checkbox" ${S.showOff?"checked":""} onchange="toggleOff(this.checked)"> Show games that aren't installed</label>`}
-function setView(v){S.view=v;$("#vtitle").textContent=v.label||(v.kind==="decade"?v.val+"s":"All games");closeDetail();renderSide();renderGrid();$("#main").scrollTop=0}
+function setView(v){S.view=v;S._page=null;$("#vtitle").textContent=v.label||(v.kind==="decade"?v.val+"s":"All games");closeDetail();renderSide();renderGrid();$("#main").scrollTop=0}
 async function toggleOff(on){S.showOff=on;S.settings.show_uninstalled=on;api("/api/settings",{show_uninstalled:on});renderSide();renderGrid()}
 
 /* ---------- grid ---------- */
@@ -201,9 +221,9 @@ function poster(g,cls=""){return g.cover?`<img loading="lazy" src="${esc(g.cover
   `<div class="ph" style="--h:${hue(g.title)}">${esc(g.title)}</div>`}
 function logoFail(img){const h=document.createElement("h1");h.className="htitle";h.textContent=img.dataset.t;img.replaceWith(h)}
 function phEl(t){const d=document.createElement("div");d.className="ph";d.style.setProperty("--h",hue(t||""));d.textContent=t;return d}
-function renderGrid(){const list=visible();$("#vcount").textContent=`${list.length} game${list.length==1?"":"s"}`;
+function renderGrid(){if(S.view.kind==="page")return renderPage();const list=visible();$("#vcount").textContent=`${list.length} game${list.length==1?"":"s"}`;
   $("#grid").innerHTML=list.length?list.map((g,i)=>`<div class="card ${g.installed?"":"off"}" tabindex="0" data-id="${esc(g.id)}" data-i="${i}" onclick="openGame(this.dataset.id)" onkeydown="cardKey(event,this)">
-   <div class="poster">${poster(g)}<div class="badges"><span class="chip">${esc(g.store)}</span>${g.favorite?'<span class="chip star">★</span>':""}</div>
+   <div class="poster">${poster(g)}<div class="badges"><span class="chip">${esc(g.store)}</span><span style="display:flex;gap:4px">${g.protondb&&PDB[g.protondb]&&g.protondb!=="pending"?`<span class="chip pdb pdb-${g.protondb}" title="ProtonDB: ${PDB[g.protondb]}">${PDB[g.protondb]}</span>`:""}${g.favorite?'<span class="chip star">★</span>':""}</span></div>
    ${g.versions>1&&g.primary?`<span class="vbadge">${g.versions} versions</span>`:""}${g.update_available?'<span class="ubadge">UPDATE</span>':""}
    ${g.installed?`<button class="play-mini" title="Play" onclick="event.stopPropagation();play(${jsq(g.id)})">▶</button>`:""}</div>
    <div class="cname">${esc(g.title)}</div><div class="csub">${g.installed?(g.last_played?ago(g.last_played):esc(g.platform)):"Not installed"}</div></div>`).join("")
@@ -216,17 +236,18 @@ async function openGame(id){const g=await api("/api/game?id="+encodeURIComponent
    <button class="btn back" onclick="closeDetail()">← Library</button>
    <div class="hcontent"><div class="hcover">${poster(g)}</div><div style="flex:1;min-width:0">
     ${g.logo?`<img class="hlogo" src="${esc(g.logo)}" data-t="${esc(g.title)}" onerror="logoFail(this)">`:`<h1 class="htitle">${esc(g.title)}</h1>`}
-    <div class="hmeta"><span class="pill">${esc(g.store)}</span><span class="pill">${esc(g.platform)}</span>${g.discs?`<span class="pill">${g.discs} discs</span>`:""}${g.serial?`<span class="pill">${esc(g.serial)}</span>`:""}${g.original&&g.original.title?`<span class="pill">Plays: ${esc(g.original.title)}${g.original.system?" ("+esc(g.original.system.replace(/^[^-]+- /,""))+")":""}</span>`:""}${g.genres?g.genres.split(",").slice(0,3).map(x=>`<span class="pill">${esc(x.trim())}</span>`).join(""):""}${g.release?`<span class="pill">${esc(g.release)}</span>`:""}</div>
+    <div class="hmeta"><span class="pill">${esc(g.store)}</span><span class="pill">${esc(g.platform)}</span>${g.discs?`<span class="pill">${g.discs} discs</span>`:""}${g.serial?`<span class="pill">${esc(g.serial)}</span>`:""}${g.project&&g.project!==g.title?`<span class="pill">Project: ${esc(g.project)}</span>`:""}${g.original&&g.original.title?`<span class="pill">Plays: ${esc(g.original.title)}${g.original.multi?" + more":""}${g.original.system?" ("+esc(g.original.system.replace(/^[^-]+- /,""))+")":""}</span>`:""}${g.genres?g.genres.split(",").slice(0,3).map(x=>`<span class="pill">${esc(x.trim())}</span>`).join(""):""}${g.release?`<span class="pill">${esc(g.release)}</span>`:""}</div>
     <div class="actions">${g.installed?`<button class="btn primary play" onclick="play(${jsq(g.id)})">▶ Play</button>`:`<button class="btn primary play" onclick="play(${jsq(g.id)})">Install in ${esc(g.store==="Steam"?"Steam":"Heroic")}</button>`}
      <button class="btn" onclick="flag('favorite',${g.favorite?0:1})">${g.favorite?"★ Favorited":"☆ Favorite"}</button>
      <button class="btn" onclick="openEdit()">✎ Edit</button>
+     <button class="btn" onclick="openCovers()">🖼 Change cover</button>
      <button class="btn" onclick="refreshMeta()">↻ Refresh info</button>
      <button class="btn ghost" onclick="${g.source==="manual"?"removeGame()":`flag('hidden',${g.hidden?0:1})`}">${g.source==="manual"?"Remove":g.hidden?"Unhide":"Hide"}</button></div>
    </div></div></div>
    <div class="dbody"><div>${detailExtras(g)}${g.description?`<p>${esc(g.description)}</p>`:`<p style="color:var(--mute)">${g.meta==="pending"?"Looking up info for this game…":"No description yet. Use ✎ Edit to add one, or ↻ Refresh info to search again."}</p>`}</div>
    <div class="facts">${[["Played",fmtTime(g.playtime)],["Last played",ago(g.last_played)],["Developer",g.developer],["Publisher",g.publisher],["Released",g.release],["Source",g.store],["Proton",(g.launch&&g.launch.type==="file"&&/\.exe$/i.test(g.launch.file||""))?(g.proton?"Pinned by you":g.proton_auto&&g.proton_auto.good?"Auto · found a working version":"Auto"):null],
-     ["Location",g.path]].filter(x=>x[1]).map(([a,b])=>`<div class="fact"><span>${a}</span><span>${esc(b)}</span></div>`).join("")}</div></div>`;
-  d.classList.add("show");d.scrollTop=0;history.pushState({g:id},"");loadShots(id)}
+     ["Size",g.size?fmtBytes(g.size):null],["Location",g.path]].filter(x=>x[1]).map(([a,b])=>`<div class="fact"><span>${a}</span><span>${esc(b)}</span></div>`).join("")}<div id="xinfo"></div></div></div>`;
+  d.classList.add("show");d.scrollTop=0;history.pushState({g:id},"");loadShots(id);loadExtras(id)}
 function closeDetail(){$("#detail").classList.remove("show");S.cur=null}
 window.onpopstate=()=>{if($("#modal").classList.contains("show"))closeModal();else closeDetail()};
 async function play(id){try{S.running=[{id,title:""}];const r=await api("/api/launch",{id});toast(r.result==="already running"?"Already running":"Launching…");setTimeout(load,1500)}catch(e){S.running=[];toast(e.message+(/emulator/i.test(e.message)?" (see ⚙ Settings → Emulators)":""),1)}}
@@ -401,6 +422,83 @@ async function rescan(){await api("/api/rescan",{});toast("Rescanning your games
 async function checkUpdate(btn){btn.disabled=true;$("#upd_msg").textContent=" Checking…";
  try{const r=await api("/api/update/check",{});$("#upd_msg").textContent=r.error?` Couldn't check: ${r.error}`:r.installing?` Installing ${r.latest}… Gameshelf will refresh itself.`:
   r.latest?` You're up to date (latest is ${r.latest}).`:" No published versions yet."}catch(e){$("#upd_msg").textContent=" "+e.message}btn.disabled=false}
+/* ---------- pages: stats, storage, wishlist ---------- */
+const fmtBytes=b=>!b?"—":b>=1e12?(b/1e12).toFixed(2)+" TB":b>=1e9?(b/1e9).toFixed(b>=1e11?0:1)+" GB":b>=1e6?Math.round(b/1e6)+" MB":Math.max(1,Math.round(b/1e3))+" KB";
+const money=x=>x==null?"—":"$"+(+x).toFixed(2);
+const PDB={platinum:"Platinum",gold:"Gold",silver:"Silver",bronze:"Bronze",borked:"Borked",native:"Native",pending:"Pending"};
+async function renderPage(force){const v=S.view.val;if(!force&&S._page===v&&!(v==="storage"&&S._stBusy))return;S._page=v;$("#vcount").textContent="";
+  if(force!==2&&!$("#grid .page"))$("#grid").innerHTML='<div class="page"><p class="hint" style="margin:20px 0">Loading…</p></div>';
+  try{const html=await(v==="stats"?pageStats():v==="storage"?pageStorage():pageWish());
+    if(S.view.kind==="page"&&S.view.val===v){const keep=$("#main").scrollTop;$("#grid").innerHTML=`<div class="page">${html}</div>`;$("#main").scrollTop=keep}}
+  catch(e){$("#grid").innerHTML=`<div class="page"><div class="empty">${esc(e.message)}</div></div>`}}
+const thumb=(c,w)=>c?`<img class="${w?"thumbw":"thumb"}" src="${esc(c)}" loading="lazy" onerror="this.style.visibility='hidden'">`:`<span class="${w?"thumbw":"thumb"}"></span>`;
+const hbars=(rows,mx)=>rows.map(([n,m])=>`<div class="hrow"><span>${esc(n)}</span><div class="hbar"><i style="width:${Math.max(1,Math.round(100*m/mx))}%"></i></div><span style="text-align:right">${fmtTime(m)}</span></div>`).join("");
+
+async function pageStats(){const s=await api("/api/stats");
+  const md=d=>new Date(d+"T12:00").toLocaleDateString(undefined,{month:"short",day:"numeric"});
+  const bars=(arr,lab)=>{const mx=Math.max(1,...arr.map(x=>x.minutes));return`<div class="bars">${arr.map(x=>`<div class="bcol" title="${esc(lab(x,1))}: ${fmtTime(x.minutes)}"><span class="bval">${x.minutes?(x.minutes/60).toFixed(x.minutes<600?1:0)+"h":""}</span><div class="bfill" style="height:${Math.round(100*x.minutes/mx)}%"></div><small>${esc(lab(x))}</small></div>`).join("")}</div>`};
+  const thisWeek=s.weeks.length?s.weeks[s.weeks.length-1].minutes:0;
+  const list=(arr,val)=>arr.map(g=>`<div class="lrow" onclick="openGame(${jsq(g.id)})" style="cursor:pointer">${thumb(g.cover)}<div><b>${esc(g.title)}</b><div class="csub">${esc(g.platform)} · last played ${ago(g.last_played).toLowerCase()}</div></div><b>${fmtTime(val(g))}</b></div>`).join("");
+  const st=STATUSES.map(([k,l])=>s.statuses[k]?`<span class="pill">${l} · ${s.statuses[k]}</span>`:"").join("");
+  return `<div class="tiles"><div class="tile"><b>${fmtTime(s.total_minutes)}</b><span>played in total</span></div>
+    <div class="tile"><b>${fmtTime(thisWeek)}</b><span>played this week</span></div>
+    <div class="tile"><b>${s.games_played}</b><span>games played of ${s.games_owned}</span></div>
+    <div class="tile"><b>${s.never_played}</b><span>installed but never played</span></div></div>
+   ${st?`<div class="chips" style="margin:-4px 0 16px">${st}</div>`:""}
+   <div class="sec"><h5>Hours per week</h5>${s.tracking_since?bars(s.weeks,(x,full)=>full?"Week of "+md(x.week):md(x.week)):`<p class="hint" style="margin:0">Your weekly chart starts filling in as you play — Gameshelf logs play time from today on.</p>`}</div>
+   ${s.tracking_since?`<div class="sec"><h5>Last 14 days</h5>${bars(s.days,(x,full)=>full?md(x.day):new Date(x.day+"T12:00").toLocaleDateString(undefined,{weekday:"narrow"}))}</div>`:""}
+   ${s.month.length?`<div class="sec"><h5>Most played this month</h5>${list(s.month,g=>g.minutes)}</div>`:""}
+   <div class="grid2" style="gap:14px;align-items:start"><div class="sec"><h5>By platform</h5>${hbars(s.by_platform,Math.max(1,...s.by_platform.map(x=>x[1])))||'<p class="hint" style="margin:0">No play time yet.</p>'}</div>
+   <div class="sec"><h5>By store & launcher</h5>${hbars(s.by_store,Math.max(1,...s.by_store.map(x=>x[1])))||'<p class="hint" style="margin:0">No play time yet.</p>'}</div></div>
+   <div class="sec"><h5>Most played of all time</h5>${list(s.top,g=>g.playtime)||'<p class="hint" style="margin:0">No play time yet.</p>'}</div>
+   ${s.tracking_since?`<p class="hint" style="margin:0">Weekly charts count play time since ${md(s.tracking_since)}. All-time totals include play time from Steam, Heroic and Lutris.</p>`:""}`}
+
+async function pageStorage(){const r=await api("/api/storage");S._stBusy=r.busy||r.pending>0;
+  const f=S._drive&&r.drives.some(d=>d.mount===S._drive)?S._drive:null;const games=r.games.filter(g=>!f||g.mount===f);const mx=Math.max(1,...games.map(g=>g.bytes));
+  const drives=r.drives.map(d=>{const gp=100*d.games/d.total,op=Math.max(0,100*(d.used-d.games)/d.total);
+    return `<div class="tile drive ${f===d.mount?"on":""}" onclick="S._drive=${f===d.mount?"null":jsq(d.mount)};renderPage(2)" style="cursor:pointer"><div class="row" style="justify-content:space-between"><b style="font-size:15px">${esc(d.label)}</b><span class="csub">${fmtBytes(d.free)} free of ${fmtBytes(d.total)}</span></div>
+     <div class="hbar" style="display:flex;margin:10px 0 6px"><i style="width:${gp}%"></i><i class="o" style="width:${op}%"></i></div><span>Games use ${fmtBytes(d.games)}${d.label!==d.mount?` · ${esc(d.mount)}`:""}</span></div>`}).join("");
+  return `<div class="row" style="margin-bottom:12px"><span class="csub" style="flex:1">${S._stBusy?`Measuring your games… ${r.pending?r.pending+" left":""}`:`${r.games.length} installed games · ${fmtBytes(r.games.reduce((a,g)=>a+g.bytes,0))} in total. Click a drive to show only its games.`}</span>
+     <button class="btn sm" onclick="api('/api/storage/scan',{}).then(()=>{S._stBusy=true;toast('Measuring again…')})">↻ Measure again</button></div>
+   <div class="tiles" style="grid-template-columns:repeat(auto-fill,minmax(280px,1fr))">${drives}</div>
+   <div class="sec">${games.map(g=>`<div class="lrow" style="grid-template-columns:44px 1fr 160px auto">${thumb(g.cover)}<div style="min-width:0;cursor:pointer" onclick="openGame(${jsq(g.id)})"><b>${esc(g.title)}</b><div class="csub">${esc(g.store)} · ${esc(g.platform)} · ${g.last_played?"played "+ago(g.last_played).toLowerCase():"never played"}</div></div>
+     <div><b>${fmtBytes(g.bytes)}</b><div class="hbar" style="margin-top:5px"><i style="width:${Math.max(1,Math.round(100*g.bytes/mx))}%"></i></div></div>
+     <button class="btn sm" onclick="api('/api/open',{id:${jsq(g.id)}}).catch(e=>toast(e.message,1))">📂 Open folder</button></div>`).join("")||`<p class="hint" style="margin:0">${S._stBusy?"Measuring…":"No installed games found."}</p>`}</div>`}
+
+async function pageWish(){const w=await api("/api/wishlist");S.wishN=w.length;
+  const row=x=>{const sale=x.price!=null&&x.retail&&x.price<x.retail-0.01,pct=sale?Math.round(100*(1-x.price/x.retail)):0,low=x.price!=null&&x.lowest!=null&&x.price<=x.lowest+0.01;
+    return `<div class="lrow" style="grid-template-columns:120px 1fr auto">${thumb(x.thumb,1)}<div style="min-width:0"><b>${esc(x.title)}</b> ${x.owned?'<span class="pill" style="font-size:11px">In your library</span>':""}
+      <div class="csub">${x.cs_id?(x.price!=null?`<b style="color:var(--text)">${money(x.price)}</b> ${sale?`<span class="strike">${money(x.retail)}</span> <span class="sale">−${pct}%</span>`:""} at ${esc(x.store)}${low?' · <b style="color:var(--ok)">lowest price ever</b>':x.lowest!=null?` · lowest ever ${money(x.lowest)}`:""}`:"Checking price…"):"Price not tracked for this game"}</div></div>
+      <div class="row">${x.cs_id?`<label class="csub" title="Get a notification when it's at or below this price. Leave empty to be told about any sale.">Alert at $<input class="in" style="width:96px;padding:5px 7px" type="number" min="0" step="0.01" value="${x.target??""}" placeholder="any sale" onchange="api('/api/wishlist/target',{id:${x.id},target:this.value}).then(()=>toast('Saved'))"></label>`:""}
+       ${x.deal?`<a class="btn sm" href="https://www.cheapshark.com/redirect?dealID=${encodeURIComponent(x.deal)}" target="_blank" rel="noopener">View deal ↗</a>`:""}<button class="btn sm ghost" onclick="wlRemove(${x.id})">✕</button></div></div>`};
+  return `<div class="sec"><h5>Add a game</h5><div class="row"><input class="in" id="wl_q" placeholder="Search for a game…" onkeydown="if(event.key==='Enter')wlSearch()"><button class="btn" onclick="wlSearch()">Search</button><button class="btn" onclick="wlImport(this)">⬇ Import Steam wishlist</button></div><div id="wl_res"></div></div>
+   <div class="row" style="margin:4px 0 10px"><span class="csub" style="flex:1">${w.length} game${w.length==1?"":"s"} · prices in USD from Steam, GOG, Epic, Humble, Fanatical and more. You get a desktop notification when one goes on sale, or reaches the price you set.</span><button class="btn sm" onclick="wlRefresh(this)">↻ Check prices now</button></div>
+   <div class="sec">${w.map(row).join("")||'<p class="hint" style="margin:0">Your wishlist is empty. Search for a game above, or import your Steam wishlist.</p>'}</div>`}
+async function wlSearch(){const q=$("#wl_q").value.trim();if(!q)return;$("#wl_res").innerHTML='<p class="hint" style="margin:10px 0 0">Searching…</p>';
+  try{S._wlres=await api("/api/wishlist/search",{q});$("#wl_res").innerHTML=S._wlres.length?S._wlres.map((r,i)=>`<div class="lrow" style="grid-template-columns:120px 1fr auto">${thumb(r.thumb,1)}<div><b>${esc(r.title)}</b><div class="csub">From ${money(r.cheapest)}</div></div><button class="btn sm primary" onclick="wlAdd(${i},this)">＋ Add</button></div>`).join(""):'<p class="hint" style="margin:10px 0 0">No matches. Try a shorter name.</p>'}
+  catch(e){$("#wl_res").innerHTML=`<p class="hint" style="margin:10px 0 0">${esc(e.message)}</p>`}}
+async function wlAdd(i,btn){const r=S._wlres[i];btn.disabled=true;try{await api("/api/wishlist/add",{cs_id:r.cs_id,title:r.title,steam_appid:r.steam_appid,thumb:r.thumb});btn.textContent="✓ Added";toast(r.title+" added to your wishlist");setTimeout(()=>renderPage(2),2500)}catch(e){btn.disabled=false;toast(e.message,1)}}
+async function wlRemove(id){await api("/api/wishlist/remove",{id});renderPage(2)}
+async function wlRefresh(btn){btn.disabled=true;toast("Checking prices…");try{const r=await api("/api/wishlist/refresh",{});toast(r.alerts?`${r.alerts} game${r.alerts>1?"s are":" is"} on sale!`:"Prices updated");renderPage(2)}catch(e){toast(e.message,1)}btn.disabled=false}
+async function wlImport(btn){btn.disabled=true;btn.textContent="Importing…";try{const r=await api("/api/wishlist/import",{});toast(`Imported ${r.added} game${r.added==1?"":"s"}${r.skipped?` (${r.skipped} already here or owned)`:""}`);renderPage(2)}catch(e){toast(e.message,1)}btn.disabled=false;btn.textContent="⬇ Import Steam wishlist"}
+
+/* ---------- cover picker, ProtonDB / HowLongToBeat ---------- */
+async function openCovers(q){modal(`<header><h3>Change cover</h3><button class="btn ghost" onclick="closeModal()">✕</button></header><div class="body">
+  <div class="row"><input class="in" id="cv_q" placeholder="Search under a different name…" value="${esc(q||"")}" onkeydown="if(event.key==='Enter')openCovers(this.value)"><button class="btn" onclick="openCovers($('#cv_q').value)">Search</button><button class="btn" onclick="coverFile()">Use an image file…</button></div>
+  <div id="cv_list" class="covers"><p class="hint" style="margin:10px 0;grid-column:1/-1">Looking for covers…</p></div></div>`);
+  try{const r=await api("/api/game/covers",{id:S.cur.id,query:q||""});const box=$("#cv_list");if(!box)return;
+    box.innerHTML=r.length?r.map(c=>`<div onclick="useCover(${jsq(c.url)})" title="${esc(c.source+" · "+c.label)}"><img src="${esc(c.url)}" loading="lazy" onerror="this.parentNode.remove()"><small>${esc(c.source)} · ${esc(c.label)}</small></div>`).join(""):'<p class="hint" style="margin:10px 0;grid-column:1/-1">Nothing found. Try another name.</p>'}
+  catch(e){$("#cv_list")&&($("#cv_list").innerHTML=`<p class="hint" style="grid-column:1/-1">${esc(e.message)}</p>`)}}
+async function useCover(url){toast("Saving cover…");try{await api("/api/game/update",{id:S.cur.id,cover:url});closeModal();await load();openGame(S.cur.id);toast("Cover changed")}catch(e){toast(e.message,1)}}
+async function coverFile(){const r=await api("/api/pick",{kind:"image"});if(r.path)useCover(r.path)}
+async function loadExtras(id){const box=$("#xinfo");if(!box)return;box.innerHTML='<div class="fact"><span>How long to beat</span><span style="color:var(--mute)">Looking up…</span></div>';
+  try{const x=await api("/api/game/extras",{id});if(!S.cur||S.cur.id!==id||!$("#xinfo"))return;const rows=[];
+    if(x.protondb&&x.protondb.tier)rows.push(["ProtonDB",`<a class="pdb pdb-${esc(x.protondb.tier)}" style="font-weight:700;text-decoration:none" href="https://www.protondb.com/app/${encodeURIComponent(S.cur.steam_appid)}" target="_blank" rel="noopener">${esc(PDB[x.protondb.tier]||x.protondb.tier)} ↗</a>`]);
+    const h=x.hltb;if(h&&h.id){const link=`https://howlongtobeat.com/game/${encodeURIComponent(h.id)}`;
+      [["Main story",h.main],["Main + extras",h.plus],["Completionist",h.all]].forEach(([l,v])=>v&&rows.push([l,`<a href="${link}" target="_blank" rel="noopener" style="color:inherit;text-decoration:none">${v} hrs</a>`]))}
+    $("#xinfo").innerHTML=rows.map(([a,b])=>`<div class="fact"><span>${a}</span><span>${b}</span></div>`).join("")}
+  catch(e){$("#xinfo")&&($("#xinfo").innerHTML="")}}
+
 /* ---------- status ---------- */
 async function poll(){try{const s=await api("/api/status");
   S.running=s.running||[];const rb=$("#runbar");if(rb){rb.style.display=S.running.length&&S.padOverride!==runKey()?"flex":"none";rb.querySelector("span").textContent=S.running.length?`Playing ${S.running.map(r=>r.title).join(", ")} — controller paused in Gameshelf until you quit`:""}
@@ -443,10 +541,10 @@ function pad(){const p=[...(navigator.getGamepads?navigator.getGamepads():[])].f
 window.addEventListener("gamepadconnected",()=>{toast("Controller connected");pad()});
 
 /* ---------- boot ---------- */
-$("#q").addEventListener("input",e=>{S.q=e.target.value;renderGrid()});
+$("#q").addEventListener("input",e=>{S.q=e.target.value;if(S.view.kind==="page")setView({kind:"all"});else renderGrid()});
 $("#sort").value=S.sort;$("#sort").onchange=e=>{S.sort=e.target.value;localStorage.setItem("gs_sort",S.sort);renderGrid()};
 const sz=localStorage.getItem("gs_size");if(sz){$("#size").value=sz;document.documentElement.style.setProperty("--card",sz+"px")}
 $("#size").oninput=e=>{document.documentElement.style.setProperty("--card",e.target.value+"px");localStorage.setItem("gs_size",e.target.value)};
 if(new URLSearchParams(location.search).get("couch"))document.body.classList.add("couch");
-load().then(()=>{api("/api/settings").then(x=>S.settings=x);api("/api/update/auto",{}).catch(()=>{});poll();if(document.body.classList.contains("couch"))setTimeout(()=>focusCard(0),300)});setInterval(poll,3000);
+load().then(()=>{api("/api/settings").then(x=>S.settings=x);api("/api/update/auto",{}).catch(()=>{});poll();api("/api/wishlist").then(w=>{S.wishN=w.length;renderSide()}).catch(()=>{});if(document.body.classList.contains("couch"))setTimeout(()=>focusCard(0),300)});setInterval(poll,3000);
 </script></body></html>

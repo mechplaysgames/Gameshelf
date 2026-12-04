@@ -29,6 +29,12 @@ Click **＋ Add game** to add anything else: an `.exe`, an AppImage, a ROM, or a
 - **Save backups:** Gameshelf backs up a game's saves before every launch using [Ludusavi](https://github.com/mtkennerly/ludusavi), which you can install in one click from ⚙ Settings → Saves. Backups go to `~/Games/Save Backups`.
 - **Organizing:** mark games as Playing, Backlog, Beaten or Dropped, add them to your own collections, and press 🎲 when you can't decide what to play.
 - **Playtime:** tracked for every game, including ones you start from Steam, Heroic or Lutris directly.
+- **📊 Play stats:** total hours, hours per week and per day, your most played games this month and of all time, and time by platform and store.
+- **💾 Storage:** how much space each installed game takes, how full each drive is, and a button to open any game's folder.
+- **🛒 Wishlist:** add games or import your Steam wishlist. Prices come from Steam, GOG, Epic, Humble, Fanatical and more (via CheapShark), and you get a desktop notification when a game goes on sale or reaches a price you set.
+- **ProtonDB and HowLongToBeat:** Windows games show their ProtonDB rating on the card and the game page, and every game page shows how long the game takes to beat.
+- **🖼 Change cover:** pick a different cover from console box art, Steam, SteamGridDB and Wikipedia, or use your own image.
+- **Recomps are named after the game they play**, for example *Ratchet & Clank (PC Port)*, with the project's own name shown on the game page.
 
 ## Covers and info
 These come from Steam's store, libretro's box-art collection (for ROMs) and Wikipedia, with no account needed. If something matches the wrong game, open it and choose **✎ Edit → Artwork → Find the right game on Steam**, or set your own image. For better art on games that aren't on Steam, add a free SteamGridDB key in **⚙ Settings → Artwork**.
