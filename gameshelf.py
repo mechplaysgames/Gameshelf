@@ -35,7 +35,7 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-VERSION = "1.2.1"
+VERSION = "1.2.2"
 UPDATE_REPO = "mechplaysgames/Gameshelf"
 APP = "Gameshelf"
 HOME = Path.home()
@@ -60,7 +60,7 @@ def log(*a):
 # =========================================================================== #
 def norm(s: str) -> str:
     """Normalise a title for matching: lower-case, no symbols/editions/articles."""
-    s = s.lower().replace("&", " and ")
+    s = re.sub(r"'s\b", "", s.lower()).replace("'", "").replace("&", " and ")
     s = re.sub(r"[™®©]", "", s)
     s = re.sub(r"\((?:[^)]*)\)|\[(?:[^\]]*)\]", " ", s)
     s = re.sub(r"\b(the|a|an)\b", " ", s)
@@ -97,7 +97,7 @@ def pretty_folder(name: str) -> str:
     return name[:1].upper() + name[1:] if name.islower() else name
 
 
-ABBREV = {"bfd": "Bad Fur Day", "nyc": "New York City", "dao": "Dragon Age Origins", "ctr": "Crash Team Racing",
+ABBREV = {"crashwoc": "Crash Bandicoot The Wrath of Cortex", "bfd": "Bad Fur Day", "nyc": "New York City", "dao": "Dragon Age Origins", "ctr": "Crash Team Racing",
           "woc": "The Wrath of Cortex", "sotn": "Symphony of the Night", "rac": "Ratchet & Clank", "ts2": "TimeSplitters 2",
           "recvx": "Resident Evil Code Veronica X", "cvx": "Code Veronica X", "bdffhd": "Bravely Default Flying Fairy HD",
           "mobw": "Maiden of Black Water", "no100f": "Night of 100 Frights", "lotf": "Lords of the Fallen",
@@ -115,6 +115,18 @@ def camel_split(s: str) -> str:
 
 def expand_abbrev(s: str) -> str:
     return " ".join(ABBREV.get(w.lower(), w) for w in s.split())
+
+
+PORT_RE = re.compile(r"recomp|decomp|\bport\b|\bnative\b|reloaded|\bremix\b|nuworld|\bpc port\b", re.I)
+
+
+def is_port(g: dict) -> bool:
+    """Recomps / decomps / PC ports of console games (their art should come from the original game)."""
+    if g.get("source") not in ("folder", "manual"):
+        return False
+    ex = json.loads(g.get("extra") or "{}")
+    hay = " ".join([g.get("title") or "", g.get("store") or "", ex.get("group") or "", g.get("path") or ""])
+    return bool(PORT_RE.search(hay))
 
 
 def alt_titles(g: dict) -> list[str]:
@@ -861,12 +873,16 @@ class Metadata(threading.Thread):
         return [i for i in d.get("items", []) if i.get("type") in ("app", "game", None)]
 
     def steam_match(self, title: str) -> str | None:
+        n = norm(title)
+        if len(n) < 6:            # 'ctr', 'dao' ... far too ambiguous to search Steam with
+            return None
+        need = 1.0 if " " not in n else 0.92
         best, score = None, 0.0
         for it in self.steam_search(title)[:10]:
             s = similar(title, it.get("name", ""))
             if s > score:
                 best, score = str(it.get("id")), s
-        return best if score >= 0.84 else None
+        return best if score >= need else None
 
     def steam_details(self, appid: str) -> dict:
         try:
@@ -968,7 +984,7 @@ class Metadata(threading.Thread):
                 q = urllib.parse.quote(f"{title} {platform if platform != 'PC' else ''} video game")
                 s = http_get(f"https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch={q}&format=json&srlimit=5")
                 for hit in s.get("query", {}).get("search", []):
-                    if similar(title, re.sub(r"\s*\(.*\)$", "", hit["title"])) < 0.8:
+                    if similar(title, re.sub(r"\s*\(.*\)$", "", hit["title"])) < 0.88:
                         continue
                     d = http_get("https://en.wikipedia.org/api/rest_v1/page/summary/" + urllib.parse.quote(hit["title"].replace(" ", "_")))
                     ext = d.get("extract", "")
@@ -1001,8 +1017,9 @@ class Metadata(threading.Thread):
             return
 
         titles = alt_titles(g)
+        port = is_port(g)
         appid = g.get("steam_appid")
-        if not appid and not is_rom and (need_art or need_info):
+        if not appid and not is_rom and not port and (need_art or need_info):
             for t in titles[:3]:
                 appid = self.steam_match(t)
                 time.sleep(1.2)
@@ -1031,7 +1048,7 @@ class Metadata(threading.Thread):
                 if found.get("match"):
                     extra["lr_match"] = found.pop("match")
                 art.update({k: v for k, v in found.items() if k not in art})
-        elif need_art and not appid and g["source"] in ("folder", "manual"):
+        elif need_art and not appid and port:
             # PC ports / recomps of console games: look for the original game's box art
             for system in self.LR_SYSTEMS_FOR_PC_PORTS:
                 found = self.libretro_art(system, "", titles[0], titles[1:])
@@ -1050,6 +1067,8 @@ class Metadata(threading.Thread):
             if w.get("cover") and not art.get("cover"):
                 art["cover"] = w["cover"]
 
+        wiki_tried = bool(need_info and not appid) or bool(need_art and not art.get("cover"))
+        extra["art_source"] = ("steam:" + str(appid)) if appid else ("libretro" if extra.get("lr_match") else extra.get("art_source"))
         upd = {}
         for k in ("description", "developer", "publisher", "release", "genres", "steam_appid"):
             if info.get(k) and k not in locked and (force or not g.get(k)):
@@ -1062,8 +1081,14 @@ class Metadata(threading.Thread):
                 p = self.fetch_image(art["cover"], g["id"], kind) or self.fetch_image(art["cover"].replace("_2x", ""), g["id"], kind)
             else:
                 p = self.fetch_image(src, g["id"], kind) if src else None
+            if kind == "cover" and not p and not wiki_tried:
+                w = self.wikipedia(titles, g.get("platform") or "PC")
+                wiki_tried = True
+                if w.get("cover"):
+                    p = self.fetch_image(w["cover"], g["id"], kind)
+                    extra["art_source"] = "wikipedia"
             if kind == "cover" and not p and extra.get("header"):
-                p = self.fetch_image(extra["header"], g["id"], "header")
+                p = self.fetch_image(extra["header"], g["id"], "header")      # last resort: wide banner
             if kind == "hero" and not p and art.get("hero2"):
                 p = self.fetch_image(art["hero2"], g["id"], "hero")
             if p:
@@ -1828,13 +1853,26 @@ IMAGE_TYPES = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png",
                ".ico": "image/x-icon", ".svg": "image/svg+xml"}
 
 
-def group_key(g: dict) -> str:
+def group_keys(g: dict) -> set[str]:
     ex = json.loads(g.get("extra") or "{}")
-    if g.get("steam_appid"):
-        return "steam:" + str(g["steam_appid"])
+    keys = set()
+    if g.get("steam_appid") and g["source"] in ("steam", "heroic", "lutris") or (g.get("steam_appid") and not is_port(g)):
+        keys.add("steam:" + str(g["steam_appid"]))
     if ex.get("lr_match"):
-        return "lr:" + ex["lr_match"].split("|", 1)[1]
-    return "t:" + norm(g["title"])
+        keys.add("t:" + norm(ex["lr_match"].split("|", 1)[1]))
+    titles = [g["title"]] + (alt_titles(g)[1:] if g["source"] in ("folder", "manual") else [])
+    for t in titles:
+        n = norm(t)
+        if len(n) >= 6:
+            keys.add("t:" + n)
+        m = re.match(r"^\s*([A-Za-z0-9]{2,5})\s+-\s+(.+)$", t)       # 'CTR - Crash Team Racing'
+        if m and m.group(1).isupper() and len(norm(m.group(2))) >= 10:
+            keys.add("t:" + norm(m.group(2)))
+    return keys or {"id:" + g["id"]}
+
+
+def group_key(g: dict) -> str:
+    return sorted(group_keys(g))[0]
 
 
 def version_rank(g: dict) -> tuple:
@@ -1844,20 +1882,29 @@ def version_rank(g: dict) -> tuple:
 
 
 def grouped(games: list[dict]) -> dict[str, list[dict]]:
-    groups: dict[str, list[dict]] = {}
-    for g in games:
-        k = group_key(g)
-        # lr-match groups also pick up same-titled copies (e.g. Steam + ROM of the same game)
-        groups.setdefault(k, []).append(g)
-    by_title: dict[str, str] = {}
-    for k, lst in list(groups.items()):
-        if k.startswith("lr:"):
-            by_title.setdefault("t:" + norm(k[3:]), k)
-    for k in [k for k in groups if k.startswith("t:") and k in by_title]:
-        groups[by_title[k]] += groups.pop(k)
+    """Union games that share any key (Steam id, box-art match, cleaned-up title)."""
+    parent = list(range(len(games)))
+
+    def find(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+    owner: dict[str, int] = {}
+    for i, g in enumerate(games):
+        for k in group_keys(g):
+            if k in owner:
+                parent[find(i)] = find(owner[k])
+            else:
+                owner[k] = i
+    groups: dict[int, list[dict]] = {}
+    for i, g in enumerate(games):
+        groups.setdefault(find(i), []).append(g)
+    out = {}
     for lst in groups.values():
         lst.sort(key=version_rank)
-    return groups
+        out["g:" + lst[0]["id"]] = lst
+    return out
 
 
 def version_label(g: dict) -> str:
@@ -2173,6 +2220,24 @@ def serve():
         with db.lock:
             db.c.execute("UPDATE games SET meta='pending' WHERE meta IN ('notfound','error')")
             db.c.commit()
+        if vtuple(cfg.get("meta_version") or "0") < (1, 2, 2):
+            # 1.2.2 fixes bad Steam / box-art matches: redo automatic matches (anything you set by hand is kept)
+            for g in db.all("source IN ('folder','manual','rom')"):
+                locked = set(json.loads(g.get("locked") or "[]"))
+                ex = json.loads(g.get("extra") or "{}")
+                for k in ("lr_match", "lr_match_done", "art_source"):
+                    ex.pop(k, None)
+                ex["force_refresh"] = "cover" not in locked
+                upd = {"meta": "pending", "extra": json.dumps(ex)}
+                if "steam_appid" not in locked and g["source"] != "steam":
+                    upd["steam_appid"] = None
+                for k in ("cover", "hero", "logo"):
+                    if k not in locked and g.get(k) and "/gameshelf/img/" in str(g.get(k)):
+                        upd[k] = None      # drop auto-downloaded art; it's fetched again with the new rules
+                for k in ("description", "developer", "publisher", "release", "genres"):
+                    if k not in locked:
+                        upd[k] = None
+                db.update(g["id"], **upd)
         cfg["meta_version"] = VERSION
         save_config(cfg)
     srv = ThreadingHTTPServer(("127.0.0.1", PORT), make_handler(db, lib, meta, launcher, updater))
