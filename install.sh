@@ -14,6 +14,7 @@ pkill -f "gameshelf/app/gameshelf.py serve" 2>/dev/null || true
 mkdir -p "$app" ~/.local/bin ~/.local/share/applications ~/.local/share/icons/hicolor/scalable/apps
 install -m 755 "$here/gameshelf.py" "$app/gameshelf.py"
 install -m 644 "$here/ui.html" "$app/ui.html"
+install -m 644 "$here/phone.html" "$app/phone.html"
 install -m 644 "$here/gameshelf.svg" ~/.local/share/icons/hicolor/scalable/apps/gameshelf.svg
 
 cat > ~/.local/bin/gameshelf <<EOF

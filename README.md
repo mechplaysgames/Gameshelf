@@ -35,6 +35,15 @@ Click **＋ Add game** to add anything else: an `.exe`, an AppImage, a ROM, or a
 - **ProtonDB and HowLongToBeat:** Windows games show their ProtonDB rating on the card and the game page, and every game page shows how long the game takes to beat.
 - **🖼 Change cover:** pick a different cover from console box art, Steam, SteamGridDB and Wikipedia, or use your own image.
 - **Recomps are named after the game they play**, for example *Ratchet & Clank (PC Port)*, with the project's own name shown on the game page.
+- **🩺 Troubleshoot:** when a game won't start, Gameshelf reads its error logs and the Proton log, explains what went wrong and offers the fix in one click.
+- **Fixes for old Windows games** (✎ Edit → Fixes): DirectX 8 mode, the OpenGL renderer, turning off esync/fsync, limiting CPU cores, more memory for 32-bit games, and installing Windows components (D3DX, Visual C++, XAudio, PhysX, .NET and more) with winetricks.
+- **🧩 Recomp finder:** spots native PC ports of console games you own as ROMs (Ship of Harkinian, Zelda 64: Recompiled, Starship, SpaghettiKart, sm64coopdx, OpenGOAL and more) and installs them in one click.
+- **Install from Heroic:** uninstalled Epic, GOG and Amazon games get an Install button that hands the install to Heroic.
+- **⏱ I've got 2 hours:** suggests games you could finish, short games you haven't started, and games to pick back up, using HowLongToBeat times.
+- **Ratings and notes:** rate games with stars, keep notes on each game, and sort by your rating.
+- **📰 News:** Steam patch notes on each game's page, plus a What's new shelf.
+- **🧹 Clean up leftovers:** finds Proton prefixes and shader caches from uninstalled games and moves them to the Trash.
+- **📱 Phone access** (Settings → Phone): browse your library, check wishlist sales and start games on your PC from your phone's browser on the same Wi-Fi, after pairing with a code.
 
 ## Covers and info
 These come from Steam's store, libretro's box-art collection (for ROMs) and Wikipedia, with no account needed. If something matches the wrong game, open it and choose **✎ Edit → Artwork → Find the right game on Steam**, or set your own image. For better art on games that aren't on Steam, add a free SteamGridDB key in **⚙ Settings → Artwork**.

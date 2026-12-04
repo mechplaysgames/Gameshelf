@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0a0c10"><meta name="apple-mobile-web-app-capable" content="yes">
+<title>Gameshelf</title>
+<style>
+:root{--bg:#0a0c10;--panel:#11141b;--panel2:#171b24;--line:#232937;--text:#e9ecf3;--mute:#8a93a6;--accent:#ff7a45;--accent2:#ffb38f;--ok:#62d394}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--text);font:15px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif}
+button,input{font:inherit;color:inherit}
+header{position:sticky;top:0;z-index:5;background:#0a0c10ee;backdrop-filter:blur(10px);padding:calc(10px + env(safe-area-inset-top)) 14px 8px;border-bottom:1px solid var(--line)}
+.brand{display:flex;align-items:center;gap:9px;font-weight:800;font-size:18px}
+.brand i{width:24px;height:24px;border-radius:7px;background:conic-gradient(from 200deg,var(--accent),#ffcf6b,#ff4f7b,var(--accent))}
+.tabs{display:flex;gap:6px;margin:10px 0 8px}
+.tab{flex:1;text-align:center;padding:8px;border-radius:10px;background:var(--panel2);color:var(--mute);font-weight:600}
+.tab.on{background:var(--accent);color:#1a0d06}
+.in{width:100%;background:var(--panel2);border:1px solid var(--line);border-radius:11px;padding:10px 12px;outline:none}
+.in:focus{border-color:var(--accent)}
+.chips{display:flex;gap:6px;overflow-x:auto;margin-top:8px;scrollbar-width:none}
+.chip{white-space:nowrap;padding:6px 12px;border-radius:20px;background:var(--panel2);color:#c9cfdb;font-size:13px}
+.chip.on{background:#ff7a4530;color:var(--accent2)}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px 10px;padding:14px 14px 120px}
+@media(min-width:600px){.grid{grid-template-columns:repeat(5,1fr)}}
+.card{min-width:0}
+.poster{aspect-ratio:2/3;border-radius:10px;overflow:hidden;background:var(--panel2);position:relative}
+.poster img{width:100%;height:100%;object-fit:cover;display:block}
+.ph{position:absolute;inset:0;display:flex;align-items:flex-end;padding:8px;font-weight:800;font-size:13px;line-height:1.15;background:linear-gradient(160deg,#2a3550,#120f1c)}
+.off .poster{filter:grayscale(.8) brightness(.55)}
+.name{font-size:12.5px;font-weight:600;margin-top:5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sub{color:var(--mute);font-size:12px}
+.now{position:fixed;left:10px;right:10px;bottom:calc(10px + env(safe-area-inset-bottom));background:#1d2330;border:1px solid var(--line);border-radius:14px;padding:12px 14px;display:none;gap:10px;align-items:center;z-index:6;box-shadow:0 10px 30px #000a}
+.now b{color:var(--ok)}
+.sheet{position:fixed;inset:0;background:#000a;display:none;align-items:flex-end;z-index:10}
+.sheet.show{display:flex}
+.sheet>div{background:var(--panel);width:100%;border-radius:20px 20px 0 0;padding:18px 18px calc(22px + env(safe-area-inset-bottom));border-top:1px solid var(--line);max-height:85vh;overflow:auto}
+.sheet .top{display:flex;gap:14px}
+.sheet .poster{width:110px;flex:none}
+.btn{border:none;border-radius:12px;padding:13px 16px;background:var(--panel2);font-weight:700}
+.btn.primary{background:var(--accent);color:#1a0d06;width:100%;font-size:17px;margin-top:16px}
+.row{display:flex;align-items:center;gap:12px;padding:10px 0;border-top:1px solid var(--line)}
+.row:first-child{border:none}
+.row img{width:110px;height:42px;object-fit:cover;border-radius:6px;background:var(--panel2);flex:none}
+.sale{background:var(--ok);color:#06210f;font-weight:800;font-size:11px;padding:1px 7px;border-radius:20px}
+.strike{text-decoration:line-through;color:var(--mute)}
+.pair{max-width:380px;margin:12vh auto 0;padding:0 22px;text-align:center}
+.pair input{text-align:center;font-size:28px;letter-spacing:8px;font-weight:800;margin:16px 0 10px}
+.toast{position:fixed;left:50%;top:calc(14px + env(safe-area-inset-top));transform:translateX(-50%);background:#1d2330;border:1px solid var(--line);padding:10px 16px;border-radius:11px;opacity:0;transition:.25s;z-index:20;pointer-events:none;max-width:90vw}
+.toast.show{opacity:1}
+.empty{color:var(--mute);text-align:center;padding:60px 20px}
+</style></head>
+<body>
+<div id="app"></div>
+<div class="sheet" id="sheet" onclick="if(event.target===this)closeSheet()"><div id="sheetbody"></div></div>
+<div class="now" id="now"></div>
+<div class="toast" id="toast"></div>
+<script>
+const $=s=>document.querySelector(s),esc=s=>(s??"").toString().replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const S={tab:"lib",q:"",filter:"installed",games:[],wish:null};
+async function api(path,body){const r=await fetch(path,{method:body?"POST":"GET",headers:{"Content-Type":"application/json","X-Gameshelf":"1"},body:body?JSON.stringify(body):undefined,credentials:"same-origin"});
+  const j=await r.json().catch(()=>({}));if(r.status===401){showPair();throw new Error("not paired")}if(!r.ok)throw new Error(j.error||"Error "+r.status);return j}
+function toast(m){const t=$("#toast");t.textContent=m;t.classList.add("show");clearTimeout(t._t);t._t=setTimeout(()=>t.classList.remove("show"),2600)}
+const fmtTime=m=>!m?"Never played":m<60?`${m} min played`:`${(m/60).toFixed(m<600?1:0)} hrs played`;
+const money=x=>x==null?"—":"$"+(+x).toFixed(2);
+
+function showPair(){S.paired=false;$("#app").innerHTML=`<div class="pair"><div class="brand" style="justify-content:center;font-size:24px"><i></i>Gameshelf</div>
+  <p class="sub" style="margin-top:18px">On your PC, open Gameshelf → ⚙ Settings → Phone and click <b>Pair a phone</b>. Then type the code here.</p>
+  <input class="in" id="code" inputmode="numeric" maxlength="7" placeholder="000000" autocomplete="one-time-code">
+  <input class="in" id="dname" placeholder="Name this phone (optional)" style="font-size:15px;letter-spacing:0;font-weight:400;margin:0">
+  <button class="btn primary" onclick="pair()">Pair</button></div>`}
+async function pair(){try{const name=$("#dname").value.trim()||(/iPhone/.test(navigator.userAgent)?"iPhone":/iPad/.test(navigator.userAgent)?"iPad":/Android/.test(navigator.userAgent)?"Android phone":"Phone");
+  await api("/p/pair",{code:$("#code").value.replace(/\D/g,""),name});toast("Paired!");start()}catch(e){if(e.message!=="not paired")toast(e.message)}}
+
+function shell(){$("#app").innerHTML=`<header><div class="brand"><i></i>Gameshelf</div>
+  <div class="tabs"><div class="tab ${S.tab==="lib"?"on":""}" onclick="setTab('lib')">Library</div><div class="tab ${S.tab==="wish"?"on":""}" onclick="setTab('wish')">Wishlist</div></div>
+  <div id="tools"></div></header><div id="body"></div>`;renderTools();renderBody()}
+function setTab(t){S.tab=t;shell();if(t==="wish"&&!S.wish)loadWish()}
+function renderTools(){$("#tools").innerHTML=S.tab==="lib"?`<input class="in" id="q" placeholder="Search your games" value="${esc(S.q)}" oninput="S.q=this.value;renderBody()">
+  <div class="chips">${[["installed","Installed"],["recent","Recently played"],["fav","★ Favorites"],["playing","▶ Playing"],["all","Everything"]].map(([k,l])=>`<span class="chip ${S.filter===k?"on":""}" onclick="S.filter='${k}';renderTools();renderBody()">${l}</span>`).join("")}</div>`:""}
+function visible(){const q=S.q.trim().toLowerCase();let g=S.games.filter(x=>!q||x.title.toLowerCase().includes(q));
+  if(S.filter==="installed")g=g.filter(x=>x.installed);if(S.filter==="recent")g=g.filter(x=>x.last_played).sort((a,b)=>b.last_played-a.last_played);
+  if(S.filter==="fav")g=g.filter(x=>x.favorite);if(S.filter==="playing")g=g.filter(x=>x.status==="playing");
+  if(S.filter!=="recent")g.sort((a,b)=>(b.last_played||0)-(a.last_played||0)||a.title.localeCompare(b.title));return g}
+const poster=g=>g.cover?`<img src="${esc(g.cover)}" loading="lazy" onerror="this.replaceWith(Object.assign(document.createElement('div'),{className:'ph',textContent:${esc(JSON.stringify(g.title))}}))">`:`<div class="ph">${esc(g.title)}</div>`;
+function renderBody(){const b=$("#body");if(!b)return;
+  if(S.tab==="lib"){const list=visible();b.innerHTML=list.length?`<div class="grid">${list.map(g=>`<div class="card ${g.installed?"":"off"}" data-id="${esc(g.id)}" onclick="openGame(this.dataset.id)"><div class="poster">${poster(g)}</div><div class="name">${esc(g.title)}</div><div class="sub">${esc(g.platform)}</div></div>`).join("")}</div>`:`<div class="empty">No games here.</div>`}
+  else{const w=S.wish;b.innerHTML=!w?`<div class="empty">Loading…</div>`:!w.length?`<div class="empty">Your wishlist is empty. Add games in Gameshelf on your PC.</div>`:
+   `<div style="padding:8px 14px 120px">${[...w].sort((a,b)=>((b.retail&&b.price<b.retail)?1:0)-((a.retail&&a.price<a.retail)?1:0)).map(x=>{const sale=x.price!=null&&x.retail&&x.price<x.retail-0.01;
+    return `<div class="row">${x.thumb?`<img src="${esc(x.thumb)}" loading="lazy">`:`<img>`}<div style="min-width:0"><b>${esc(x.title)}</b><div class="sub">${x.price!=null?`<b style="color:var(--text)">${money(x.price)}</b> ${sale?`<span class="strike">${money(x.retail)}</span> <span class="sale">−${Math.round(100*(1-x.price/x.retail))}%</span>`:""} at ${esc(x.store)}`:"Price not tracked"}</div>
+    ${x.deal?`<a class="sub" style="color:var(--accent2)" href="https://www.cheapshark.com/redirect?dealID=${encodeURIComponent(x.deal)}" target="_blank" rel="noopener">View deal ↗</a>`:""}</div></div>`}).join("")}</div>`}}
+async function loadWish(){try{S.wish=await api("/p/wishlist");renderBody()}catch(e){}}
+function openGame(id){const g=S.games.find(x=>x.id===id);if(!g)return;
+  $("#sheetbody").innerHTML=`<div class="top"><div class="poster">${poster(g)}</div><div style="min-width:0"><h2 style="margin:0 0 6px;font-size:20px">${esc(g.title)}</h2>
+   <div class="sub">${esc(g.store)} · ${esc(g.platform)}</div><div class="sub" style="margin-top:4px">${fmtTime(g.playtime)}</div>${g.favorite?'<div class="sub" style="color:#ffcf6b;margin-top:4px">★ Favorite</div>':""}</div></div>
+   ${g.installed?`<button class="btn primary" data-id="${esc(g.id)}" onclick="play(this.dataset.id,this)">▶ Play on PC</button>`:`<p class="sub" style="margin-top:16px">Not installed on your PC.</p>`}`;
+  $("#sheet").classList.add("show")}
+function closeSheet(){$("#sheet").classList.remove("show")}
+async function play(id,btn){btn.disabled=true;btn.textContent="Starting…";try{const r=await api("/p/launch",{id});toast(r.result==="already running"?`${r.title} is already running`:`Starting ${r.title} on your PC`);closeSheet();poll()}catch(e){toast(e.message)}btn.disabled=false;btn.textContent="▶ Play on PC"}
+async function poll(){if(S.paired===false)return;try{const s=await api("/p/status");const n=$("#now");if(s.running.length){n.style.display="flex";n.innerHTML=`<span>🎮</span><span>Playing <b>${esc(s.running.map(r=>r.title).join(", "))}</b> on your PC</span>`}else n.style.display="none"}catch(e){}}
+async function start(){try{S.games=await api("/p/games");S.paired=true;shell();poll()}catch(e){}}
+start();setInterval(poll,6000);
+</script></body></html>
