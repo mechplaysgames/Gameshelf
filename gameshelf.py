@@ -35,7 +35,7 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-VERSION = "1.4.2"
+VERSION = "1.5.0"
 UPDATE_REPO = "mechplaysgames/Gameshelf"
 APP = "Gameshelf"
 HOME = Path.home()
@@ -927,7 +927,8 @@ class Library:
                     continue
                 locked = set(json.loads(old.get("locked") or "[]"))
                 upd = {}
-                identified = bool(json.loads(old.get("extra") or "{}").get("rom_id", {}).get("name"))
+                _oex = json.loads(old.get("extra") or "{}")
+                identified = bool((_oex.get("rom_id") or {}).get("name") or (_oex.get("folder_id") or {}).get("title"))
                 for k in ("title", "installed", "launch", "path", "store", "platform", "steam_appid"):
                     if k == "title" and identified:
                         continue
@@ -1015,6 +1016,21 @@ class Metadata(threading.Thread):
             if s > score:
                 best, score = str(it.get("id")), s
         return best if score >= need else None
+
+    def steam_match_by_developer(self, name: str, company: str) -> tuple[str, str] | None:
+        """'MOUSE' + 'Fumi Games' -> ('2416450', 'MOUSE: P.I. For Hire'): a store title that starts with the
+        game's own name AND is made by the same developer."""
+        cc = clean_company(company)
+        if not cc or len(norm(name)) < 3:
+            return None
+        hits = [it for it in self.steam_search(name)[:8] if norm(it.get("name", "")).startswith(norm(name))]
+        for it in hits[:3]:
+            d = self.steam_details(str(it["id"]))
+            time.sleep(1.0)
+            devs = [clean_company(x) for x in (d.get("developers") or []) + (d.get("publishers") or [])]
+            if any(x and (x == cc or x in cc or cc in x or similar(x, cc) >= 0.8) for x in devs):
+                return str(it["id"]), d.get("name") or it.get("name")
+        return None
 
     def steam_details(self, appid: str) -> dict:
         try:
@@ -1137,6 +1153,7 @@ class Metadata(threading.Thread):
         cfg = load_config()
         locked = set(json.loads(g.get("locked") or "[]"))
         extra = json.loads(g.get("extra") or "{}")
+        orig_title = g["title"]
         info: dict = {}
         art: dict = {}
         is_rom = g["source"] == "rom"
@@ -1148,8 +1165,47 @@ class Metadata(threading.Thread):
             self.db.update(g["id"], meta="done" if g.get("cover") else "notfound")
             return
 
-        titles = alt_titles(g)
         port = is_port(g)
+        if g["source"] in ("folder", "manual") and not extra.get("folder_id_done"):
+            extra["folder_id_done"] = True
+            try:
+                fid = identify_folder(g)
+            except Exception as e:  # noqa: BLE001
+                fid = {}
+                log("folder id failed for", g["title"], e)
+            new_title = None
+            if fid.get("steam_appid") and "steam_appid" not in locked:
+                # check the id really is this game (some modified copies use other games' ids)
+                fill_steam_store_cache([fid["steam_appid"]])
+                sname = (steam_store_cache().get(fid["steam_appid"]) or {}).get("name", "")
+                if sname and max([similar(sname, n) for n in [g["title"], *fid.get("names", [])]] + [0]) >= 0.5:
+                    g["steam_appid"] = fid["steam_appid"]
+                    info["steam_appid"] = fid["steam_appid"]
+                    new_title = sname
+            if not new_title and not port and fid.get("company") and "steam_appid" not in locked:
+                for n in [*fid.get("names", []), g["title"]][:3]:
+                    hit = self.steam_match_by_developer(n, fid["company"])
+                    if hit:
+                        g["steam_appid"], new_title = hit
+                        info["steam_appid"] = hit[0]
+                        break
+            if not new_title:
+                new_title = fid.get("gog_name")
+            if not new_title:
+                for n in fid.get("names", []):
+                    # only take a name from the files if it tells us more than the folder name does
+                    if norm(n) not in norm(g["title"]) and len(n) <= 80:
+                        new_title = n
+                        break
+            if fid.get("company") and "developer" not in locked and not g.get("developer"):
+                info["developer"] = fid["company"]
+            extra["folder_id"] = {k: fid.get(k) for k in ("names", "company", "steam_appid", "gog_name") if fid.get(k)}
+            if new_title and "title" not in locked and norm(new_title) != norm(g["title"]):
+                info["title"] = new_title
+                extra["folder_id"]["title"] = new_title
+                g["title"] = new_title          # search art/info under the real name
+                need_art = need_info = True
+        titles = alt_titles(g)
         appid = g.get("steam_appid")
         if not appid and not is_rom and not port and (need_art or need_info):
             for t in titles[:3]:
@@ -1223,7 +1279,7 @@ class Metadata(threading.Thread):
         for k in ("description", "developer", "publisher", "release", "genres", "steam_appid"):
             if info.get(k) and k not in locked and (force or not g.get(k)):
                 upd[k] = info[k]
-        if info.get("title") and info["title"] != g["title"]:
+        if info.get("title") and info["title"] != orig_title:
             upd["title"] = info["title"]
         for kind in ("cover", "hero", "logo"):
             if kind in locked or (g.get(kind) and not force and (not str(g[kind]).startswith("http"))):
@@ -2159,6 +2215,118 @@ def identify_rom(g: dict) -> dict | None:
 
 
 # =========================================================================== #
+# Folder games: read the game's own files to find out what it really is
+# =========================================================================== #
+GENERIC_PRODUCT = re.compile(r"bootstrap|anti-?cheat|installer|setup|crash|bugsplat|\.net|launcher helper|redistributable|"
+                             r"^unity|unreal|^launcher$|^game$|updater|\beos\b|vcredist|directx|steamworks|dotnet|^main$|operating system|"
+                             r"microsoft|uninstall|unins|^config|settings", re.I)
+FAKE_STEAM_IDS = {"480", "218620", "0"}     # Spacewar & co: placeholders used by modified copies
+
+
+def pe_version_info(path: Path) -> dict:
+    """ProductName / FileDescription / CompanyName from a Windows .exe (reads only its resource section)."""
+    try:
+        with open(path, "rb") as f:
+            h = f.read(4096)
+            if h[:2] != b"MZ":
+                return {}
+            pe = struct.unpack_from("<I", h, 0x3C)[0]
+            f.seek(pe)
+            hdr = f.read(512)
+            if hdr[:4] != b"PE\0\0":
+                return {}
+            nsec = struct.unpack_from("<H", hdr, 6)[0]
+            opt = struct.unpack_from("<H", hdr, 20)[0]
+            f.seek(pe + 24 + opt)
+            secs = f.read(40 * nsec)
+            data = b""
+            for i in range(nsec):
+                if secs[i * 40:i * 40 + 8].rstrip(b"\0") == b".rsrc":
+                    size, ptr = struct.unpack_from("<II", secs, i * 40 + 16)
+                    f.seek(ptr)
+                    data = f.read(min(size, 32 << 20))
+                    break
+    except (OSError, struct.error):
+        return {}
+    out = {}
+    for key in ("ProductName", "FileDescription", "CompanyName"):
+        k = key.encode("utf-16-le") + b"\0\0"
+        i = data.find(k)
+        if i < 0:
+            continue
+        j = i + len(k)
+        while j < len(data) - 1 and data[j:j + 2] == b"\0\0":
+            j += 2
+        e = j
+        while e < len(data) - 1 and data[e:e + 2] != b"\0\0":
+            e += 2
+        v = data[j:e].decode("utf-16-le", "ignore").strip().replace("\u00ae", "").replace("\u2122", "")
+        if v:
+            out[key] = v
+    return out
+
+
+def clean_company(c: str) -> str:
+    c = re.sub(r"\b(co\.?,?|ltd\.?|inc\.?|llc|gmbh|corp\.?|corporation|limited|s\.a\.|games?|studios?|entertainment)\b", " ", c or "", flags=re.I)
+    return " ".join(re.sub(r"[^A-Za-z0-9 ]+", " ", c).split()).lower()
+
+
+def identify_folder(g: dict) -> dict:
+    """Names, developer and Steam id found inside a game's folder."""
+    folder = Path(g.get("path") or "")
+    if not folder.is_dir():
+        return {}
+    out: dict = {"names": []}
+
+    def walk(pattern, depth=3):
+        for root, dirs, files in os.walk(folder):
+            if len(Path(root).relative_to(folder).parts) >= depth:
+                dirs[:] = []
+            for fn in files:
+                if re.fullmatch(pattern, fn, re.I):
+                    yield Path(root) / fn
+    for f in walk(r"steam_appid\.txt", 6):
+        v = f.read_text(errors="ignore").strip()
+        if v.isdigit() and v not in FAKE_STEAM_IDS:
+            out["steam_appid"] = v
+            break
+    for f in walk(r"goggame-\d+\.info", 2):
+        try:
+            d = json.loads(f.read_text(errors="ignore"))
+            if d.get("name"):
+                out["gog_name"] = d["name"]
+                out["names"].append(d["name"])
+                break
+        except (json.JSONDecodeError, OSError):
+            pass
+    for f in folder.glob("*_Data/app.info"):
+        lines = [l.strip() for l in f.read_text(errors="ignore").splitlines() if l.strip()]
+        if len(lines) >= 2:
+            out["company"] = lines[0]
+            out["names"].append(lines[1])
+    exes = []
+    L = json.loads(g.get("launch") or "{}")
+    if str(L.get("file", "")).lower().endswith(".exe"):
+        exes.append(Path(L["file"]))
+    exes += [p for p in folder.glob("*.exe") if p not in exes and not EXE_SKIP.search(p.stem)]
+    for exe in exes[:4]:
+        v = pe_version_info(exe)
+        for key in ("ProductName", "FileDescription"):
+            name = re.sub(r"\s*_\s*", " ", v.get(key, "")).strip()
+            if name and not GENERIC_PRODUCT.search(name) and len(name) >= 3:
+                out["names"].append(name)
+                if v.get("CompanyName") and not GENERIC_PRODUCT.search(v["CompanyName"]) and "epic games" not in v["CompanyName"].lower():
+                    out.setdefault("company", v["CompanyName"])
+                break
+    seen, names = set(), []
+    for n in out["names"]:
+        if norm(n) and norm(n) not in seen:
+            seen.add(norm(n)); names.append(n)
+    out["names"] = names
+    return out
+
+
+# =========================================================================== #
 # Start in the background at login
 # =========================================================================== #
 AUTOSTART = Path(os.environ.get("XDG_CONFIG_HOME", HOME / ".config")) / "autostart" / "gameshelf-background.desktop"
@@ -2787,6 +2955,16 @@ def serve():
         with db.lock:
             db.c.execute("UPDATE games SET meta='pending' WHERE meta IN ('notfound','error')")
             db.c.commit()
+        if vtuple(cfg.get("meta_version") or "0") < (1, 5, 0):
+            for g in db.all("source IN ('folder','manual')"):   # 1.5.0 reads games' own files to identify them
+                locked = set(json.loads(g.get("locked") or "[]"))
+                ex = json.loads(g.get("extra") or "{}")
+                ex.pop("folder_id_done", None)
+                ex["force_refresh"] = "cover" not in locked
+                upd = {"meta": "pending", "extra": json.dumps(ex)}
+                if "steam_appid" not in locked:
+                    upd["steam_appid"] = None
+                db.update(g["id"], **upd)
         if vtuple(cfg.get("meta_version") or "0") < (1, 4, 0):
             with db.lock:      # 1.4.0 can identify ROMs from their contents: look at every ROM once
                 db.c.execute("UPDATE games SET meta='pending' WHERE source='rom'")
