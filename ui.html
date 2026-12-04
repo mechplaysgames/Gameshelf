@@ -184,7 +184,7 @@ async function openGame(id){const g=await api("/api/game?id="+encodeURIComponent
      <button class="btn ghost" onclick="${g.source==="manual"?"removeGame()":`flag('hidden',${g.hidden?0:1})`}">${g.source==="manual"?"Remove":g.hidden?"Unhide":"Hide"}</button></div>
    </div></div></div>
    <div class="dbody"><div>${g.description?`<p>${esc(g.description)}</p>`:`<p style="color:var(--mute)">${g.meta==="pending"?"Looking up info for this game…":"No description yet. Use ✎ Edit to add one, or ↻ Refresh info to search again."}</p>`}</div>
-   <div class="facts">${[["Played",fmtTime(g.playtime)],["Last played",ago(g.last_played)],["Developer",g.developer],["Publisher",g.publisher],["Released",g.release],["Source",g.store],
+   <div class="facts">${[["Played",fmtTime(g.playtime)],["Last played",ago(g.last_played)],["Developer",g.developer],["Publisher",g.publisher],["Released",g.release],["Source",g.store],["Proton",(g.launch&&g.launch.type==="file"&&/\.exe$/i.test(g.launch.file||""))?(g.proton?"Pinned by you":g.proton_auto&&g.proton_auto.good?"Auto · found a working version":"Auto"):null],
      ["Location",g.path]].filter(x=>x[1]).map(([a,b])=>`<div class="fact"><span>${a}</span><span>${esc(b)}</span></div>`).join("")}</div></div>`;
   d.classList.add("show");d.scrollTop=0;history.pushState({g:id},"")}
 function closeDetail(){$("#detail").classList.remove("show");S.cur=null}
@@ -209,7 +209,8 @@ function openAdd(){modal(`<header><h3>Add a game</h3><button class="btn ghost" o
  </div><footer><button class="btn" onclick="closeModal()">Cancel</button><button class="btn primary" onclick="doAdd()">Add to library</button></footer>`)}
 async function doAdd(){try{const g=await api("/api/game/add",{file:$("#a_file").value,command:$("#a_cmd").value,title:$("#a_title").value});closeModal();toast(`Added ${g.title} — fetching artwork…`);await load();openGame(g.id);pollCur()}catch(e){toast(e.message,1)}}
 
-function openEdit(){const g=S.cur;const L=g.launch||{};const isFile=L.type==="file";
+async function resetProton(){await api("/api/game/update",{id:S.cur.id,reset_proton:true});toast("Proton choice reset");closeModal();openGame(S.cur.id)}
+async function openEdit(){if(!S.protons)S.protons=await api("/api/protons").catch(()=>[]);const g=S.cur;const L=g.launch||{};const isFile=L.type==="file";
  modal(`<header><h3>Edit ${esc(g.title)}</h3><button class="btn ghost" onclick="closeModal()">✕</button></header><div class="body">
  <div class="tabs">${["Details","Artwork","Launch"].map((t,i)=>`<div class="tab ${i?"":"on"}" onclick="etab(${i})">${t}</div>`).join("")}</div>
  <div class="etab"><label class="f"><span>Name</span><input class="in" id="e_title" value="${esc(g.title)}"></label>
@@ -227,6 +228,8 @@ function openEdit(){const g=S.cur;const L=g.launch||{};const isFile=L.type==="fi
   <label class="f"><span>${(g.candidates||[]).length>1?"…or another file":"Game file"}</span><div class="row"><input class="in" id="e_file" value="${isFile&&!(g.candidates||[]).includes(L.file)?esc(L.file):""}" placeholder="${isFile?esc(L.file):"Choose a file"}"><button class="btn" onclick="pick('file','#e_file')">Browse…</button></div></label>
   <label class="f"><span>…or a full command</span><input class="in" id="e_cmd" value="${L.type==="command"?esc(L.command):""}"></label>
   <label class="f"><span>Extra launch options</span><input class="in" id="e_args" value="${esc(g.args||"")}" placeholder="e.g. -windowed -skipintro"></label>
+  ${isFile&&/\.exe$/i.test(L.file||"")?`<label class="f"><span>Proton version</span><select class="in" id="e_proton"><option value="">Automatic — pick the best one for this game (recommended)</option>${(S.protons||[]).map(p=>`<option value="${esc(p.value)}" ${g.proton===p.value?"selected":""}>${esc(p.name)}</option>`).join("")}</select></label>
+  <p class="hint">${g.proton_auto&&g.proton_auto.good?`Automatic has found that <b>${esc(((S.protons||[]).find(p=>p.value===g.proton_auto.good)||{name:g.proton_auto.good}).name)}</b> works for this game. <a href="#" style="color:var(--accent2)" onclick="event.preventDefault();resetProton()">Start over</a>`:"Automatic applies this game's known fixes and, if it crashes at startup, tries the next Proton version on the next launch."}</p>`:""}
   ${isFile&&/\.exe$/i.test(L.file||"")?`<label class="f"><span>Wine/Proton prefix for this game (where its saves live)</span><div class="row"><input class="in" id="e_prefix" value="${esc(g.prefix||"")}" placeholder="${esc(S.settings.wineprefix)}"><button class="btn" onclick="pick('dir','#e_prefix')">Browse…</button></div></label>`:""}
  </div></div><footer><button class="btn" onclick="closeModal()">Cancel</button><button class="btn primary" onclick="saveEdit()">Save</button></footer>`)}
 function etab(i){document.querySelectorAll(".tab").forEach((t,j)=>t.classList.toggle("on",i===j));document.querySelectorAll(".etab").forEach((t,j)=>t.style.display=i===j?"":"none")}
@@ -238,7 +241,7 @@ async function saveEdit(){const g=S.cur,v=id=>{const e=$(id);return e?e.value.tr
  if(v("#e_dev")!==(g.developer||""))b.developer=v("#e_dev");if(v("#e_rel")!==(g.release||""))b.release=v("#e_rel");if(v("#e_gen")!==(g.genres||""))b.genres=v("#e_gen");
  if(v("#e_cover"))b.cover=v("#e_cover");if(v("#e_hero"))b.hero=v("#e_hero");
  if(v("#e_file"))b.launch_file=v("#e_file");else if(v("#e_cand"))b.launch_file=v("#e_cand");
- if(v("#e_cmd"))b.launch_command=v("#e_cmd");b.args=v("#e_args")||"";if($("#e_prefix"))b.prefix=v("#e_prefix");
+ if(v("#e_cmd"))b.launch_command=v("#e_cmd");b.args=v("#e_args")||"";if($("#e_prefix"))b.prefix=v("#e_prefix");if($("#e_proton"))b.proton=$("#e_proton").value;
  try{await api("/api/game/update",b);closeModal();toast("Saved");await load();openGame(g.id)}catch(e){toast(e.message,1)}}
 
 /* ---------- settings ---------- */
@@ -287,6 +290,7 @@ async function poll(){try{const s=await api("/api/status");
   const ju=s.update&&s.update.just_updated;if(ju&&!S._toldUpdate){S._toldUpdate=1;toast(`Gameshelf updated to ${ju.to} ✨`);api("/api/update/seen",{})}const busy=s.scanning||s.meta_pending>0;
   $("#status").innerHTML=`<span class="dot ${busy?"busy":""}"></span><span>${s.scanning?"Scanning…":s.meta_pending?`Fetching artwork · ${s.meta_pending} left`:"Up to date"}</span>`;
   if(busy||S._wasBusy){if(Date.now()-(S._lastLoad||0)>8000&&!$("#modal").classList.contains("show")){S._lastLoad=Date.now();const keep=$("#main").scrollTop;await load();$("#main").scrollTop=keep}}
+  for(const ev of (s.events||[])){if(ev.t>(S._evT||0)){if(S._evT)toast(ev.msg);S._evT=ev.t}} if(!S._evT)S._evT=Date.now()/1000;
   S._wasBusy=busy}catch(e){$("#status").innerHTML='<span class="dot busy"></span><span>Reconnecting…</span>';
   try{const r=await fetch("/api/ping");if(r.ok)location.reload()}catch(_){}}}
 
