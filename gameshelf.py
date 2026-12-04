@@ -36,7 +36,7 @@ from datetime import date as _date, datetime, timedelta as _td
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-VERSION = "1.8.0"
+VERSION = "1.8.1"
 UPDATE_REPO = "mechplaysgames/Gameshelf"
 APP = "Gameshelf"
 HOME = Path.home()
@@ -1267,7 +1267,7 @@ class Metadata(threading.Thread):
             extra["folder_id"] = {k: fid.get(k) for k in ("names", "company", "steam_appid", "gog_name", "original", "project") if fid.get(k)}
             if fid.get("original"):
                 extra["original"] = fid["original"]
-            if new_title and "title" not in locked and norm(new_title) != norm(g["title"]):
+            if new_title and "title" not in locked and new_title.strip().casefold() != g["title"].strip().casefold():
                 info["title"] = new_title
                 extra["folder_id"]["title"] = new_title
                 g["title"] = new_title          # search art/info under the real name
@@ -1379,6 +1379,12 @@ class Metadata(threading.Thread):
                 p = self.fetch_image(art["hero2"], g["id"], "hero")
             if p:
                 upd[kind] = p
+        cur = self.db.get(g["id"])          # keep what other parts of Gameshelf saved while we were busy
+        fresh = json.loads((cur or {}).get("extra") or "{}")
+        for k in ("protondb", "hltb", "size", "news", "rating", "notes", "fixes", "perf", "proton", "proton_auto", "last_exit",
+                  "prefix", "args", "backup", "gh_repo", "gh_tag", "status"):
+            if k in fresh:
+                extra[k] = fresh[k]
         upd["extra"] = json.dumps(extra)
         upd["meta"] = "done" if (upd.get("cover") or g.get("cover")) else "notfound"
         self.db.update(g["id"], **upd)
@@ -1542,7 +1548,7 @@ class Launcher:
                 return n, p
         return order[0]
 
-    def build(self, g: dict) -> tuple[list[str], dict, str | None]:
+    def build(self, g: dict, dry=False) -> tuple[list[str], dict, str | None]:
         cfg = load_config()
         L = json.loads(g.get("launch") or "{}")
         extra = json.loads(g.get("extra") or "{}")
@@ -1586,7 +1592,7 @@ class Launcher:
                 umu = which_any("umu-run")
                 env["WINEPREFIX"] = os.path.expanduser(extra.get("prefix") or cfg.get("wineprefix") or str(HOME / "Games/umu/umu-default"))
                 Path(env["WINEPREFIX"]).mkdir(parents=True, exist_ok=True)
-                apply_fixes(g, extra, env, f)
+                apply_fixes(g, extra, env, f, dry)
                 if umu:
                     env["GAMEID"] = umu_gameid(g, str(f))
                     pname, ppath = self.pick_proton(g, extra, cfg)
@@ -2368,7 +2374,7 @@ KNOWN_PORTS = {   # well-known projects whose files don't name the game
     "perfectdark": ("Perfect Dark", "Nintendo - Nintendo 64"), "sonicunleashedrecomp": ("Sonic Unleashed", "Microsoft - Xbox 360"),
     "unleashedrecomp": ("Sonic Unleashed", "Microsoft - Xbox 360"), "sotn": ("Castlevania: Symphony of the Night", "Sony - PlayStation"),
     "ctrnative": ("Crash Team Racing", "Sony - PlayStation"), "darkwatch": ("Darkwatch", "Sony - PlayStation 2"),
-    "dragonageorigins": ("Dragon Age: Origins", "Microsoft - Xbox 360"), "earthbound": ("EarthBound", "Nintendo - Super Nintendo Entertainment System"),
+    "dragonageorigins": ("Dragon Age: Origins", "Microsoft - Xbox 360"), "daorecomp": ("Dragon Age: Origins", "Microsoft - Xbox 360"), "earthbound": ("EarthBound", "Nintendo - Super Nintendo Entertainment System"),
 }
 _T = r"[*_]*(?P<t>[A-Z0-9][^*_,(\n]{2,70}?)[*_]*"
 _E = r"(?=\s*(?:\(|,|\.\s|\.$| for | version| disc| rom|: [a-z]|\n|$))"
@@ -2435,13 +2441,15 @@ def _identify_original(folder: Path) -> dict | None:
             for m in re.finditer(pat, text, re.M):
                 t = re.sub(r"[*_`]+", "", m.group("t")).strip(" -:,!")
                 t = re.sub(r"(?i)\s+(?:games?|rom|port)$", "", t).strip()
-                if len(t) < 3 or _BAD_ORIG.search(t):
-                    continue
+                bare = re.sub(r"(?i)\b(original|microsoft|sony|nintendo|sega|version|edition|the)\b", " ", t)
+                bare = re.sub(r"(?i)playstation ?\d?|xbox(?: 360)?|gamecube|nintendo 64|n64|ps\d|dreamcast|wii|switch(?: 2)?|game ?boy(?: advance)?|\bds\b", " ", bare)
+                if len(t) < 3 or _BAD_ORIG.search(t) or len(re.sub(r"[^a-z0-9]", "", bare.lower())) < 3:
+                    continue                      # e.g. 'Original Xbox' is a console, not a game
                 after = text[m.start(): m.end() + 60]
                 sysname = _platform_in(m.groupdict().get("p") or "") or _platform_in(after)
                 if i == 7 and not _platform_in(m.group("p")):
                     continue                              # *emphasis* only counts when a console follows
-                multi = bool(re.match(r"[*_]*\s*(?:,|and\b)\s*[A-Z0-9]", text[m.end():m.end() + 12]))
+                multi = i == 0 and "copies" in m.group(0).lower() and bool(re.match(r"[*_]*\s*(?:,|and\b)\s*[A-Z0-9]", text[m.end():m.end() + 12]))
                 return {"title": t, "system": sysname or _platform_in(blob), "multi": multi}
     for f in sorted(folder.iterdir()) if folder.is_dir() else []:   # the original's ROM / disc image sitting in the folder
         if f.is_file() and f.suffix.lower() in ROM_EXT_SYSTEM and f.stat().st_size > 1_000_000:
@@ -2576,11 +2584,11 @@ def debug_info(db: "DB", gid: str | None, launcher: "Launcher") -> str:
             ex = json.loads(g.get("extra") or "{}")
             lines += ["", f"Game: {g['title']}  [{g['id']}]", f"Source: {g['store']} / {g['platform']}  installed={g['installed']}",
                       f"Launch: {g.get('launch')}", f"Steam appid: {g.get('steam_appid')}  art: {ex.get('art_source')}  match: {ex.get('lr_match')}"]
-            for k in ("proton", "proton_auto", "perf", "prefix", "args", "last_exit", "gh_repo", "gh_tag"):
+            for k in ("proton", "proton_auto", "perf", "fixes", "prefix", "args", "last_exit", "gh_repo", "gh_tag"):
                 if ex.get(k):
                     lines.append(f"{k}: {json.dumps(ex[k])}")
             try:
-                cmd, env, cwd = launcher.build(g)
+                cmd, env, cwd = launcher.build(g, dry=True)
                 lines.append("Would run: " + " ".join(shlex.quote(c) for c in cmd) + (f"   (in {cwd})" if cwd else ""))
             except Exception as e:  # noqa: BLE001
                 lines.append(f"Can't build launch command: {e}")
@@ -2928,7 +2936,7 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
                 return self.send(200, p.read_bytes(), IMAGE_TYPES.get(p.suffix.lower(), "image/png"), {"Cache-Control": "max-age=3600"})
             if u.path == "/img":
                 g = db.get(q.get("id", ""))
-                p = Path(g.get(q.get("k", "cover")) or "") if g else None
+                p = Path(g.get(q.get("k", "cover")) or "") if g and q.get("k", "cover") in ("cover", "hero", "logo", "header") else None
                 if not p or not p.is_file():
                     return self.send(404, b"", "text/plain")
                 return self.send(200, p.read_bytes(), IMAGE_TYPES.get(p.suffix.lower(), "application/octet-stream"),
@@ -3779,12 +3787,14 @@ def bundled_d3d8(exe: Path) -> str:
     return "off" if any(exe.parent.glob("d3d8.dll.*")) else ""
 
 
-def apply_fixes(g: dict, extra: dict, env: dict, exe: Path):
+def apply_fixes(g: dict, extra: dict, env: dict, exe: Path, dry=False):
     fixes = extra.get("fixes") or {}
     for k, on in fixes.items():
         if on and k in FIXES:
             env.update(FIXES[k][2])
     d, off = exe.parent / "d3d8.dll", exe.parent / "d3d8.dll.gameshelf-off"
+    if dry:          # just showing the command (debug info): don't touch the game's files
+        return
     try:
         if fixes.get("dx8") and d.exists():
             d.rename(off)
@@ -3862,7 +3872,7 @@ def troubleshoot(db: "DB", g: dict) -> dict:
         texts.append(_tail(Path(last["log"])))
         sources.append("Gameshelf's launch log")
     folder = exe.parent if exe else (Path(g["path"]) if g.get("path") and Path(g["path"]).is_dir() else None)
-    since = (last.get("time") or 0) - (last.get("seconds") or 0) - 120
+    since = (last.get("time") or 0) - (last.get("seconds") or 0) - 120 if last.get("time") else time.time() - 14 * 86400
     if folder:
         for p in sorted([*folder.glob("*.txt"), *folder.glob("*.log"), *folder.glob("*/*.log")])[:80]:
             try:
@@ -4189,8 +4199,10 @@ def remove_leftovers(db: "DB", paths: list[str]) -> dict:
             failed.append(p)
             continue
         try:
-            if gio and subprocess.call([gio, "trash", p], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) == 0:
-                pass
+            if gio:      # recoverable from the Trash; if that fails, leave it alone rather than delete for good
+                if subprocess.call([gio, "trash", p], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) != 0:
+                    failed.append(p)
+                    continue
             else:
                 shutil.rmtree(p)
             freed += x["bytes"]
@@ -4455,6 +4467,11 @@ def serve():
         with db.lock:
             db.c.execute("UPDATE games SET meta='pending' WHERE meta IN ('notfound','error')")
             db.c.commit()
+        if vtuple(cfg.get("meta_version") or "0") < (1, 8, 1):
+            for g in db.all("source IN ('folder','manual')"):       # 1.8.1: rename recomps the earlier check skipped
+                if is_port(g) and "title" not in json.loads(g.get("locked") or "[]"):
+                    set_extra(db, g["id"], folder_id_done=False)
+                    db.update(g["id"], meta="pending")
         if vtuple(cfg.get("meta_version") or "0") < (1, 7, 0):
             for g in db.all("source IN ('folder','manual')"):       # 1.7.0 names recomps after the game they play
                 if is_port(g) and "title" not in json.loads(g.get("locked") or "[]"):
