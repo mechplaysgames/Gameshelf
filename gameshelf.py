@@ -1,0 +1,1476 @@
+#!/usr/bin/env python3
+"""
+Gameshelf - one library for every game on your PC.
+
+Finds games automatically from Steam, Heroic (Epic / GOG / Amazon), Lutris, your own game
+folders (Windows .exe games, native Linux games, AppImages, recomps) and ROM folders, then
+fills in covers, artwork and info. Click Play and it launches the right way for each one.
+
+  gameshelf            open the library window (starts the background service if needed)
+  gameshelf serve      run the background service in the foreground (for debugging)
+  gameshelf scan       rescan all sources once and exit
+"""
+
+from __future__ import annotations
+
+import difflib
+import html as htmlmod
+import json
+import os
+import re
+import secrets
+import shlex
+import shutil
+import sqlite3
+import subprocess
+import sys
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from datetime import datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+VERSION = "1.1.0"
+UPDATE_REPO = "mechplaysgames/Gameshelf"
+APP = "Gameshelf"
+HOME = Path.home()
+HERE = Path(__file__).resolve().parent
+CONF_DIR = Path(os.environ.get("XDG_CONFIG_HOME", HOME / ".config")) / "gameshelf"
+DATA_DIR = Path(os.environ.get("XDG_DATA_HOME", HOME / ".local/share")) / "gameshelf"
+CACHE_DIR = Path(os.environ.get("XDG_CACHE_HOME", HOME / ".cache")) / "gameshelf"
+CONFIG_FILE = CONF_DIR / "config.json"
+DB_FILE = DATA_DIR / "library.db"
+LOG_FILE = DATA_DIR / "gameshelf.log"
+PORT = int(os.environ.get("GAMESHELF_PORT", "8766"))
+UA = f"Gameshelf/{VERSION} (personal game library; +https://github.com)"
+
+
+def log(*a):
+    msg = time.strftime("%Y-%m-%d %H:%M:%S ") + " ".join(str(x) for x in a)
+    print(msg, flush=True)
+
+
+# =========================================================================== #
+# Small helpers
+# =========================================================================== #
+def norm(s: str) -> str:
+    """Normalise a title for matching: lower-case, no symbols/editions/articles."""
+    s = s.lower().replace("&", " and ")
+    s = re.sub(r"[™®©]", "", s)
+    s = re.sub(r"\((?:[^)]*)\)|\[(?:[^\]]*)\]", " ", s)
+    s = re.sub(r"\b(the|a|an)\b", " ", s)
+    s = re.sub(r"\b(game of the year|goty|definitive|complete|deluxe|remastered|enhanced|director'?s cut|"
+               r"edition|hd|anniversary|recomp|recompiled|decomp|pc port|port|native|remix|public)\b", " ", s)
+    s = re.sub(r"[^a-z0-9]+", " ", s)
+    return " ".join(s.split())
+
+
+def similar(a: str, b: str) -> float:
+    na, nb = norm(a), norm(b)
+    if not na or not nb:
+        return 0.0
+    if na == nb:
+        return 1.0
+    return difflib.SequenceMatcher(None, na, nb).ratio()
+
+
+def clean_rom_title(stem: str) -> str:
+    """'Legend of Zelda, The - Breath of the Wild (World) (En,Ja) (Rev 3)' -> 'The Legend of Zelda - Breath of the Wild'"""
+    t = re.sub(r"\s*[\(\[][^\)\]]*[\)\]]", "", stem).strip()
+    t = re.sub(r"\.(xiso|dec)$", "", t, flags=re.I)
+    m = re.match(r"^(.*?), (The|A|An)\b(.*)$", t)
+    if m:
+        t = f"{m.group(2)} {m.group(1)}{m.group(3)}"
+    return t.replace("_", " ").strip(" -") or stem
+
+
+def pretty_folder(name: str) -> str:
+    """'blitz-theleague-recomp' -> 'Blitz Theleague Recomp'; leaves normal names alone."""
+    if "-" in name and " " not in name or "_" in name and " " not in name:
+        name = re.sub(r"^gh-[^-]+-", "", name)  # github-style 'gh-user-repo'
+        return " ".join(w if w.isupper() else w.capitalize() for w in re.split(r"[-_]+", name) if w)
+    return name[:1].upper() + name[1:] if name.islower() else name
+
+
+def parse_vdf_text(text: str) -> dict:
+    """Valve text KeyValues (.vdf / .acf) -> dict."""
+    tokens = re.findall(r'"((?:[^"\\]|\\.)*)"|([{}])', text)
+    pos = 0
+
+    def block():
+        nonlocal pos
+        out = {}
+        while pos < len(tokens):
+            s, brace = tokens[pos]
+            if brace == "}":
+                pos += 1
+                return out
+            key = s; pos += 1
+            if pos >= len(tokens):
+                break
+            s2, b2 = tokens[pos]
+            if b2 == "{":
+                pos += 1
+                out[key] = block()
+            else:
+                out[key] = s2.replace('\\\\', '\\'); pos += 1
+        return out
+    return block()
+
+
+def http_get(url: str, timeout=15, raw=False, headers=None):
+    req = urllib.request.Request(url, headers={"User-Agent": UA, **(headers or {})})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        data = r.read()
+    return data if raw else json.loads(data)
+
+
+def which_any(*names):
+    for n in names:
+        p = shutil.which(n) or (str(HOME / ".local/bin" / n) if (HOME / ".local/bin" / n).exists() else None)
+        if p:
+            return p
+    return None
+
+
+_FLATPAKS: set[str] | None = None
+
+
+def flatpaks() -> set[str]:
+    global _FLATPAKS
+    if _FLATPAKS is None:
+        _FLATPAKS = set()
+        if shutil.which("flatpak"):
+            try:
+                out = subprocess.run(["flatpak", "list", "--app", "--columns=application"],
+                                     capture_output=True, text=True, timeout=15).stdout
+                _FLATPAKS = {l.strip() for l in out.splitlines() if l.strip()}
+            except Exception:  # noqa: BLE001
+                pass
+    return _FLATPAKS
+
+
+# =========================================================================== #
+# Platforms & emulators
+# =========================================================================== #
+PLATFORMS = {
+    # id: (display name, folder-name regex, extensions in priority order, libretro thumbnail system)
+    "ps1": ("PlayStation", r"\b(ps1|psx|playstation( ?1)?)\b(?! ?[2-9])", [".m3u", ".chd", ".cue", ".pbp", ".iso", ".bin"], "Sony - PlayStation"),
+    "ps2": ("PlayStation 2", r"\b(ps2|playstation ?2)\b", [".chd", ".iso", ".cso", ".gz", ".bin"], "Sony - PlayStation 2"),
+    "ps3": ("PlayStation 3", r"\b(ps3|playstation ?3)\b", [".iso", ".pkg"], "Sony - PlayStation 3"),
+    "psp": ("PSP", r"\b(psp)\b", [".iso", ".cso", ".pbp", ".chd"], "Sony - PlayStation Portable"),
+    "nes": ("NES", r"\b(nes|famicom)\b", [".nes"], "Nintendo - Nintendo Entertainment System"),
+    "snes": ("Super Nintendo", r"\b(snes|super nintendo|super famicom)\b", [".sfc", ".smc"], "Nintendo - Super Nintendo Entertainment System"),
+    "n64": ("Nintendo 64", r"\b(n64|nintendo ?64)\b", [".z64", ".n64", ".v64"], "Nintendo - Nintendo 64"),
+    "gb": ("Game Boy", r"\b(gb|game ?boy)\b(?! ?(color|advance))", [".gb"], "Nintendo - Game Boy"),
+    "gbc": ("Game Boy Color", r"\b(gbc|game ?boy ?colou?r)\b", [".gbc"], "Nintendo - Game Boy Color"),
+    "gba": ("Game Boy Advance", r"\b(gba|game ?boy ?advance)\b", [".gba"], "Nintendo - Game Boy Advance"),
+    "nds": ("Nintendo DS", r"\b(nds|ds)\b", [".nds"], "Nintendo - Nintendo DS"),
+    "3ds": ("Nintendo 3DS", r"\b(3ds)\b", [".3ds", ".cci", ".cia"], "Nintendo - Nintendo 3DS"),
+    "gc": ("GameCube", r"\b(gc|gamecube|game ?cube)\b", [".rvz", ".ciso", ".iso", ".gcm", ".gcz"], "Nintendo - GameCube"),
+    "wii": ("Wii", r"\b(wii)\b(?! ?u)", [".rvz", ".wbfs", ".iso", ".wad"], "Nintendo - Wii"),
+    "switch2": ("Switch 2", r"\bswitch ?2\b", [".nup", ".xci", ".nsp"], ""),
+    "switch": ("Nintendo Switch", r"\bswitch\b(?! ?2)", [".xci", ".nsp", ".nsz", ".xcz"], ""),
+    "genesis": ("Genesis", r"\b(genesis|mega ?drive)\b", [".md", ".gen", ".smd", ".bin"], "Sega - Mega Drive - Genesis"),
+    "dreamcast": ("Dreamcast", r"\b(dreamcast|dc)\b", [".chd", ".gdi", ".cdi"], "Sega - Dreamcast"),
+    "x360": ("Xbox 360", r"\bxbox ?360\b", [".iso", ".xex", ".zar"], "Microsoft - Xbox 360"),
+    "xbox": ("Xbox", r"\bxbox\b(?! ?(360|one|series))", [".iso"], "Microsoft - Xbox"),
+}
+BIOS_RE = re.compile(r"^(scph\d+|.*bios.*|ps[123]?bios|dc_boot|dc_flash|syscard\d|gba_bios)\.", re.I)
+
+
+def default_emulators() -> dict[str, str]:
+    """Pick sensible emulator commands from what's installed. {rom} is replaced with the game file."""
+    fp = flatpaks()
+    ra_core = lambda core: f'flatpak run org.libretro.RetroArch -L "{{core:{core}}}" {{rom}}'  # noqa: E731
+    have_ra = "org.libretro.RetroArch" in fp or shutil.which("retroarch")
+    cmd = {}
+
+    def pick(pid, *options):
+        for cond, c in options:
+            if cond:
+                cmd[pid] = c
+                return
+        cmd[pid] = ""
+
+    pick("ps1", ("org.duckstation.DuckStation" in fp, "flatpak run org.duckstation.DuckStation -fullscreen {rom}"),
+         (shutil.which("duckstation-qt"), "duckstation-qt -fullscreen {rom}"), (have_ra, ra_core("swanstation")))
+    pick("ps2", ("net.pcsx2.PCSX2" in fp, "flatpak run net.pcsx2.PCSX2 -fullscreen -- {rom}"),
+         (shutil.which("pcsx2-qt"), "pcsx2-qt -fullscreen -- {rom}"))
+    pick("ps3", (shutil.which("rpcs3"), "rpcs3 --no-gui {rom}"), ("net.rpcs3.RPCS3" in fp, "flatpak run net.rpcs3.RPCS3 --no-gui {rom}"))
+    pick("psp", ("org.ppsspp.PPSSPP" in fp, "flatpak run org.ppsspp.PPSSPP {rom}"), (have_ra, ra_core("ppsspp")))
+    pick("nes", (have_ra, ra_core("mesen")))
+    pick("snes", (have_ra, ra_core("snes9x")))
+    pick("n64", (have_ra, ra_core("mupen64plus_next")))
+    pick("gb", ("io.mgba.mGBA" in fp, "flatpak run io.mgba.mGBA -f {rom}"), (have_ra, ra_core("gambatte")))
+    pick("gbc", ("io.mgba.mGBA" in fp, "flatpak run io.mgba.mGBA -f {rom}"), (have_ra, ra_core("gambatte")))
+    pick("gba", ("io.mgba.mGBA" in fp, "flatpak run io.mgba.mGBA -f {rom}"), (have_ra, ra_core("mgba")))
+    pick("nds", ("net.kuribo64.melonDS" in fp, "flatpak run net.kuribo64.melonDS -f {rom}"), (have_ra, ra_core("melondsds")))
+    pick("3ds", ("org.azahar_emu.Azahar" in fp, "flatpak run org.azahar_emu.Azahar {rom}"), (shutil.which("azahar"), "azahar {rom}"))
+    pick("gc", ("org.DolphinEmu.dolphin-emu" in fp, "flatpak run org.DolphinEmu.dolphin-emu -b -e {rom}"),
+         (shutil.which("dolphin-emu"), "dolphin-emu -b -e {rom}"))
+    cmd["wii"] = cmd["gc"]
+    pick("switch", (shutil.which("ryujinx"), "ryujinx {rom}"), ("io.github.ryubing.Ryujinx" in fp, "flatpak run io.github.ryubing.Ryujinx {rom}"))
+    pick("switch2")
+    pick("genesis", (have_ra, ra_core("genesis_plus_gx")))
+    pick("dreamcast", ("org.flycast.Flycast" in fp, "flatpak run org.flycast.Flycast {rom}"), (have_ra, ra_core("flycast")))
+    pick("xbox", ("app.xemu.xemu" in fp, "flatpak run app.xemu.xemu -full-screen -dvd_path {rom}"))
+    pick("x360")
+    return cmd
+
+
+def retroarch_core(name: str) -> str:
+    for d in (HOME / ".var/app/org.libretro.RetroArch/config/retroarch/cores", HOME / ".config/retroarch/cores",
+              Path("/usr/lib/libretro"), Path("/usr/lib64/libretro")):
+        p = d / f"{name}_libretro.so"
+        if p.exists():
+            return str(p)
+    return f"{name}_libretro.so"
+
+
+# =========================================================================== #
+# Config
+# =========================================================================== #
+def detect_folders() -> list[dict]:
+    """Look in ~/Games for game folders and ROM folders."""
+    out = []
+    root = HOME / "Games"
+    if not root.is_dir():
+        return out
+    skip = {"steam games", "steamlibrary", "heroic", "gog", "umu", "prefixes", "lutris", "epic", "compatdata"}
+    for d in sorted(root.iterdir()):
+        if not d.is_dir() or d.name.startswith(".") or d.name.lower() in skip:
+            continue
+        low = d.name.lower().replace("_", " ").replace("-", " ")
+        plat = next((pid for pid, p in PLATFORMS.items() if re.search(p[1], low)), None)
+        if plat:
+            out.append({"path": str(d), "type": "roms", "platform": plat})
+        elif find_launch_candidates(d, max_depth=0):
+            out.append({"path": str(d), "type": "game"})       # the folder itself is one game
+        else:
+            out.append({"path": str(d), "type": "games"})      # each sub-folder is a game
+    return out
+
+
+def load_config() -> dict:
+    CONF_DIR.mkdir(parents=True, exist_ok=True)
+    cfg = {}
+    if CONFIG_FILE.exists():
+        try:
+            cfg = json.loads(CONFIG_FILE.read_text())
+        except json.JSONDecodeError:
+            log("config.json unreadable - starting fresh")
+    changed = False
+    defaults = {"sources": {"steam": True, "heroic": True, "lutris": True, "folders": True},
+                "folders": None, "emulators": None, "steamgriddb_key": "",
+                "proton": "GE-Proton", "wineprefix": str(HOME / "Games/umu/umu-default"),
+                "show_uninstalled": False, "auto_update": True, "update_repo": UPDATE_REPO}
+    for k, v in defaults.items():
+        if k not in cfg:
+            cfg[k] = v; changed = True
+    if cfg["folders"] is None:
+        cfg["folders"] = detect_folders(); changed = True
+    if cfg["emulators"] is None:
+        cfg["emulators"] = default_emulators(); changed = True
+    for pid in PLATFORMS:
+        cfg["emulators"].setdefault(pid, "")
+    if changed:
+        save_config(cfg)
+    return cfg
+
+
+def save_config(cfg):
+    CONF_DIR.mkdir(parents=True, exist_ok=True)
+    tmp = CONFIG_FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(cfg, indent=2))
+    os.replace(tmp, CONFIG_FILE)
+
+
+# =========================================================================== #
+# Database
+# =========================================================================== #
+FIELDS = ["id", "source", "store", "title", "platform", "installed", "launch", "cover", "hero", "logo",
+          "description", "developer", "publisher", "release", "genres", "favorite", "hidden", "playtime",
+          "last_played", "added_at", "meta", "locked", "path", "steam_appid", "extra"]
+
+
+class DB:
+    def __init__(self, path=DB_FILE):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self.lock = threading.RLock()
+        self.c = sqlite3.connect(path, check_same_thread=False, timeout=15)
+        self.c.row_factory = sqlite3.Row
+        self.c.execute("PRAGMA journal_mode=WAL")
+        self.c.execute("""CREATE TABLE IF NOT EXISTS games(
+            id TEXT PRIMARY KEY, source TEXT, store TEXT, title TEXT, platform TEXT, installed INTEGER,
+            launch TEXT, cover TEXT, hero TEXT, logo TEXT, description TEXT, developer TEXT, publisher TEXT,
+            release TEXT, genres TEXT, favorite INTEGER DEFAULT 0, hidden INTEGER DEFAULT 0,
+            playtime INTEGER DEFAULT 0, last_played INTEGER DEFAULT 0, added_at INTEGER, meta TEXT DEFAULT 'pending',
+            locked TEXT DEFAULT '[]', path TEXT, steam_appid TEXT, extra TEXT DEFAULT '{}')""")
+        self.c.commit()
+
+    def all(self, where="1", args=()):
+        with self.lock:
+            return [dict(r) for r in self.c.execute(f"SELECT * FROM games WHERE {where}", args)]
+
+    def get(self, gid):
+        with self.lock:
+            r = self.c.execute("SELECT * FROM games WHERE id=?", (gid,)).fetchone()
+            return dict(r) if r else None
+
+    def update(self, gid, **kw):
+        if not kw:
+            return
+        with self.lock:
+            sets = ", ".join(f"{k}=?" for k in kw)
+            self.c.execute(f"UPDATE games SET {sets} WHERE id=?", (*kw.values(), gid))
+            self.c.commit()
+
+    def insert(self, g: dict):
+        with self.lock:
+            cols = [f for f in FIELDS if f in g]
+            self.c.execute(f"INSERT OR IGNORE INTO games ({','.join(cols)}) VALUES ({','.join('?' * len(cols))})",
+                           [g[c] for c in cols])
+            self.c.commit()
+
+    def delete(self, gid):
+        with self.lock:
+            self.c.execute("DELETE FROM games WHERE id=?", (gid,))
+            self.c.commit()
+
+
+# =========================================================================== #
+# Importers  - each returns a list of game dicts
+# =========================================================================== #
+def G(source, key, title, **kw) -> dict:
+    g = {"id": f"{source}:{key}", "source": source, "store": kw.pop("store", source), "title": title,
+         "platform": kw.pop("platform", "PC"), "installed": 1, "launch": None}
+    g.update(kw)
+    if isinstance(g.get("launch"), dict):
+        g["launch"] = json.dumps(g["launch"])
+    return g
+
+
+# ---- Steam ---------------------------------------------------------------- #
+STEAM_TOOLS = re.compile(r"^(proton\b|steam linux runtime|steamworks|steamvr|.*redistributable)", re.I)
+
+
+def steam_roots() -> list[Path]:
+    out, seen = [], set()
+    for c in (HOME / ".local/share/Steam", HOME / ".steam/steam", HOME / ".steam/root",
+              HOME / ".var/app/com.valvesoftware.Steam/.local/share/Steam"):
+        if (c / "steamapps").is_dir():
+            r = c.resolve()
+            if r not in seen:
+                seen.add(r); out.append(c)
+    return out
+
+
+def steam_art(root: Path, appid: str) -> dict:
+    out = {}
+    lc = root / "appcache/librarycache"
+    names = {"cover": ("library_600x900", "library_capsule"), "hero": ("library_hero",), "logo": ("logo",),
+             "header": ("header", "library_header")}
+    d = lc / appid
+    for kind, bases in names.items():
+        cands = []
+        for base in bases:
+            if d.is_dir():
+                cands += [p for p in d.rglob(f"{base}*") if p.suffix.lower() in (".jpg", ".png") and "blur" not in p.name]
+            cands += [p for p in (lc / f"{appid}_{base}.jpg", lc / f"{appid}_{base}.png") if p.exists()]
+        if cands:
+            out[kind] = str(sorted(cands, key=lambda p: "_2x" not in p.name)[0])
+    return out
+
+
+def steam_playtimes(root: Path) -> dict[str, tuple[int, int]]:
+    out = {}
+    for lc in (root / "userdata").glob("*/config/localconfig.vdf"):
+        try:
+            d = parse_vdf_text(lc.read_text(errors="ignore"))
+            apps = d["UserLocalConfigStore"]["Software"]["Valve"]["Steam"]["apps"]
+        except (KeyError, OSError):
+            continue
+        for appid, v in apps.items():
+            if isinstance(v, dict):
+                pt, lp = int(v.get("Playtime", 0) or 0), int(v.get("LastPlayed", 0) or 0)
+                old = out.get(appid, (0, 0))
+                out[appid] = (max(pt, old[0]), max(lp, old[1]))
+    return out
+
+
+def import_steam() -> list[dict]:
+    games, seen = [], set()
+    for root in steam_roots():
+        libs = [root / "steamapps"]
+        lf = root / "steamapps/libraryfolders.vdf"
+        if lf.exists():
+            try:
+                for v in parse_vdf_text(lf.read_text(errors="ignore")).get("libraryfolders", {}).values():
+                    if isinstance(v, dict) and v.get("path"):
+                        libs.append(Path(v["path"]) / "steamapps")
+            except OSError:
+                pass
+        times = steam_playtimes(root)
+        for lib in libs:
+            for acf in lib.glob("appmanifest_*.acf"):
+                try:
+                    st = parse_vdf_text(acf.read_text(errors="ignore")).get("AppState", {})
+                except OSError:
+                    continue
+                appid, name = st.get("appid"), st.get("name", "")
+                if not appid or appid in seen or STEAM_TOOLS.match(name):
+                    continue
+                seen.add(appid)
+                art = steam_art(root, appid)
+                pt, lp = times.get(appid, (0, 0))
+                games.append(G("steam", appid, name, store="Steam", steam_appid=appid,
+                               launch={"type": "url", "url": f"steam://rungameid/{appid}"},
+                               path=str(lib / "common" / st.get("installdir", "")),
+                               cover=art.get("cover"), hero=art.get("hero"), logo=art.get("logo"),
+                               playtime=pt, last_played=lp, extra=json.dumps({"header": art.get("header")})))
+    return games
+
+
+# ---- Heroic (Epic / GOG / Amazon / sideloaded) ------------------------------ #
+def heroic_roots() -> list[tuple[Path, bool]]:
+    out = []
+    for p, is_flatpak in ((HOME / ".config/heroic", False),
+                          (HOME / ".var/app/com.heroicgameslauncher.hgl/config/heroic", True)):
+        if p.is_dir():
+            out.append((p, is_flatpak))
+    return out
+
+
+def _jload(p: Path, default=None):
+    try:
+        return json.loads(p.read_text())
+    except (OSError, json.JSONDecodeError):
+        return default
+
+
+def heroic_cmd(url: str, flatpak: bool) -> list[str]:
+    if flatpak:
+        return ["flatpak", "run", "com.heroicgameslauncher.hgl", "--no-gui", "--no-sandbox", url]
+    if shutil.which("heroic"):
+        return ["heroic", "--no-gui", "--no-sandbox", url]
+    return ["xdg-open", url]
+
+
+def import_heroic() -> list[dict]:
+    games = []
+    for root, fp in heroic_roots():
+        played = _jload(root / "store/timestamp.json", {}) or {}
+
+        def ptime(app):
+            t = played.get(app) or {}
+            lp = 0
+            if t.get("lastPlayed"):
+                try:
+                    lp = int(datetime.fromisoformat(t["lastPlayed"].replace("Z", "+00:00")).timestamp())
+                except ValueError:
+                    pass
+            return int(t.get("totalPlayed") or 0), lp
+
+        installed = {
+            "legendary": set((_jload(root / "legendaryConfig/legendary/installed.json", {}) or {}).keys())
+            | set((_jload(HOME / ".config/legendary/installed.json", {}) or {}).keys()),
+            "gog": {x.get("appName") for x in (_jload(root / "gog_store/installed.json", {}) or {}).get("installed", [])},
+            "nile": {x.get("id") for x in (_jload(root / "nile_config/nile/installed.json", []) or []) if isinstance(x, dict)},
+        }
+        libs = [("legendary", "Epic", root / "store_cache/legendary_library.json", "library"),
+                ("gog", "GOG", root / "store_cache/gog_library.json", "games"),
+                ("nile", "Amazon", root / "store_cache/nile_library.json", "library"),
+                ("sideload", "Heroic", root / "sideload_apps/library.json", "games")]
+        for runner, store, path, key in libs:
+            data = _jload(path, {}) or {}
+            items = data.get(key) if isinstance(data, dict) else data
+            for it in items or []:
+                if not isinstance(it, dict):
+                    continue
+                app = it.get("app_name") or it.get("appName")
+                title = it.get("title") or app
+                if not app or (it.get("install") or {}).get("is_dlc") or re.search(r"redistributable", title or "", re.I):
+                    continue
+                is_inst = runner == "sideload" or app in installed.get(runner, set()) or bool(it.get("is_installed"))
+                extra = it.get("extra") or {}
+                about = extra.get("about") or {}
+                desc = about.get("shortDescription") or about.get("description") or it.get("description") or ""
+                pt, lp = ptime(app)
+                url = f"heroic://launch?appName={urllib.parse.quote(app)}&runner={runner}"
+                games.append(G("heroic", f"{runner}:{app}", title, store=store, installed=1 if is_inst else 0,
+                               launch={"type": "cmd", "cmd": heroic_cmd(url, fp)} if is_inst else
+                               {"type": "cmd", "cmd": ["flatpak", "run", "com.heroicgameslauncher.hgl"] if fp else ["heroic"]},
+                               cover=it.get("art_square") or it.get("art_cover"), hero=it.get("art_background") or it.get("art_cover"),
+                               logo=it.get("art_logo"), description=strip_html(desc)[:1500] or None,
+                               developer=it.get("developer") or None, playtime=pt, last_played=lp,
+                               platform="PC", path=(it.get("install") or {}).get("install_path")))
+    return games
+
+
+# ---- Lutris ------------------------------------------------------------- #
+LUTRIS_PLATFORMS = {"Nintendo GameCube": "GameCube", "Nintendo Wii": "Wii", "Sega Genesis": "Genesis",
+                    "Sega Mega Drive": "Genesis", "Sega Dreamcast": "Dreamcast", "Sony PlayStation": "PlayStation",
+                    "Sony PlayStation 2": "PlayStation 2", "Sony PlayStation 3": "PlayStation 3", "Sony PSP": "PSP",
+                    "Nintendo Game Boy Advance": "Game Boy Advance", "Nintendo SNES": "Super Nintendo",
+                    "Nintendo NES": "NES", "Nintendo DS": "Nintendo DS", "Microsoft Xbox": "Xbox", "Microsoft Xbox 360": "Xbox 360"}
+
+
+def import_lutris(steam_titles: set[str]) -> list[dict]:
+    games = []
+    for data_dir, fp in ((HOME / ".local/share/lutris", False), (HOME / ".var/app/net.lutris.Lutris/data/lutris", True)):
+        db = data_dir / "pga.db"
+        if not db.exists():
+            continue
+        try:
+            c = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+            c.row_factory = sqlite3.Row
+            rows = [dict(r) for r in c.execute("SELECT * FROM games WHERE installed=1")]
+            c.close()
+        except sqlite3.Error as e:
+            log("lutris read error:", e)
+            continue
+        cache_dirs = [data_dir, HOME / ".cache/lutris", HOME / ".var/app/net.lutris.Lutris/cache/lutris"]
+        for r in rows:
+            if r.get("runner") == "steam" and norm(r["name"]) in steam_titles:
+                continue  # already listed from Steam itself
+            slug = r.get("slug") or ""
+
+            def art(sub):
+                for d in cache_dirs:
+                    for ext in (".jpg", ".png"):
+                        p = d / sub / f"{slug}{ext}"
+                        if p.exists():
+                            return str(p)
+                return None
+            url = f"lutris:rungameid/{r['id']}"
+            cmd = ["flatpak", "run", "net.lutris.Lutris", url] if fp else (["lutris", url] if shutil.which("lutris") else ["xdg-open", url])
+            plat = r.get("platform") or "PC"
+            plat = "PC" if plat in ("Linux", "Windows", "MS-DOS") else LUTRIS_PLATFORMS.get(plat, re.sub(r"^Sony ", "", plat))
+            games.append(G("lutris", f"{'fp' if fp else 'n'}:{r['id']}", r["name"], store="Lutris", platform=plat,
+                           launch={"type": "cmd", "cmd": cmd}, cover=art("coverart"), hero=art("banners"),
+                           playtime=int(float(r.get("playtime") or 0) * 60), last_played=int(r.get("lastplayed") or 0),
+                           release=str(r["year"]) if r.get("year") else None, path=r.get("directory")))
+    return games
+
+
+# ---- Your own folders -------------------------------------------------------- #
+EXE_SKIP = re.compile(r"(unins|uninstall|crash|setup|redist|vcredist|dxweb|dxsetup|oalinst|dotnet|ndp\d|"
+                      r"ubisoftconnect|easyanticheat|eac_|updater|bssndrpt|capabilit|install|clean|rebuild|"
+                      r"test_|config|settings|dxwebsetup|physx|ue4prereq|prereq|helper|server|benchmark|"
+                      r"apprun-hooks|\.so\b)", re.I)
+SKIP_DIRS = {"_commonredist", "~common redist", "_redist", "redist", "redistributables", "directx", "support",
+             "easyanticheat", "battleye", ".pad", "__pycache__", "node_modules", ".git", "logs", "saves", "screenshots",
+             "apprun-hooks", "lib", "lib64", "libs", "plugins", "mods", "bin32", "engine", "gamelauncher"}
+
+
+def _kind(p: Path) -> str | None:
+    n = p.name.lower()
+    if n.endswith(".exe"):
+        return "exe"
+    if n.endswith(".appimage"):
+        return "appimage"
+    if n.endswith(".sh"):
+        return "sh"
+    if n.endswith((".x86_64", ".x86")) or "." not in n or n == "apprun":
+        try:
+            if os.access(p, os.X_OK):
+                with open(p, "rb") as f:
+                    if f.read(4) == b"\x7fELF":
+                        return "elf"
+        except OSError:
+            pass
+    return None
+
+
+def find_launch_candidates(folder: Path, max_depth=2) -> list[dict]:
+    """Every runnable file in a game folder, best guess first."""
+    out = []
+    base = folder.name
+    try:
+        for root, dirs, files in os.walk(folder):
+            rel_depth = len(Path(root).relative_to(folder).parts)
+            dirs[:] = [d for d in dirs if d.lower() not in SKIP_DIRS and not d.startswith(".") and rel_depth < max_depth]
+            for f in files:
+                p = Path(root) / f
+                k = _kind(p)
+                if not k:
+                    continue
+                stem = p.stem.lower()
+                if EXE_SKIP.search(stem) and not re.match(r"^(play|run|launch|start)", stem):
+                    continue
+                score = {"elf": 50, "appimage": 55, "sh": 30, "exe": 20}[k]
+                if k == "sh" and re.match(r"^(play|run|launch|start)", stem):
+                    score += 35
+                if stem in ("apprun",):
+                    score += 10
+                if re.match(r"^play[ _]", stem):
+                    score += 10  # 'Play Bloodborne.exe' style launchers
+                score += int(similar(p.stem, base) * 40)
+                score -= rel_depth * 12
+                try:
+                    score += min(10, p.stat().st_size // (20 * 1024 * 1024))
+                except OSError:
+                    pass
+                out.append({"path": str(p), "kind": k, "score": score})
+    except OSError:
+        pass
+    return sorted(out, key=lambda x: -x["score"])
+
+
+def import_folder_games(folder_cfgs) -> list[dict]:
+    games = []
+    for fc in folder_cfgs:
+        root = Path(os.path.expanduser(fc["path"]))
+        if not root.is_dir() or fc.get("type") == "roms":
+            continue
+        dirs = [root] if fc.get("type") == "game" else [d for d in sorted(root.iterdir())
+                                                        if d.is_dir() and not d.name.startswith((".", "_"))]
+        for d in dirs:
+            cands = find_launch_candidates(d)
+            if not cands:
+                continue
+            best = cands[0]
+            games.append(G("folder", str(d), pretty_folder(d.name), store=root.name if fc.get("type") != "game" else "Your games",
+                           launch={"type": "file", "file": best["path"]}, path=str(d),
+                           extra=json.dumps({"candidates": [c["path"] for c in cands[:12]], "group": root.name})))
+    return games
+
+
+def import_roms(folder_cfgs) -> list[dict]:
+    games = []
+    for fc in folder_cfgs:
+        if fc.get("type") != "roms":
+            continue
+        root = Path(os.path.expanduser(fc["path"]))
+        pid = fc.get("platform")
+        if not root.is_dir() or pid not in PLATFORMS:
+            continue
+        pname, _, exts, _ = PLATFORMS[pid]
+        groups: dict[str, list[Path]] = {}
+        for p in root.rglob("*"):
+            rel = p.relative_to(root)
+            if len(rel.parts) > 3 or any(part.startswith(".") for part in rel.parts) or not p.is_file():
+                continue
+            if p.suffix.lower() not in exts or BIOS_RE.match(p.name):
+                continue
+            key = rel.parts[0] if len(rel.parts) > 1 else p.name
+            groups.setdefault(key, []).append(p)
+        for key, files in sorted(groups.items()):
+            cues = {f.with_suffix("").name.lower() for f in files if f.suffix.lower() in (".cue", ".m3u", ".gdi")}
+            files = [f for f in files if not (f.suffix.lower() == ".bin" and (cues or len(files) > 1))]
+            if not files:
+                continue
+            rank = {e: i for i, e in enumerate(exts)}
+            best = sorted(files, key=lambda f: (rank.get(f.suffix.lower(), 99), -f.stat().st_size))[0]
+            name_src = best.stem if best.parent == root else (best.stem if len(files) == 1 else Path(key).name)
+            if re.search(r"\[[0-9a-f]{16}\]", name_src, re.I):  # switch-style "[titleid][v123]"
+                name_src = re.sub(r"\[[^\]]*\]", "", name_src)
+            games.append(G("rom", f"{pid}:{best}", clean_rom_title(name_src), store="Emulated", platform=pname,
+                           launch={"type": "rom", "platform": pid, "file": str(best)}, path=str(best),
+                           extra=json.dumps({"rom_name": best.stem, "pid": pid})))
+    return games
+
+
+def strip_html(s: str) -> str:
+    s = re.sub(r"<br\s*/?>|</p>", "\n", s or "", flags=re.I)
+    s = re.sub(r"<[^>]+>", "", s)
+    return re.sub(r"\n{3,}", "\n\n", htmlmod.unescape(s)).strip()
+
+
+# =========================================================================== #
+# Library sync
+# =========================================================================== #
+class Library:
+    def __init__(self, db: DB):
+        self.db = db
+        self.scan_lock = threading.Lock()
+        self.status = {"scanning": False, "last_scan": 0, "counts": {}, "errors": []}
+
+    def scan(self):
+        if not self.scan_lock.acquire(blocking=False):
+            return
+        try:
+            self.status["scanning"] = True
+            cfg = load_config()
+            found: dict[str, list[dict]] = {}
+            errors = []
+
+            def run(name, fn, *a):
+                try:
+                    found[name] = fn(*a)
+                except Exception as e:  # noqa: BLE001
+                    errors.append(f"{name}: {e}")
+                    log(f"scan {name} failed:", e)
+
+            src = cfg["sources"]
+            if src.get("steam", True):
+                run("steam", import_steam)
+            steam_titles = {norm(g["title"]) for g in found.get("steam", [])}
+            if src.get("heroic", True):
+                run("heroic", import_heroic)
+            if src.get("lutris", True):
+                run("lutris", import_lutris, steam_titles)
+            if src.get("folders", True):
+                run("folder", import_folder_games, cfg["folders"])
+                run("rom", import_roms, cfg["folders"])
+            self.merge(found)
+            self.status.update(scanning=False, last_scan=int(time.time()), errors=errors,
+                               counts={k: len(v) for k, v in found.items()})
+            log("scan done:", self.status["counts"])
+        finally:
+            self.status["scanning"] = False
+            self.scan_lock.release()
+
+    def merge(self, found: dict[str, list[dict]]):
+        now = int(time.time())
+        for source, games in found.items():
+            existing = {g["id"]: g for g in self.db.all("source=?", (source,))}
+            seen = set()
+            for g in games:
+                seen.add(g["id"])
+                old = existing.get(g["id"])
+                if not old:
+                    g.setdefault("added_at", now)
+                    self.db.insert(g)
+                    continue
+                locked = set(json.loads(old.get("locked") or "[]"))
+                upd = {}
+                for k in ("installed", "launch", "path", "store", "platform", "steam_appid"):
+                    if k in g and k not in locked and g[k] != old.get(k):
+                        upd[k] = g[k]
+                for k in ("title", "cover", "hero", "logo", "description", "developer", "release"):
+                    if g.get(k) and k not in locked and not old.get(k):
+                        upd[k] = g[k]
+                if g.get("playtime", 0) > (old.get("playtime") or 0):
+                    upd["playtime"] = g["playtime"]
+                if g.get("last_played", 0) > (old.get("last_played") or 0):
+                    upd["last_played"] = g["last_played"]
+                if "extra" in g:
+                    ex = json.loads(old.get("extra") or "{}")
+                    ex.update(json.loads(g["extra"]))
+                    upd["extra"] = json.dumps(ex)
+                self.db.update(g["id"], **upd)
+            for gid, old in existing.items():
+                if gid not in seen:
+                    self.db.delete(gid)
+
+
+# =========================================================================== #
+# Metadata: covers, artwork, descriptions
+# =========================================================================== #
+class Metadata(threading.Thread):
+    """Fills in missing covers / art / info in the background, politely."""
+
+    def __init__(self, db: DB):
+        super().__init__(daemon=True)
+        self.db = db
+        self.wake = threading.Event()
+        self.libretro_index: dict[str, list[str]] = {}
+        self.current = ""
+
+    # ---------- image cache ----------
+    def fetch_image(self, url: str, gid: str, kind: str) -> str | None:
+        if not url:
+            return None
+        if not url.startswith("http"):
+            return url if Path(url).exists() else None
+        d = CACHE_DIR / "img"
+        d.mkdir(parents=True, exist_ok=True)
+        ext = ".png" if url.lower().split("?")[0].endswith(".png") else ".jpg"
+        dest = d / (re.sub(r"[^A-Za-z0-9]+", "_", gid)[:80] + f"_{kind}{ext}")
+        try:
+            data = http_get(url, timeout=20, raw=True)
+            if len(data) < 1000:
+                return None
+            dest.write_bytes(data)
+            return str(dest)
+        except Exception:  # noqa: BLE001
+            return None
+
+    # ---------- Steam store ----------
+    def steam_search(self, title: str) -> list[dict]:
+        q = urllib.parse.quote(re.sub(r"[™®©]", "", title))
+        try:
+            d = http_get(f"https://store.steampowered.com/api/storesearch/?term={q}&cc=us&l=english", timeout=12)
+        except Exception:  # noqa: BLE001
+            return []
+        return [i for i in d.get("items", []) if i.get("type") in ("app", "game", None)]
+
+    def steam_match(self, title: str) -> str | None:
+        best, score = None, 0.0
+        for it in self.steam_search(title)[:10]:
+            s = similar(title, it.get("name", ""))
+            if s > score:
+                best, score = str(it.get("id")), s
+        return best if score >= 0.84 else None
+
+    def steam_details(self, appid: str) -> dict:
+        try:
+            d = http_get(f"https://store.steampowered.com/api/appdetails?appids={appid}&l=english", timeout=15)
+            return (d.get(str(appid)) or {}).get("data") or {}
+        except Exception:  # noqa: BLE001
+            return {}
+
+    # ---------- libretro thumbnails (ROMs) ----------
+    def libretro_names(self, system: str) -> list[str]:
+        if system in self.libretro_index:
+            return self.libretro_index[system]
+        cache = CACHE_DIR / "libretro" / (re.sub(r"[^A-Za-z0-9]+", "_", system) + ".json")
+        names = []
+        if cache.exists() and time.time() - cache.stat().st_mtime < 14 * 86400:
+            names = json.loads(cache.read_text())
+        else:
+            try:
+                url = "https://thumbnails.libretro.com/" + urllib.parse.quote(system) + "/Named_Boxarts/"
+                page = http_get(url, timeout=30, raw=True).decode("utf-8", "ignore")
+                names = sorted({urllib.parse.unquote(htmlmod.unescape(m))[:-4]
+                                for m in re.findall(r'href="([^"]+\.png)"', page)})
+                cache.parent.mkdir(parents=True, exist_ok=True)
+                cache.write_text(json.dumps(names))
+            except Exception:  # noqa: BLE001
+                names = []
+        self.libretro_index[system] = names
+        return names
+
+    def libretro_art(self, system: str, rom_name: str, title: str) -> dict:
+        names = self.libretro_names(system)
+        if not names:
+            return {}
+        # libretro replaces &*/:`<>?\| with _
+        want = re.sub(r'[&*/:`<>?\\|]', "_", rom_name)
+        match = want if want in names else None
+        if not match:
+            base = norm(clean_rom_title(rom_name))
+            scored = [(difflib.SequenceMatcher(None, base, norm(clean_rom_title(n))).ratio()
+                       + (0.05 if "(USA" in n else 0), n) for n in names if norm(clean_rom_title(n))[:3] == base[:3]]
+            if scored:
+                s, n = max(scored)
+                match = n if s >= 0.9 else None
+        if not match:
+            return {}
+        q = urllib.parse.quote
+        b = f"https://thumbnails.libretro.com/{q(system)}"
+        return {"cover": f"{b}/Named_Boxarts/{q(match)}.png", "hero": f"{b}/Named_Snaps/{q(match)}.png"}
+
+    # ---------- SteamGridDB (optional, needs key) ----------
+    def sgdb(self, key: str, title: str) -> dict:
+        hdr = {"Authorization": f"Bearer {key}"}
+        try:
+            s = http_get(f"https://www.steamgriddb.com/api/v2/search/autocomplete/{urllib.parse.quote(title)}", headers=hdr)
+            hits = s.get("data") or []
+            if not hits:
+                return {}
+            gid = max(hits[:5], key=lambda h: similar(title, h.get("name", "")))["id"]
+            out = {}
+            for kind, path in (("cover", f"grids/game/{gid}?dimensions=600x900"), ("hero", f"heroes/game/{gid}"),
+                               ("logo", f"logos/game/{gid}")):
+                d = http_get(f"https://www.steamgriddb.com/api/v2/{path}", headers=hdr).get("data") or []
+                if d:
+                    out[kind] = d[0]["url"]
+            return out
+        except Exception:  # noqa: BLE001
+            return {}
+
+    # ---------- Wikipedia (descriptions for anything) ----------
+    def wikipedia(self, title: str, platform: str) -> dict:
+        try:
+            q = urllib.parse.quote(f"{title} {platform if platform != 'PC' else ''} video game")
+            s = http_get(f"https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch={q}&format=json&srlimit=5")
+            for hit in s.get("query", {}).get("search", []):
+                if similar(title, re.sub(r"\s*\(.*\)$", "", hit["title"])) < 0.75:
+                    continue
+                d = http_get("https://en.wikipedia.org/api/rest_v1/page/summary/" + urllib.parse.quote(hit["title"].replace(" ", "_")))
+                ext = d.get("extract", "")
+                if re.search(r"\bgame\b", ext, re.I):
+                    return {"description": ext}
+        except Exception:  # noqa: BLE001
+            pass
+        return {}
+
+    # ---------- main per-game routine ----------
+    def enrich(self, g: dict, force=False):
+        cfg = load_config()
+        locked = set(json.loads(g.get("locked") or "[]"))
+        extra = json.loads(g.get("extra") or "{}")
+        info: dict = {}
+        art: dict = {}
+        is_rom = g["source"] == "rom"
+        need_art = force or not g.get("cover")
+        need_info = force or (not g.get("description") and bool(g.get("installed")))
+        if not g.get("installed") and not force:
+            # owned-but-not-installed store games: keep the store's own artwork links, no lookups
+            self.db.update(g["id"], meta="done" if g.get("cover") else "notfound")
+            return
+
+        appid = g.get("steam_appid")
+        if not appid and not is_rom and (need_art or need_info):
+            appid = self.steam_match(g["title"])
+            time.sleep(1.2)
+        if appid:
+            info["steam_appid"] = appid
+            if need_info or not g.get("genres"):
+                d = self.steam_details(appid)
+                time.sleep(1.2)
+                if d:
+                    info["description"] = d.get("short_description") or strip_html(d.get("about_the_game", ""))[:800]
+                    info["developer"] = ", ".join(d.get("developers") or []) or None
+                    info["publisher"] = ", ".join(d.get("publishers") or []) or None
+                    info["release"] = (d.get("release_date") or {}).get("date") or None
+                    info["genres"] = ", ".join(x.get("description", "") for x in d.get("genres") or []) or None
+                    extra["header"] = extra.get("header") or d.get("header_image")
+            cdn = f"https://cdn.cloudflare.steamstatic.com/steam/apps/{appid}"
+            art.setdefault("cover", f"{cdn}/library_600x900_2x.jpg")
+            art.setdefault("hero", f"{cdn}/library_hero.jpg")
+            art.setdefault("logo", f"{cdn}/logo.png")
+        if is_rom and need_art:
+            system = PLATFORMS.get(extra.get("pid", ""), ("", "", [], ""))[3]
+            if system:
+                art.update({k: v for k, v in self.libretro_art(system, extra.get("rom_name", g["title"]), g["title"]).items()
+                            if k not in art})
+        if cfg.get("steamgriddb_key") and (need_art or not g.get("hero") or not g.get("logo")):
+            for k, v in self.sgdb(cfg["steamgriddb_key"], g["title"]).items():
+                if force or k not in art or not appid:
+                    art[k] = v
+        if need_info and not info.get("description"):
+            info.update(self.wikipedia(g["title"], g.get("platform") or "PC"))
+
+        upd = {}
+        for k in ("description", "developer", "publisher", "release", "genres", "steam_appid"):
+            if info.get(k) and k not in locked and (force or not g.get(k)):
+                upd[k] = info[k]
+        for kind in ("cover", "hero", "logo"):
+            if kind in locked or (g.get(kind) and not force and (not str(g[kind]).startswith("http"))):
+                continue
+            src = art.get(kind) or g.get(kind)
+            if kind == "cover" and art.get("cover", "").endswith("_2x.jpg"):
+                p = self.fetch_image(art["cover"], g["id"], kind) or self.fetch_image(art["cover"].replace("_2x", ""), g["id"], kind)
+            else:
+                p = self.fetch_image(src, g["id"], kind) if src else None
+            if kind == "cover" and not p and extra.get("header"):
+                p = self.fetch_image(extra["header"], g["id"], "header")
+            if p:
+                upd[kind] = p
+        upd["extra"] = json.dumps(extra)
+        upd["meta"] = "done" if (upd.get("cover") or g.get("cover")) else "notfound"
+        self.db.update(g["id"], **upd)
+
+    def run(self):
+        while True:
+            todo = self.db.all("meta='pending' ORDER BY installed DESC, last_played DESC LIMIT 1")
+            if not todo:
+                self.current = ""
+                self.wake.wait(60)
+                self.wake.clear()
+                continue
+            g = todo[0]
+            self.current = g["title"]
+            try:
+                self.enrich(g, force=bool(json.loads(g.get("extra") or "{}").get("force_refresh")))
+                if json.loads(self.db.get(g["id"]).get("extra") or "{}").pop("force_refresh", None):
+                    ex = json.loads(self.db.get(g["id"])["extra"]); ex.pop("force_refresh", None)
+                    self.db.update(g["id"], extra=json.dumps(ex))
+            except Exception as e:  # noqa: BLE001
+                log("metadata error for", g["title"], e)
+                self.db.update(g["id"], meta="error")
+
+
+# =========================================================================== #
+# Launching
+# =========================================================================== #
+class Launcher:
+    def __init__(self, db: DB):
+        self.db = db
+        self.running: dict[str, subprocess.Popen] = {}
+
+    def build(self, g: dict) -> tuple[list[str], dict, str | None]:
+        cfg = load_config()
+        L = json.loads(g.get("launch") or "{}")
+        extra = json.loads(g.get("extra") or "{}")
+        args = shlex.split(extra.get("args", "")) if extra.get("args") else []
+        env = dict(os.environ)
+        t = L.get("type")
+        if t == "url":
+            return ["xdg-open", L["url"]], env, None
+        if t == "cmd":
+            return list(L["cmd"]), env, None
+        if t == "rom":
+            tmpl = cfg["emulators"].get(L["platform"], "")
+            if not tmpl:
+                raise RuntimeError(f"No emulator set for {PLATFORMS[L['platform']][0]}. Add one in Settings → Emulators.")
+            parts = []
+            for tok in shlex.split(tmpl):
+                tok = re.sub(r"\{core:([^}]+)\}", lambda m: retroarch_core(m.group(1)), tok)
+                parts.append(tok.replace("{rom}", L["file"]))
+            return parts + args, env, str(Path(L["file"]).parent)
+        if t == "file":
+            f = Path(L["file"])
+            if not f.exists():
+                raise RuntimeError(f"Can't find {f}")
+            cwd = str(f.parent)
+            kind = _kind(f) or ("exe" if f.suffix.lower() in (".exe", ".msi", ".bat") else None)
+            if kind == "exe" or f.suffix.lower() in (".msi", ".bat"):
+                umu = which_any("umu-run")
+                env["WINEPREFIX"] = os.path.expanduser(extra.get("prefix") or cfg.get("wineprefix") or str(HOME / "Games/umu/umu-default"))
+                Path(env["WINEPREFIX"]).mkdir(parents=True, exist_ok=True)
+                if umu:
+                    env.setdefault("GAMEID", extra.get("umu_id") or "umu-default")
+                    env["PROTONPATH"] = extra.get("proton") or cfg.get("proton") or "GE-Proton"
+                    return [umu, str(f)] + args, env, cwd
+                if shutil.which("wine"):
+                    return ["wine", str(f)] + args, env, cwd
+                raise RuntimeError("Windows games need umu-run (Bazzite includes it) or wine.")
+            if kind == "sh":
+                return ["bash", str(f)] + args, env, cwd
+            if not os.access(f, os.X_OK):
+                os.chmod(f, f.stat().st_mode | 0o111)
+            return [str(f)] + args, env, cwd
+        if t == "command":
+            return shlex.split(L["command"]) + args, env, L.get("cwd")
+        raise RuntimeError("This game has no launch method - edit it to pick one.")
+
+    def launch(self, gid: str) -> str:
+        g = self.db.get(gid)
+        if not g:
+            raise RuntimeError("Game not found")
+        if gid in self.running and self.running[gid].poll() is None:
+            return "already running"
+        cmd, env, cwd = self.build(g)
+        log("launch:", g["title"], "→", " ".join(shlex.quote(c) for c in cmd))
+        logf = open(DATA_DIR / "last-launch.log", "w")
+        p = subprocess.Popen(cmd, env=env, cwd=cwd, stdout=logf, stderr=subprocess.STDOUT, start_new_session=True)
+        start = int(time.time())
+        self.db.update(gid, last_played=start)
+        L = json.loads(g.get("launch") or "{}")
+        if L.get("type") in ("file", "rom", "command"):  # we own the process -> track playtime
+            self.running[gid] = p
+
+            def wait():
+                p.wait()
+                mins = (int(time.time()) - start) // 60
+                cur = self.db.get(gid)
+                if cur and mins > 0:
+                    self.db.update(gid, playtime=(cur.get("playtime") or 0) + mins)
+                self.running.pop(gid, None)
+            threading.Thread(target=wait, daemon=True).start()
+        return "launched"
+
+
+# =========================================================================== #
+# Self-updater: checks GitHub for a newer version and installs it
+# =========================================================================== #
+def vtuple(v: str) -> tuple:
+    return tuple(int(x) for x in re.findall(r"\d+", v or "")[:3]) or (0,)
+
+
+class Updater(threading.Thread):
+    FILES = ("gameshelf.py", "ui.html", "gameshelf.svg", "install.sh", "README.md")
+
+    def __init__(self, launcher: "Launcher"):
+        super().__init__(daemon=True)
+        self.launcher = launcher
+        self.state = {"checked": 0, "latest": None, "error": None, "busy": False}
+        self.wake = threading.Event()
+
+    def latest(self, repo: str) -> tuple[str, str] | None:
+        """(version, zip url) of the newest release or version tag."""
+        api = f"https://api.github.com/repos/{repo}"
+        hdr = {"Accept": "application/vnd.github+json"}
+        try:
+            r = http_get(f"{api}/releases/latest", headers=hdr)
+            asset = next((a["browser_download_url"] for a in r.get("assets", []) if a["name"].endswith(".zip")), None)
+            return r["tag_name"], asset or r["zipball_url"]
+        except urllib.error.HTTPError as e:
+            if e.code != 404:
+                raise
+        tags = [t["name"] for t in http_get(f"{api}/tags?per_page=100", headers=hdr) if re.match(r"^v?\d+\.\d+", t["name"])]
+        if not tags:
+            return None
+        tag = max(tags, key=vtuple)
+        return tag, f"https://codeload.github.com/{repo}/zip/refs/tags/{tag}"
+
+    def check(self, install=True) -> dict:
+        cfg = load_config()
+        repo = cfg.get("update_repo") or UPDATE_REPO
+        self.state.update(busy=True, error=None)
+        try:
+            found = self.latest(repo)
+            self.state["checked"] = int(time.time())
+            if not found:
+                self.state["latest"] = None
+                return self.state
+            tag, url = found
+            self.state["latest"] = tag.lstrip("v")
+            if vtuple(tag) > vtuple(VERSION) and install:
+                self.install(tag, url)
+        except Exception as e:  # noqa: BLE001
+            self.state["error"] = str(e)
+            log("update check failed:", e)
+        finally:
+            self.state["busy"] = False
+        return self.state
+
+    def install(self, tag: str, url: str):
+        import tempfile
+        import zipfile
+        log(f"updating {VERSION} -> {tag}")
+        data = http_get(url, timeout=120, raw=True)
+        with tempfile.TemporaryDirectory(prefix="gameshelf-update-") as tmp:
+            zpath = Path(tmp) / "update.zip"
+            zpath.write_bytes(data)
+            with zipfile.ZipFile(zpath) as z:
+                for n in z.namelist():  # refuse anything that would escape the temp folder
+                    if n.startswith("/") or ".." in Path(n).parts:
+                        raise RuntimeError("unsafe file in update")
+                z.extractall(Path(tmp) / "x")
+            src = next((p.parent for p in (Path(tmp) / "x").rglob("gameshelf.py")), None)
+            if not src or not (src / "ui.html").exists():
+                raise RuntimeError("update is missing files")
+            new_ver = re.search(r'^VERSION = "([^"]+)"', (src / "gameshelf.py").read_text(), re.M)
+            if not new_ver or vtuple(new_ver.group(1)) <= vtuple(VERSION):
+                raise RuntimeError("update isn't newer than this version")
+            chk = subprocess.run([sys.executable, "-m", "py_compile", str(src / "gameshelf.py")], capture_output=True, text=True)
+            if chk.returncode != 0:
+                raise RuntimeError("update failed a safety check: " + chk.stderr[-300:])
+            backup = HERE.parent / "app.previous"
+            shutil.rmtree(backup, ignore_errors=True)
+            shutil.copytree(HERE, backup, ignore=shutil.ignore_patterns("__pycache__"))
+            for f in self.FILES:
+                if (src / f).exists():
+                    shutil.copy2(src / f, HERE / f)
+            icon = HOME / ".local/share/icons/hicolor/scalable/apps/gameshelf.svg"
+            if (src / "gameshelf.svg").exists() and icon.parent.exists():
+                shutil.copy2(src / "gameshelf.svg", icon)
+        (DATA_DIR / "update.json").write_text(json.dumps({"from": VERSION, "to": new_ver.group(1), "time": int(time.time())}))
+        log(f"updated to {new_ver.group(1)} - restarting")
+        self.restart()
+
+    def restart(self):
+        # wait for games we're tracking playtime for to finish first
+        while any(p.poll() is None for p in self.launcher.running.values()):
+            time.sleep(30)
+        time.sleep(1)
+        os.execv(sys.executable, [sys.executable, str(HERE / "gameshelf.py"), "serve"])
+
+    def run(self):
+        time.sleep(20)
+        while True:
+            if load_config().get("auto_update", True) and os.access(HERE, os.W_OK):
+                self.check()
+            self.wake.wait(6 * 3600)
+            self.wake.clear()
+
+
+# =========================================================================== #
+# Native file picker (runs on the desktop, so the web UI gets real paths)
+# =========================================================================== #
+def pick_path(kind: str, start: str = "") -> str | None:
+    start = os.path.expanduser(start or str(HOME / "Games"))
+    if shutil.which("kdialog"):
+        args = ["kdialog", "--title", APP]
+        args += ["--getexistingdirectory", start] if kind == "dir" else ["--getopenfilename", start]
+        if kind == "image":
+            args += ["Images (*.png *.jpg *.jpeg *.webp)"]
+    elif shutil.which("zenity"):
+        args = ["zenity", "--file-selection", "--title", APP] + (["--directory"] if kind == "dir" else [])
+    else:
+        return None
+    r = subprocess.run(args, capture_output=True, text=True)
+    return r.stdout.strip() or None
+
+
+# =========================================================================== #
+# Web server
+# =========================================================================== #
+TOKEN = secrets.token_urlsafe(24)
+IMAGE_TYPES = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp",
+               ".ico": "image/x-icon", ".svg": "image/svg+xml"}
+
+
+def public(g: dict, full=False) -> dict:
+    v = int(time.time()) // 3600
+    out = {k: g.get(k) for k in ("id", "source", "store", "title", "platform", "installed", "favorite", "hidden",
+                                 "playtime", "last_played", "added_at", "genres", "release", "meta")}
+    for kind in ("cover", "hero", "logo"):
+        val = g.get(kind)
+        out[kind] = (f"/img?id={urllib.parse.quote(g['id'])}&k={kind}&v={v}" if val and not str(val).startswith("http")
+                     else val)
+    if full:
+        extra = json.loads(g.get("extra") or "{}")
+        out.update({k: g.get(k) for k in ("description", "developer", "publisher", "path", "steam_appid", "locked")})
+        out["launch"] = json.loads(g.get("launch") or "{}")
+        out["candidates"] = extra.get("candidates", [])
+        out["args"] = extra.get("args", "")
+        out["prefix"] = extra.get("prefix", "")
+        out["header"] = extra.get("header")
+    return out
+
+
+def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updater: "Updater"):
+    ui_path = HERE / "ui.html"
+
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def _ok_host(self):
+            h = (self.headers.get("Host") or "").split(":")[0]
+            return h in ("127.0.0.1", "localhost")
+
+        def send(self, code, body, ctype="application/json", extra_headers=None):
+            b = body if isinstance(body, bytes) else (body if isinstance(body, str) else json.dumps(body)).encode()
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(b)))
+            for k, v in (extra_headers or {}).items():
+                self.send_header(k, v)
+            self.end_headers()
+            self.wfile.write(b)
+
+        def do_GET(self):
+            if not self._ok_host():
+                return self.send(403, {"error": "forbidden"})
+            u = urllib.parse.urlparse(self.path)
+            q = dict(urllib.parse.parse_qsl(u.query))
+            if u.path == "/":
+                page = ui_path.read_text().replace("__TOKEN__", TOKEN).replace("__VERSION__", VERSION)
+                return self.send(200, page, "text/html; charset=utf-8", {"Cache-Control": "no-store"})
+            if u.path == "/api/ping":
+                return self.send(200, {"ok": True, "app": APP})
+            if u.path == "/img":
+                g = db.get(q.get("id", ""))
+                p = Path(g.get(q.get("k", "cover")) or "") if g else None
+                if not p or not p.is_file():
+                    return self.send(404, b"", "text/plain")
+                return self.send(200, p.read_bytes(), IMAGE_TYPES.get(p.suffix.lower(), "application/octet-stream"),
+                                 {"Cache-Control": "max-age=86400"})
+            # everything below needs the token (sent as header by the UI)
+            if self.headers.get("X-Token") != TOKEN:
+                return self.send(403, {"error": "bad token"})
+            if u.path == "/api/games":
+                return self.send(200, [public(g) for g in db.all()])
+            if u.path == "/api/game":
+                g = db.get(q.get("id", ""))
+                return self.send(200, public(g, True)) if g else self.send(404, {"error": "not found"})
+            if u.path == "/api/status":
+                pend = len(db.all("meta='pending'"))
+                note = _jload(DATA_DIR / "update.json", None)
+                return self.send(200, {**lib.status, "meta_pending": pend, "meta_current": meta.current, "version": VERSION,
+                                       "update": {**updater.state, "just_updated": note}})
+            if u.path == "/api/settings":
+                cfg = load_config()
+                return self.send(200, {**cfg, "platforms": {k: v[0] for k, v in PLATFORMS.items()},
+                                       "detected": {"steam": [str(r) for r in steam_roots()],
+                                                    "heroic": [str(r) for r, _ in heroic_roots()],
+                                                    "lutris": [str(p) for p in (HOME / ".local/share/lutris/pga.db",
+                                                               HOME / ".var/app/net.lutris.Lutris/data/lutris/pga.db") if p.exists()],
+                                                    "umu": which_any("umu-run")}})
+            self.send(404, {"error": "unknown"})
+
+        def do_POST(self):
+            if not self._ok_host() or self.headers.get("X-Token") != TOKEN:
+                return self.send(403, {"error": "forbidden"})
+            n = int(self.headers.get("Content-Length") or 0)
+            try:
+                body = json.loads(self.rfile.read(n) or b"{}")
+            except json.JSONDecodeError:
+                return self.send(400, {"error": "bad json"})
+            path = urllib.parse.urlparse(self.path).path
+            try:
+                return self.send(200, self.route(path, body))
+            except Exception as e:  # noqa: BLE001
+                return self.send(400, {"error": str(e)})
+
+        def route(self, path, b):
+            if path == "/api/launch":
+                return {"result": launcher.launch(b["id"])}
+            if path == "/api/rescan":
+                threading.Thread(target=lambda: (lib.scan(), meta.wake.set()), daemon=True).start()
+                return {"ok": True}
+            if path == "/api/game/flag":
+                db.update(b["id"], **{k: int(bool(v)) for k, v in b.items() if k in ("favorite", "hidden")})
+                return {"ok": True}
+            if path == "/api/game/update":
+                g = db.get(b["id"])
+                if not g:
+                    raise RuntimeError("not found")
+                locked = set(json.loads(g.get("locked") or "[]"))
+                extra = json.loads(g.get("extra") or "{}")
+                upd = {}
+                for k in ("title", "description", "developer", "publisher", "release", "genres", "platform"):
+                    if k in b and b[k] != g.get(k):
+                        upd[k] = b[k]; locked.add(k)
+                for kind in ("cover", "hero", "logo"):
+                    if b.get(kind):
+                        src = b[kind]
+                        p = meta.fetch_image(src, g["id"] + "_user", kind) if src.startswith("http") else (
+                            src if Path(os.path.expanduser(src)).exists() else None)
+                        if not p:
+                            raise RuntimeError(f"Couldn't load that {kind} image")
+                        upd[kind] = os.path.expanduser(p); locked.add(kind)
+                if b.get("launch_file"):
+                    upd["launch"] = json.dumps({"type": "file", "file": os.path.expanduser(b["launch_file"])}); locked.add("launch")
+                if "launch_command" in b and b["launch_command"]:
+                    upd["launch"] = json.dumps({"type": "command", "command": b["launch_command"]}); locked.add("launch")
+                for k in ("args", "prefix"):
+                    if k in b:
+                        extra[k] = b[k]
+                upd["extra"] = json.dumps(extra)
+                upd["locked"] = json.dumps(sorted(locked))
+                db.update(g["id"], **upd)
+                return public(db.get(g["id"]), True)
+            if path == "/api/game/refresh":
+                g = db.get(b["id"])
+                ex = json.loads(g.get("extra") or "{}"); ex["force_refresh"] = True
+                locked = [x for x in json.loads(g.get("locked") or "[]") if x not in ("cover", "hero", "logo")] \
+                    if b.get("reset_art") else json.loads(g.get("locked") or "[]")
+                if b.get("steam_appid"):
+                    db.update(g["id"], steam_appid=str(b["steam_appid"]))
+                db.update(g["id"], meta="pending", extra=json.dumps(ex), locked=json.dumps(locked))
+                meta.wake.set()
+                return {"ok": True}
+            if path == "/api/game/matches":
+                items = meta.steam_search(b.get("query") or db.get(b["id"])["title"])[:12]
+                return [{"appid": i["id"], "name": i["name"],
+                         "cover": f"https://cdn.cloudflare.steamstatic.com/steam/apps/{i['id']}/library_600x900.jpg",
+                         "header": i.get("tiny_image")} for i in items]
+            if path == "/api/game/add":
+                title = (b.get("title") or "").strip()
+                f = os.path.expanduser((b.get("file") or "").strip())
+                cmd = (b.get("command") or "").strip()
+                if not f and not cmd:
+                    raise RuntimeError("Pick a game file or type a command")
+                if f and not Path(f).exists():
+                    raise RuntimeError("That file doesn't exist")
+                title = title or (pretty_folder(Path(f).parent.name) if Path(f).stem.lower() in ("apprun", "start", "run", "play", "game")
+                                  else clean_rom_title(Path(f).stem) if f else cmd.split()[0])
+                key = secrets.token_hex(6)
+                ext = Path(f).suffix.lower() if f else ""
+                pid = next((p for p, d in PLATFORMS.items() if ext in d[2] and ext not in (".bin", ".iso")), None) \
+                    or (b.get("platform") if b.get("platform") in PLATFORMS else None)
+                if f and pid:
+                    launch = {"type": "rom", "platform": pid, "file": f}
+                    plat = PLATFORMS[pid][0]
+                    extra = {"rom_name": Path(f).stem, "pid": pid}
+                else:
+                    launch = {"type": "file", "file": f} if f else {"type": "command", "command": cmd}
+                    plat = "PC"; extra = {}
+                g = G("manual", key, title, store="Added by you", platform=plat, launch=launch, path=f or None,
+                      added_at=int(time.time()), extra=json.dumps(extra), locked=json.dumps(["title"] if b.get("title") else []))
+                db.insert(g); meta.wake.set()
+                return public(db.get(g["id"]), True)
+            if path == "/api/game/delete":
+                g = db.get(b["id"])
+                if g and g["source"] == "manual":
+                    db.delete(b["id"])
+                elif g:
+                    db.update(b["id"], hidden=1)
+                return {"ok": True}
+            if path == "/api/pick":
+                return {"path": pick_path(b.get("kind", "file"), b.get("start", ""))}
+            if path == "/api/settings":
+                cfg = load_config()
+                for k in ("sources", "folders", "emulators", "steamgriddb_key", "proton", "wineprefix", "show_uninstalled",
+                          "auto_update"):
+                    if k in b:
+                        cfg[k] = b[k]
+                save_config(cfg)
+                if any(k in b for k in ("sources", "folders")):
+                    threading.Thread(target=lambda: (lib.scan(), meta.wake.set()), daemon=True).start()
+                if b.get("steamgriddb_key"):
+                    meta.wake.set()
+                return {"ok": True}
+            if path == "/api/update/check":
+                st = updater.check(install=False)
+                if st.get("latest") and vtuple(st["latest"]) > vtuple(VERSION):
+                    threading.Thread(target=updater.check, daemon=True).start()
+                    return {**st, "installing": True}
+                return st
+            if path == "/api/update/seen":
+                (DATA_DIR / "update.json").unlink(missing_ok=True)
+                return {"ok": True}
+            if path == "/api/settings/detect":
+                return {"folders": detect_folders(), "emulators": default_emulators()}
+            raise RuntimeError("unknown action")
+    return H
+
+
+# =========================================================================== #
+# Entry points
+# =========================================================================== #
+def serve():
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    db = DB()
+    lib = Library(db)
+    meta = Metadata(db)
+    launcher = Launcher(db)
+    updater = Updater(launcher)
+    srv = ThreadingHTTPServer(("127.0.0.1", PORT), make_handler(db, lib, meta, launcher, updater))
+    updater.start()
+    log(f"{APP} {VERSION} on http://127.0.0.1:{PORT}")
+    threading.Thread(target=lambda: (lib.scan(), meta.start()), daemon=True).start()
+
+    def periodic():
+        while True:
+            time.sleep(15 * 60)
+            lib.scan(); meta.wake.set()
+    threading.Thread(target=periodic, daemon=True).start()
+    srv.serve_forever()
+
+
+def server_up() -> bool:
+    try:
+        return bool(http_get(f"http://127.0.0.1:{PORT}/api/ping", timeout=1).get("ok"))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def open_window():
+    url = f"http://127.0.0.1:{PORT}/"
+    prof = DATA_DIR / "browser-profile"
+    flags = [f"--app={url}", "--class=Gameshelf", "--name=Gameshelf", "--window-size=1440,900"]
+    for exe in ("chromium-browser", "chromium", "google-chrome-stable", "google-chrome", "brave-browser", "microsoft-edge"):
+        if shutil.which(exe):
+            return subprocess.Popen([exe, *flags, f"--user-data-dir={prof}"], start_new_session=True,
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    fp = flatpaks()
+    for app in ("org.chromium.Chromium", "com.google.Chrome", "io.github.ungoogled_software.ungoogled_chromium",
+                "com.brave.Browser", "com.microsoft.Edge"):
+        if app in fp:
+            return subprocess.Popen(["flatpak", "run", app, *flags], start_new_session=True,
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    subprocess.Popen(["xdg-open", url], start_new_session=True)
+
+
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    cmd = argv[0] if argv else "open"
+    if cmd == "serve":
+        return serve()
+    if cmd == "scan":
+        lib = Library(DB()); lib.scan()
+        print(json.dumps(lib.status, indent=2))
+        return 0
+    if cmd in ("open", "--open"):
+        if not server_up():
+            DATA_DIR.mkdir(parents=True, exist_ok=True)
+            subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "serve"],
+                             stdout=open(LOG_FILE, "a"), stderr=subprocess.STDOUT, start_new_session=True)
+            for _ in range(50):
+                time.sleep(0.1)
+                if server_up():
+                    break
+        open_window()
+        return 0
+    if cmd in ("-h", "--help", "help"):
+        print(__doc__)
+        return 0
+    print(f"unknown command {cmd!r}\n{__doc__}")
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main() or 0)
