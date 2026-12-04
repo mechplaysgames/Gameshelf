@@ -35,7 +35,7 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-VERSION = "1.2.0"
+VERSION = "1.2.1"
 UPDATE_REPO = "mechplaysgames/Gameshelf"
 APP = "Gameshelf"
 HOME = Path.home()
@@ -1326,6 +1326,7 @@ class Launcher:
         logf = open(DATA_DIR / "last-launch.log", "w")
         p = subprocess.Popen(cmd, env=env, cwd=cwd, stdout=logf, stderr=subprocess.STDOUT, start_new_session=True)
         self.last_proc = p
+        self.last_launch, self.last_launch_id = time.time(), gid
         start = int(time.time())
         self.db.update(gid, last_played=start)
         L = json.loads(g.get("launch") or "{}")
@@ -1897,6 +1898,16 @@ def public(g: dict, full=False) -> dict:
     return out
 
 
+def running_games(launcher: "Launcher") -> list[str]:
+    ids = [gid for gid, p in launcher.running.items() if p.poll() is None]
+    w = getattr(launcher, "watcher", None)
+    if w:
+        ids += [gid for gid, t in w.active.items() if time.time() - t < 60 and gid not in ids]
+    if time.time() - getattr(launcher, "last_launch", 0) < 8:      # just launched: game window may not be up yet
+        ids.append(getattr(launcher, "last_launch_id", ""))
+    return list(dict.fromkeys(i for i in ids if i))
+
+
 def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updater: "Updater"):
     ui_path = HERE / "ui.html"
 
@@ -1964,7 +1975,8 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
                 pend = len(db.all("meta='pending'"))
                 note = _jload(DATA_DIR / "update.json", None)
                 return self.send(200, {**lib.status, "meta_pending": pend, "meta_current": meta.current, "version": VERSION,
-                                       "update": {**updater.state, "just_updated": note}, "events": launcher.events[-5:]})
+                                       "update": {**updater.state, "just_updated": note}, "events": launcher.events[-5:],
+                                       "running": [{"id": i, "title": (db.get(i) or {}).get("title", "")} for i in running_games(launcher)]})
             if u.path == "/api/protons":
                 return self.send(200, [{"name": n, "value": p} for n, p in installed_protons()])
             if u.path == "/api/settings":
@@ -2165,7 +2177,9 @@ def serve():
         save_config(cfg)
     srv = ThreadingHTTPServer(("127.0.0.1", PORT), make_handler(db, lib, meta, launcher, updater))
     updater.start()
-    PlaytimeWatcher(db, launcher).start()
+    launcher.watcher = PlaytimeWatcher(db, launcher)
+    launcher.watcher.TICK = 8
+    launcher.watcher.start()
 
     def project_checks():
         time.sleep(90)

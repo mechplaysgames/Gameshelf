@@ -138,6 +138,7 @@ body.couch .cname{font-size:16px}body.couch #size,body.couch #sort{display:none}
 <section class="detail" id="detail"></section>
 <div class="modal" id="modal"><div class="sheet" id="sheet"></div></div>
 <div class="toast" id="toast"></div>
+<div id="runbar" style="display:none;position:fixed;left:50%;transform:translateX(-50%);top:64px;z-index:30;background:#1d2330;border:1px solid var(--accent);border-radius:30px;padding:8px 10px 8px 16px;gap:10px;align-items:center;box-shadow:0 10px 30px #000a"><span></span><button class="btn sm" onclick="S.padOverride=runKey();this.parentNode.style.display='none'">Use controller anyway</button></div>
 
 <script>
 const TOKEN="__TOKEN__";
@@ -212,7 +213,7 @@ async function openGame(id){const g=await api("/api/game?id="+encodeURIComponent
   d.classList.add("show");d.scrollTop=0;history.pushState({g:id},"")}
 function closeDetail(){$("#detail").classList.remove("show");S.cur=null}
 window.onpopstate=()=>{if($("#modal").classList.contains("show"))closeModal();else closeDetail()};
-async function play(id){try{const r=await api("/api/launch",{id});toast(r.result==="already running"?"Already running":"Launching…");setTimeout(load,1500)}catch(e){toast(e.message,1)}}
+async function play(id){try{S.running=[{id,title:""}];const r=await api("/api/launch",{id});toast(r.result==="already running"?"Already running":"Launching…");setTimeout(load,1500)}catch(e){toast(e.message,1)}}
 async function flag(k,v){await api("/api/game/flag",{id:S.cur.id,[k]:v});await load();openGame(S.cur.id)}
 async function refreshMeta(){await api("/api/game/refresh",{id:S.cur.id});toast("Searching for info and artwork…");pollCur()}
 async function removeGame(){if(!confirm("Remove this game from Gameshelf? (Your files aren't touched.)"))return;await api("/api/game/delete",{id:S.cur.id});closeDetail();load()}
@@ -368,6 +369,7 @@ async function checkUpdate(btn){btn.disabled=true;$("#upd_msg").textContent=" Ch
   r.latest?` You're up to date (latest is ${r.latest}).`:" No published versions yet."}catch(e){$("#upd_msg").textContent=" "+e.message}btn.disabled=false}
 /* ---------- status ---------- */
 async function poll(){try{const s=await api("/api/status");
+  S.running=s.running||[];const rb=$("#runbar");if(rb){rb.style.display=S.running.length&&S.padOverride!==runKey()?"flex":"none";rb.querySelector("span").textContent=S.running.length?`Playing ${S.running.map(r=>r.title).join(", ")} — controller paused in Gameshelf until you quit`:""}
   if(S.version&&s.version!==S.version){location.reload();return} S.version=s.version;
   const ju=s.update&&s.update.just_updated;if(ju&&!S._toldUpdate){S._toldUpdate=1;toast(`Gameshelf updated to ${ju.to} ✨`);api("/api/update/seen",{})}const busy=s.scanning||s.meta_pending>0;
   $("#status").innerHTML=`<span class="dot ${busy?"busy":""}"></span><span>${s.scanning?"Scanning…":s.meta_pending?`Fetching artwork · ${s.meta_pending} left`:"Up to date"}</span>`;
@@ -384,8 +386,17 @@ function cardKey(e,el){const i=+el.dataset.i;const m={ArrowRight:1,ArrowLeft:-1,
 document.addEventListener("keydown",e=>{if(e.key==="/"&&document.activeElement.tagName!=="INPUT"&&document.activeElement.tagName!=="TEXTAREA"){e.preventDefault();$("#q").focus()}
   if(e.key==="Escape"){if($("#modal").classList.contains("show"))closeModal();else if($("#detail").classList.contains("show"))closeDetail();else{$("#q").value="";S.q="";renderGrid()}}
   if(e.key==="Enter"&&$("#detail").classList.contains("show")&&!$("#modal").classList.contains("show")&&S.cur&&document.activeElement===document.body)play(S.cur.id)});
-let padPrev={};function pad(){const p=[...(navigator.getGamepads?navigator.getGamepads():[])].find(Boolean);
-  if(p){const b=i=>p.buttons[i]&&p.buttons[i].pressed, ax=p.axes||[];const st={a:b(0),b:b(1),x:b(2),y:b(3),lb:b(4),rb:b(5),start:b(9),up:b(12)||ax[1]<-.6,down:b(13)||ax[1]>.6,left:b(14)||ax[0]<-.6,right:b(15)||ax[0]>.6};
+let padPrev={},padWasActive=false;
+const runKey=()=>(S.running||[]).map(r=>r.id).sort().join("|");
+function padActive(){return document.hasFocus()&&!document.hidden&&(!(S.running&&S.running.length)||S.padOverride===runKey())}
+function pad(){const p=[...(navigator.getGamepads?navigator.getGamepads():[])].find(Boolean);
+  const active=padActive();
+  if(p&&!active){padWasActive=false}
+  if(p&&active&&!padWasActive){ // just got control back: remember what's already held so it doesn't fire
+    const b=i=>p.buttons[i]&&p.buttons[i].pressed, ax=p.axes||[];
+    padPrev={a:b(0),b:b(1),x:b(2),y:b(3),lb:b(4),rb:b(5),start:b(9),up:b(12)||ax[1]<-.6,down:b(13)||ax[1]>.6,left:b(14)||ax[0]<-.6,right:b(15)||ax[0]>.6};
+    padWasActive=true;return requestAnimationFrame(pad)}
+  if(p&&active){const b=i=>p.buttons[i]&&p.buttons[i].pressed, ax=p.axes||[];const st={a:b(0),b:b(1),x:b(2),y:b(3),lb:b(4),rb:b(5),start:b(9),up:b(12)||ax[1]<-.6,down:b(13)||ax[1]>.6,left:b(14)||ax[0]<-.6,right:b(15)||ax[0]>.6};
    const hit=k=>st[k]&&!padPrev[k];const cur=document.activeElement&&document.activeElement.classList.contains("card")?+document.activeElement.dataset.i:-1;
    const det=$("#detail").classList.contains("show");
    if(hit("lb"))couchStep(-1);if(hit("rb"))couchStep(1);if(hit("start"))toggleCouch();if(hit("x")&&!det)randomPick();
