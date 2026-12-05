@@ -12,7 +12,15 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from gs_util import (APP, clean_rom_title, HOME, LOG_FILE, norm, VERSION, which_any)
-from gs_steam import (gameshelf_cmd, shortcut_appid, steam_launch, steam_users)
+from gs_steam import (
+    gameshelf_cmd,
+    owned_steam_appids,
+    shortcut_appid,
+    steam_launch,
+    steam_libraries,
+    steam_roots,
+    steam_users,
+)
 from gs_tuning import (perf_tools)
 from gs_saves import (ludusavi_cmd)
 
@@ -47,6 +55,26 @@ X-GNOME-Autostart-enabled=true
 # =========================================================================== #
 # Debug info (for bug reports)
 # =========================================================================== #
+def steam_report() -> list[str]:
+    """Where Gameshelf looks for Steam and what it finds there (for finding out why Steam games go missing)."""
+    out = ["", "--- Steam ---"]
+    for c in (HOME / ".local/share/Steam", HOME / ".steam/steam", HOME / ".steam/root",
+              HOME / ".var/app/com.valvesoftware.Steam/.local/share/Steam"):
+        try:
+            kind = "link -> " + str(c.resolve()) if c.is_symlink() else ("folder" if c.is_dir() else "missing")
+            lc = c / "appcache/librarycache"
+            n = sum(1 for d in lc.iterdir() if d.name.isdigit()) if lc.is_dir() else None
+            acf = len(list((c / "steamapps").glob("appmanifest_*.acf"))) if (c / "steamapps").is_dir() else None
+            out.append(f"{c}: {kind}; steamapps={'yes' if (c / 'steamapps').is_dir() else 'no'} ({acf} installed); "
+                       f"librarycache={'missing' if n is None else f'{n} games'}")
+        except OSError as e:
+            out.append(f"{c}: can't read ({e})")
+    roots = steam_roots()
+    out.append("used: " + (", ".join(map(str, roots)) or "none") + f"; owned games found: {len(owned_steam_appids())}; "
+               f"libraries: {', '.join(map(str, steam_libraries())) or 'none'}")
+    return out
+
+
 def debug_info(db: "DB", gid: str | None, launcher: "Launcher") -> str:
     lines = [f"Gameshelf {VERSION}", f"Python {sys.version.split()[0]}"]
     try:
@@ -56,6 +84,7 @@ def debug_info(db: "DB", gid: str | None, launcher: "Launcher") -> str:
         pass
     lines.append("Tools: " + ", ".join(f"{k}={'yes' if v else 'no'}" for k, v in {**perf_tools(), "umu-run": which_any("umu-run"),
                                                                                     "ludusavi": ludusavi_cmd()}.items()))
+    lines += steam_report()
     if gid:
         g = db.get(gid)
         if g:
