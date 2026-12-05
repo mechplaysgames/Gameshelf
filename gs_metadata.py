@@ -18,6 +18,7 @@ from gs_util import (
     ART_DIR,
     CACHE_DIR,
     clean_rom_title,
+    github,
     http_get,
     is_port,
     load_config,
@@ -225,9 +226,9 @@ class Metadata(threading.Thread):
         else:
             try:
                 api = f"https://api.github.com/repos/libretro-thumbnails/{self.lr_repo(system)}/git/trees"
-                root = http_get(f"{api}/master", timeout=20, headers={"Accept": "application/vnd.github+json"})
+                root = github(f"{api}/master")
                 sha = next(t["sha"] for t in root["tree"] if t["path"] == "Named_Boxarts")
-                sub = http_get(f"{api}/{sha}", timeout=60, headers={"Accept": "application/vnd.github+json"})
+                sub = github(f"{api}/{sha}", timeout=60)
                 names = sorted(t["path"][:-4] for t in sub["tree"] if t["path"].lower().endswith(".png"))
                 if names:
                     cache.parent.mkdir(parents=True, exist_ok=True)

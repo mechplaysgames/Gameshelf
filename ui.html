@@ -2065,7 +2065,7 @@ async function openSettings() {
   const P = s.platforms;
   const det = s.detected;
   modal(`<header><h3>Settings</h3><button class="btn ghost" onclick="closeModal()">✕</button></header><div class="body">
- <div class="tabs">${["Sources", "Game folders", "Emulators", "Windows games", "Artwork", "Game Mode", "Saves", "Phone", ...(S.deck ? ["Steam Deck"] : []), "Updates"].map((t, i) => `<div class="tab ${i ? "" : "on"}" onclick="etab(${i})">${t}</div>`).join("")}</div>
+ <div class="tabs">${["Sources", "Game folders", "Emulators", "Windows games", "Artwork", "Game Mode", "Saves", "Phone", ...(S.deck ? ["Steam Deck"] : []), "Backup", "Updates"].map((t, i) => `<div class="tab ${i ? "" : "on"}" onclick="etab(${i})">${t}</div>`).join("")}</div>
  <div class="etab">${[
    ["steam", "Steam", det.steam],
    ["heroic", "Heroic (Epic, GOG, Amazon)", det.heroic],
@@ -2125,6 +2125,9 @@ async function openSettings() {
    <label class="toggle" style="padding-left:0"><input type="checkbox" id="pd_gm" ${!s.perf_defaults || s.perf_defaults.gamemode !== false ? "checked" : ""}> GameMode on for every game</label><div id="cloud"></div></div>
  <div class="etab" style="display:none" id="phone"></div>
  ${S.deck ? '<div class="etab" style="display:none" id="deckp"></div>' : ""}
+ <div class="etab" style="display:none"><p class="hint" style="margin:0 0 12px">One file with everything you've set yourself: favorites, hidden games, statuses, collections, ratings, notes, play time and history, names and covers you picked, game fixes and performance settings, profiles, your wishlist and your settings. Restore it here or on another PC or Steam Deck - games that aren't installed there yet are restored when they show up. Folders and emulators stay as they are on each machine.</p>
+  <div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn primary" onclick="downloadBackup(this)">Download backup</button><button class="btn" onclick="pickRestore()">Restore from a backup…</button></div>
+  <p class="hint" style="margin-top:12px">Gameshelf also keeps a weekly backup by itself (the last 4) in <code>~/.local/share/gameshelf/backups</code>.</p></div>
  <div class="etab" style="display:none"><p style="margin-top:0">You're on <b>Gameshelf ${esc(S.version || "")}</b>.</p>
    <label class="toggle" style="padding-left:0"><input type="checkbox" id="s_auto" ${s.auto_update !== false ? "checked" : ""}> Install updates automatically</label>
    <label class="toggle" style="padding-left:0"><input type="checkbox" id="s_autostart" ${s.autostart !== false ? "checked" : ""}> Start Gameshelf in the background when I log in <span style="color:var(--mute)">(instant window, playtime tracking, updates)</span></label>
@@ -2192,6 +2195,46 @@ async function saveSettings() {
   closeModal();
   toast("Saved — rescanning…");
   setTimeout(load, 2500);
+}
+async function downloadBackup(btn) {
+  btn.disabled = true;
+  try {
+    const r = await fetch("/api/backup", { headers: { "X-Token": TOKEN } });
+    if (!r.ok) throw new Error("Error " + r.status);
+    const name = (/filename="([^"]+)"/.exec(r.headers.get("Content-Disposition") || "") || [])[1] || "gameshelf.gsbackup";
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(await r.blob());
+    a.download = name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    toast("Backup saved to your Downloads folder");
+  } catch (e) {
+    toast(e.message, 1);
+  }
+  btn.disabled = false;
+}
+function pickRestore() {
+  const inp = document.createElement("input");
+  inp.type = "file";
+  inp.accept = ".gsbackup,.zip";
+  inp.onchange = async () => {
+    const f = inp.files[0];
+    if (!f || !confirmRestore(f.name)) return;
+    try {
+      const r = await fetch("/api/restore", { method: "POST", headers: { "X-Token": TOKEN }, body: f });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error || "Error " + r.status);
+      toast(`Restored ${j.games} game${j.games == 1 ? "" : "s"}` + (j.waiting ? `, ${j.waiting} more when they're installed` : "") + (j.wishlist ? `, ${j.wishlist} wishlist items` : ""));
+      S.settings = null;
+      await load();
+    } catch (e) {
+      toast(e.message, 1);
+    }
+  };
+  inp.click();
+}
+function confirmRestore(name) {
+  return window.confirm(`Restore ${name}?\n\nYour favorites, notes, ratings, settings and so on will be set from the backup. Play time is never lowered.`);
 }
 async function syncSteam(btn) {
   btn.disabled = true;

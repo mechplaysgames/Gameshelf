@@ -27,6 +27,7 @@
 | `gs_sharing.py` | other devices: phone access and the shareable collection page |
 | `gs_deck.py` | Steam Deck edition: EmuDeck/SteamOS paths and the Game Mode app tile |
 | `gs_server.py` | the local web server (UI + JSON API) |
+| `gs_backup.py` | backup & restore: one file with everything you've set, onto this PC or another |
 | `gs_migrate.py` | upgrade steps that run once after an update (add one here when a release changes stored data) |
 | `gs_app.py` | background jobs, upgrades between versions and the command line |
 | `ui.html` | the whole interface (one page) |

@@ -43,6 +43,8 @@ Click **＋ Add game** to add anything else: an `.exe`, an AppImage, a ROM, or a
 - **Save backups:** Gameshelf backs up a game's saves before every launch using [Ludusavi](https://github.com/mtkennerly/ludusavi), which you can install in one click from ⚙ Settings → Saves. Backups go to `~/Games/Save Backups`.
 - **Organizing:** mark games as Playing, Backlog, Beaten or Dropped, add them to your own collections, and press 🎲 when you can't decide what to play.
 - **Playtime:** tracked for every game, including ones you start from Steam, Heroic or Lutris directly.
+- **Backup and restore:** ⚙ Settings → Backup saves everything you've set yourself (favorites, statuses, notes, ratings, playtime, the covers you picked, profiles, your wishlist) into one file. Restore it on another PC or a Steam Deck. Gameshelf also keeps a weekly backup on its own.
+- **Emulator setup:** 🩺 Health check → **Set up all emulators** installs the missing ones and configures them. Drop BIOS files, Switch keys or PS3 firmware onto the page and Gameshelf puts each one where its emulator looks.
 - **📊 Play stats:** total hours, hours per week and per day, your most played games this month and of all time, and time by platform and store.
 - **💾 Storage:** how much space each installed game takes, how full each drive is, and a button to open any game's folder.
 - **🛒 Wishlist:** add games or import your Steam wishlist. Prices come from Steam, GOG, Epic, Humble, Fanatical and more (via CheapShark), and you get a desktop notification when a game goes on sale or reaches a price you set.
@@ -80,7 +82,17 @@ These come from Steam's store, libretro's box-art collection (for ROMs) and Wiki
 - If a game starts the wrong program, go to **✎ Edit → Launch** and pick the right one.
 - **Windows games and saves:** all of them share one Proton prefix by default (`~/Games/umu/umu-default`). If a game already has saves in another prefix, set that prefix in **✎ Edit → Launch**.
 - **Keyboard and controller:** use the arrows or D-pad to move, Enter or Ⓐ to open or play, Esc or Ⓑ to go back, and Ⓨ to favorite. Press `/` to search.
-- **Uninstall:** delete `~/.local/share/gameshelf`, `~/.config/gameshelf`, `~/.cache/gameshelf`, `~/.local/bin/gameshelf` and `~/.local/share/applications/gameshelf.desktop`.
+- **Uninstall:** delete `~/.local/share/gameshelf` (your library, covers and backups: keep a backup file if you might come back), `~/.config/gameshelf`, `~/.cache/gameshelf`, `~/.local/bin/gameshelf` and `~/.local/share/applications/gameshelf.desktop`.
+
+## How it's built
+Gameshelf is built with AI: most of the code is written by Claude, an AI model made by Anthropic. I decide what it should do, use it every day on my own Bazzite PC, and report every bug I hit until it's fixed.
+
+To keep that honest and maintainable:
+- **Tests:** over 140 automated tests run on a throwaway fake home folder. They cover library scanning, launching, Steam shortcuts, cleanup safety, upgrades between versions, updates and backups. GitHub runs them on every change, and a release is only published if they all pass.
+- **Safe updates:** after installing an update, Gameshelf checks that the new version starts. If it doesn't, the previous version is put back automatically.
+- **Open code:** all of it is here, split into small modules (see [RELEASING.md](RELEASING.md) for the map). Read it, run it, fork it.
+
+Found a bug? Open an issue and paste **⚙ Settings → Updates → Copy debug info**. It includes the log lines that show what went wrong.
 
 ## License
 MIT. See [LICENSE](LICENSE).

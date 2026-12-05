@@ -11,6 +11,7 @@ import time
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
+from gs_backup import (apply_pending, auto_backup)
 from gs_util import (
     ACTIVE_PROFILE,
     APP,
@@ -74,7 +75,7 @@ class Background(threading.Thread):
         now = time.time()
         self.next = {"protondb": now + 90, "wish": now + 150, "sizes": now + 240, "hltb": now + 400, "news": now + 600,
                      "nongames": now + 60, "drop": now + 20, "features": now + 700, "recap": now + 300,
-                     "art": now + 45}
+                     "art": now + 45, "backup": now + 900, "restore": now + 120}
 
     def heal_art(self):
         heal_missing_art(self.db)       # the art fetcher checks for work every minute
@@ -88,7 +89,9 @@ class Background(threading.Thread):
                                    ("news", 12 * 3600, self.news), ("nongames", 1800, lambda: hide_non_games(self.db)),
                                    ("drop", 30, lambda: self.drop and self.drop.tick()), ("features", 3 * 3600, self.features),
                                    ("recap", 3600, lambda: weekly_recap(self.db)),
-                                   ("art", 1800, self.heal_art)):
+                                   ("art", 1800, self.heal_art),
+                                   ("backup", 6 * 3600, lambda: auto_backup(self.db)),
+                                   ("restore", 900, lambda: apply_pending(self.db))):
                 if now >= self.next[job]:
                     if job in ("protondb", "wish", "sizes", "hltb", "news", "features") and battery_saver_on() and on_battery():
                         self.next[job] = now + 600          # unplugged: try again in 10 minutes

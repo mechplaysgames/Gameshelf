@@ -13,7 +13,18 @@ import urllib.request
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from gs_util import (CACHE_DIR, clean_rom_title, HOME, http_get, load_config, PLATFORMS, similar, update_config, warn)
+from gs_util import (
+    CACHE_DIR,
+    clean_rom_title,
+    github,
+    HOME,
+    http_get,
+    load_config,
+    PLATFORMS,
+    similar,
+    update_config,
+    warn,
+)
 from gs_db import (set_extra)
 from gs_sources import (_jload, find_launch_candidates, heroic_roots)
 
@@ -34,7 +45,7 @@ def guess_repo(folder_name: str) -> str | None:
 
 
 def gh_api(path: str):
-    return http_get(f"https://api.github.com/{path}", timeout=20, headers={"Accept": "application/vnd.github+json"})
+    return github(path)
 
 
 def pick_asset(assets: list[dict], current_file: str) -> dict | None:

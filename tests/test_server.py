@@ -166,6 +166,19 @@ class Server(unittest.TestCase):
         r2 = urllib.request.urlopen(same, timeout=10)                   # changed: the new list comes back
         self.assertNotEqual(r2.headers.get("ETag"), tag)
 
+    def test_backup_download_and_restore(self):
+        r = urllib.request.urlopen(urllib.request.Request(self.base + "/api/backup", headers={"X-Token": self.token}), timeout=20)
+        self.assertIn("attachment", r.headers.get("Content-Disposition"))
+        data = r.read()
+        self.assertEqual(data[:2], b"PK")
+        res = json.loads(urllib.request.urlopen(urllib.request.Request(
+            self.base + "/api/restore", data=data, headers={"X-Token": self.token}), timeout=20).read())
+        self.assertIn("games", res)
+        with self.assertRaises(urllib.error.HTTPError) as e:
+            urllib.request.urlopen(urllib.request.Request(self.base + "/api/restore", data=b"nope",
+                                                          headers={"X-Token": self.token}), timeout=10)
+        self.assertEqual(e.exception.code, 400)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -218,6 +218,72 @@ def http_get(url: str, timeout=15, raw=False, headers=None):
     return data if raw else json.loads(data)
 
 
+
+# ---------- GitHub (60 requests an hour without an account, shared by everything on this PC) ----------
+_GH = {"lock": threading.Lock(), "cache": None, "until": 0.0}
+GH_CACHE = DATA_DIR / "github_cache.json"
+
+
+def _gh_cache() -> dict:
+    if _GH["cache"] is None:
+        try:
+            _GH["cache"] = json.loads(GH_CACHE.read_text())
+        except (OSError, ValueError):
+            _GH["cache"] = {}
+    return _GH["cache"]
+
+
+def github(path: str, timeout: int = 20):
+    """GitHub's API, politely: answers are remembered and re-asked with "changed since?" (those don't count
+    against the hourly limit), and once the limit is used up nothing is asked again until it resets."""
+    url = path if path.startswith("http") else f"https://api.github.com/{path.lstrip('/')}"
+    with _GH["lock"]:
+        cached = _gh_cache().get(url)
+    if time.time() < _GH["until"]:
+        if cached:
+            return cached["body"]
+        raise RuntimeError("GitHub's hourly limit is used up - trying again at " + time.strftime("%H:%M", time.localtime(_GH["until"])))
+    hdr = {"User-Agent": UA, "Accept": "application/vnd.github+json"}
+    tok = load_config().get("github_token")
+    if tok:
+        hdr["Authorization"] = f"Bearer {tok}"
+    if cached and cached.get("etag"):
+        hdr["If-None-Match"] = cached["etag"]
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, headers=hdr), timeout=timeout) as r:
+            body = json.loads(r.read())
+            etag = r.headers.get("ETag")
+    except urllib.error.HTTPError as e:
+        if e.code == 304 and cached:
+            return cached["body"]
+        if e.code in (403, 429) and (e.headers.get("X-RateLimit-Remaining") == "0" or e.headers.get("Retry-After")
+                                     or "rate limit" in str(e.reason).lower()):
+            reset = e.headers.get("X-RateLimit-Reset")
+            wait_until = float(reset) if reset and reset.isdigit() else time.time() + int(e.headers.get("Retry-After") or 900)
+            _GH["until"] = max(_GH["until"], min(wait_until, time.time() + 3600) + 5)
+            warn("github-limit", "GitHub's hourly limit is used up; Gameshelf waits until",
+                 time.strftime("%H:%M", time.localtime(_GH["until"])), "before asking again")
+            if cached:
+                return cached["body"]
+            raise RuntimeError("GitHub's hourly limit is used up - trying again at "
+                               + time.strftime("%H:%M", time.localtime(_GH["until"]))) from None
+        raise
+    if etag:
+        with _GH["lock"]:
+            c = _gh_cache()
+            c[url] = {"etag": etag, "body": body, "t": int(time.time())}
+            if len(c) > 400:     # keep the newest
+                for k in sorted(c, key=lambda k: c[k].get("t", 0))[:len(c) - 400]:
+                    del c[k]
+            try:
+                DATA_DIR.mkdir(parents=True, exist_ok=True)
+                tmp = GH_CACHE.with_suffix(".tmp")
+                tmp.write_text(json.dumps(c))
+                tmp.replace(GH_CACHE)
+            except OSError:
+                pass
+    return body
+
 def which_any(*names):
     for n in names:
         p = shutil.which(n) or (str(HOME / ".local/bin" / n) if (HOME / ".local/bin" / n).exists() else None)

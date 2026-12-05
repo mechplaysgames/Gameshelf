@@ -16,6 +16,7 @@ from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from gs_backup import (make_backup, restore_backup)
 from gs_metadata import (heal_missing_art)
 from gs_util import (
     ACTIVE_PROFILE,
@@ -189,6 +190,10 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
                 if not ov:
                     return self.send(404, {"error": "not found"})
                 return self.send(200, ov[0])
+            if u.path == "/api/backup":
+                name = time.strftime("gameshelf-%Y-%m-%d.gsbackup")
+                return self.send(200, make_backup(db), "application/zip",
+                                 {"Content-Disposition": f'attachment; filename="{name}"'})
             if u.path == "/api/debug":
                 return self.send(200, {"text": debug_info(db, q.get("id"), launcher)})
             if u.path == "/api/screens":
@@ -247,6 +252,13 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
                 return self.send(403, {"error": "forbidden"})
             n = int(self.headers.get("Content-Length") or 0)
             path = urllib.parse.urlparse(self.path).path
+            if path == "/api/restore":           # a backup file: raw bytes
+                if n > 500_000_000:
+                    return self.send(400, {"error": "That file is too big to be a Gameshelf backup"})
+                try:
+                    return self.send(200, restore_backup(db, self.rfile.read(n)))
+                except Exception as e:  # noqa: BLE001
+                    return self.fail(path, e)
             if path == "/api/bios/add":          # a dropped file: raw bytes, name in a header
                 if n > 600_000_000:
                     return self.send(400, {"error": "That file is too big for a BIOS or firmware file"})

@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING
 from gs_util import (
     DATA_DIR,
     edition,
+    github,
     HERE,
     HOME,
     http_get,
@@ -239,16 +240,16 @@ class Updater(threading.Thread):
 
     def latest(self, repo: str) -> tuple[str, str] | None:
         """(version, zip url) of the newest release or version tag."""
-        api = f"https://api.github.com/repos/{repo}"
-        hdr = {"Accept": "application/vnd.github+json"}
         rel = None
         try:
-            rel = http_get(f"{api}/releases/latest", headers=hdr)
+            rel = github(f"repos/{repo}/releases/latest")
         except urllib.error.HTTPError as e:
             if e.code != 404:
                 raise
-        tags = [t["name"] for t in http_get(f"{api}/tags?per_page=100", headers=hdr) if re.match(r"^v?\d+\.\d+", t["name"])]
-        best = max(tags, key=vtuple) if tags else None
+        best = None
+        if not rel:      # no releases: fall back to version tags (one more request, only then)
+            tags = [t["name"] for t in github(f"repos/{repo}/tags?per_page=100") if re.match(r"^v?\d+\.\d+", t["name"])]
+            best = max(tags, key=vtuple) if tags else None
         if rel and (not best or vtuple(rel["tag_name"]) >= vtuple(best)):
             want = "gameshelf-steamdeck.zip" if edition() == "deck" else "gameshelf.zip"
             assets = rel.get("assets", [])
