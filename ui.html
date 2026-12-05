@@ -196,7 +196,10 @@ function inView(g){const v=S.view;
   if(v.kind==="uninstalled")return!g.installed; return true}
 function sorted(list){const s=S.sort;return list.sort(s==="name"?(a,b)=>a.title.localeCompare(b.title):s==="added"?(a,b)=>(b.added_at||0)-(a.added_at||0):
   s==="playtime"?(a,b)=>(b.playtime||0)-(a.playtime||0)||a.title.localeCompare(b.title):s==="year"?(a,b)=>(b.year||0)-(a.year||0)||a.title.localeCompare(b.title):s==="rating"?(a,b)=>(b.rating||0)-(a.rating||0)||(b.playtime||0)-(a.playtime||0):(a,b)=>(b.last_played||0)-(a.last_played||0)||a.title.localeCompare(b.title))}
-function visible(){S._qp=qparse(S.q);qchips();return sorted(S.games.filter(g=>inView(g)&&qmatch(g)))}
+function visible(){S._qp=qparse(S.q);let list=S.games.filter(g=>inView(g)&&qmatch(g));S._qtext=false;
+  if(!list.length&&S._qp.filters.length){const alt=qparse(S.q,true);const save=S._qp;S._qp=alt;const l2=S.games.filter(g=>inView(g)&&qmatch(g));
+    if(l2.length){list=l2;S._qtext=true}else S._qp=save}   // e.g. "phantasy star online": a title, not "online co-op"
+  qchips();return sorted(list)}
 
 /* ---------- sidebar ---------- */
 function renderSide(){const live=S.games.filter(g=>!g.hidden&&(g.installed||S.showOff));
@@ -661,16 +664,17 @@ const fmtm=m=>m<60?Math.round(m)+" min":(m/60).toFixed(m<600?1:0).replace(/\.0$/
 /* ---------- 1.10: search words, backlog planner, health check, share page ---------- */
 const QPLAT={ps1:"PlayStation",psx:"PlayStation",ps2:"PlayStation 2",ps3:"PlayStation 3",psp:"PSP",n64:"Nintendo 64",gc:"GameCube",gamecube:"GameCube",wii:"Wii",switch:"Nintendo Switch",switch2:"Switch 2",gba:"Game Boy Advance",gbc:"Game Boy Color",gb:"Game Boy",ds:"Nintendo DS",nds:"Nintendo DS","3ds":"Nintendo 3DS",snes:"Super Nintendo",nes:"NES",genesis:"Genesis",megadrive:"Genesis",dreamcast:"Dreamcast",dc:"Dreamcast",xbox:"Xbox",x360:"Xbox 360",xbox360:"Xbox 360",pc:"PC"};
 const QGENRE={rpg:"rpg|role",jrpg:"rpg|role",shooter:"shoot",fps:"shoot",platformer:"platform",horror:"horror",racing:"racing",fighting:"fight",puzzle:"puzzle",strategy:"strategy",sports:"sport",sim:"simulation",simulation:"simulation",action:"action",adventure:"adventure",indie:"indie",stealth:"stealth",survival:"survival",open:"open world",roguelike:"rogue",metroidvania:"metroidvania"};
-function qparse(q){const words=[],filters=[];const toks=(q||"").match(/"[^"]*"|\S+/g)||[];const hl=g=>g.hltb_main||0;
+function qparse(q,textOnly){const words=[],filters=[];const toks=(q||"").match(/"[^"]*"|\S+/g)||[];const hl=g=>g.hltb_main||0;
   for(const raw of toks){const t=raw.toLowerCase();let f=null;
     if(/^".*"$/.test(raw)){words.push(t.slice(1,-1));continue}
+    if(textOnly){words.push(t);continue}
     if(QPLAT[t])f=[QPLAT[t],g=>g.platform===QPLAT[t]];
     else if(["steam","epic","gog","amazon","lutris","heroic"].includes(t))f=[t[0].toUpperCase()+t.slice(1),g=>(g.store||"").toLowerCase().includes(t)||(t==="heroic"&&g.source==="heroic")];
     else if(["emulated","rom","roms","retro"].includes(t))f=["Emulated",g=>g.source==="rom"];
     else if(["recomp","recomps","port","ports"].includes(t))f=["PC ports",g=>/\(PC Port\)|recomp|port/i.test(g.title)||g.store==="Recomp Library"];
     else if(["playing","backlog","beaten","dropped"].includes(t))f=[t[0].toUpperCase()+t.slice(1),g=>g.status===t];
     else if(["finished","completed","done"].includes(t))f=["Beaten",g=>g.status==="beaten"];
-    else if(["unplayed","new","untouched"].includes(t))f=["Never played",g=>g.installed&&!g.playtime&&!g.last_played];
+    else if(["unplayed","untouched","neverplayed"].includes(t))f=["Never played",g=>g.installed&&!g.playtime&&!g.last_played];
     else if(t==="played")f=["Played",g=>g.playtime>0];
     else if(t==="installed")f=["Installed",g=>g.installed];
     else if(["uninstalled","notinstalled"].includes(t))f=["Not installed",g=>!g.installed];
@@ -691,7 +695,7 @@ function qparse(q){const words=[],filters=[];const toks=(q||"").match(/"[^"]*"|\
     else if(["platinum","gold","silver","bronze","borked"].includes(t))f=["ProtonDB "+t,g=>g.protondb===t];
     if(f)filters.push({tok:raw,label:f[0],fn:f[1]});else words.push(t)}
   return{words,filters}}
-function qchips(){const box=$("#qchips");if(!box)return;const{filters,words}=qparse(S.q);
+function qchips(){const box=$("#qchips");if(!box)return;if(S._qtext){box.innerHTML='<span class="csub">Searching titles</span>';return}const{filters,words}=qparse(S.q);
   box.innerHTML=filters.length?filters.map(f=>`<span class="chip on" style="cursor:pointer" title="Remove" onclick="qdrop(${jsq(f.tok)})">${esc(f.label)} ✕</span>`).join("")+(words.length?`<span class="csub">+ “${esc(words.join(" "))}”</span>`:""):""}
 function qdrop(tok){S.q=(S.q.match(/"[^"]*"|\S+/g)||[]).filter(x=>x!==tok).join(" ");$("#q").value=S.q;renderGrid()}
 function qmatch(g){const{words,filters}=S._qp||qparse(S.q);const hay=(g.title+" "+(g.store||"")+" "+(g.platform||"")).toLowerCase();return filters.every(f=>f.fn(g))&&words.every(w=>hay.includes(w))}
@@ -795,5 +799,5 @@ $("#sort").value=S.sort;$("#sort").onchange=e=>{S.sort=e.target.value;localStora
 const sz=localStorage.getItem("gs_size");if(sz){$("#size").value=sz;document.documentElement.style.setProperty("--card",sz+"px")}
 $("#size").oninput=e=>{document.documentElement.style.setProperty("--card",e.target.value+"px");localStorage.setItem("gs_size",e.target.value)};
 if(new URLSearchParams(location.search).get("couch"))document.body.classList.add("couch");
-load().then(()=>{api("/api/settings").then(x=>S.settings=x);api("/api/update/auto",{}).catch(()=>{});poll();api("/api/wishlist").then(w=>{S.wishN=w.length;renderSide()}).catch(()=>{});loadProfiles();if(document.body.classList.contains("couch"))setTimeout(()=>focusCard(0),300)});setInterval(poll,3000);
+load().then(()=>{api("/api/settings").then(x=>S.settings=x);api("/api/update/auto",{}).catch(()=>{});poll();document.addEventListener("visibilitychange",()=>{if(!document.hidden)api("/api/update/auto",{}).catch(()=>{})});api("/api/wishlist").then(w=>{S.wishN=w.length;renderSide()}).catch(()=>{});loadProfiles();if(document.body.classList.contains("couch"))setTimeout(()=>focusCard(0),300)});setInterval(poll,3000);
 </script></body></html>

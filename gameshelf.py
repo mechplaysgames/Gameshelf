@@ -36,7 +36,7 @@ from datetime import date as _date, datetime, timedelta as _td
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-VERSION = "1.10.0"
+VERSION = "1.10.1"
 UPDATE_REPO = "mechplaysgames/Gameshelf"
 APP = "Gameshelf"
 HOME = Path.home()
@@ -3152,7 +3152,14 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
                             raise RuntimeError(f"Couldn't load that {kind} image")
                         upd[kind] = os.path.expanduser(p); locked.add(kind)
                 if b.get("launch_file"):
-                    upd["launch"] = json.dumps({"type": "file", "file": os.path.expanduser(b["launch_file"])}); locked.add("launch")
+                    nf = os.path.expanduser(b["launch_file"])
+                    curL = json.loads(g.get("launch") or "{}")
+                    if curL.get("type") == "rom":      # keep emulated games in their emulator
+                        upd["launch"] = json.dumps({"type": "rom", "platform": curL.get("platform"), "file": nf})
+                        upd["path"] = nf
+                    else:
+                        upd["launch"] = json.dumps({"type": "file", "file": nf})
+                    locked.add("launch")
                 if "launch_command" in b and b["launch_command"]:
                     upd["launch"] = json.dumps({"type": "command", "command": b["launch_command"]}); locked.add("launch")
                 for k in ("args", "prefix", "proton"):
@@ -5444,7 +5451,7 @@ const counts={};D.games.forEach(g=>counts[g.p]=(counts[g.p]||0)+1);
 function chips(){$("#chips").innerHTML=[["","All"],...Object.entries(counts).sort((a,b)=>b[1]-a[1]).map(([p,n])=>[p,`${p} · ${n}`])].map(([p,l])=>`<span class="chip ${(plat||"")===p?"on":""}" data-p="${esc(p)}">${esc(l)}</span>`).join("");
   document.querySelectorAll(".chip").forEach(c=>c.onclick=()=>{plat=c.dataset.p||null;chips();draw()})}
 function draw(){const q=$("#q").value.trim().toLowerCase();const list=D.games.filter(g=>(!plat||g.p===plat)&&(!q||g.t.toLowerCase().includes(q)));
-  $("#g").innerHTML=list.map(g=>`<div class="card"><div class="poster">${g.c?`<img loading="lazy" src="${esc(g.c)}" alt="" onerror="this.outerHTML='<div class=ph>'+this.dataset.t+'</div>'" data-t="${esc(g.t)}">`:`<div class="ph">${esc(g.t)}</div>`}${g.f?'<span class="fav">★</span>':""}</div>
+  $("#g").innerHTML=list.map(g=>`<div class="card"><div class="poster">${g.c?`<img loading="lazy" src="${esc(g.c)}" alt="" onerror="const d=document.createElement('div');d.className='ph';d.textContent=this.dataset.t;this.replaceWith(d)" data-t="${esc(g.t)}">`:`<div class="ph">${esc(g.t)}</div>`}${g.f?'<span class="fav">★</span>':""}</div>
    <div class="name" title="${esc(g.t)}">${esc(g.t)}</div><div class="sub"><span>${esc(g.p)}${g.y?" · "+g.y:""}</span><span>${g.r?`<span class="stars">${"★".repeat(g.r)}</span>`:g.h?g.h+" h":""}</span></div></div>`).join("")||'<div class="empty">No games match.</div>'}
 $("#q").oninput=draw;chips();draw();$("#ft").textContent=`Made with Gameshelf · ${new Date(D.made+"T12:00").toLocaleDateString(undefined,{year:"numeric",month:"long",day:"numeric"})}`;
 </script></body></html>"""
