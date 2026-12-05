@@ -53,6 +53,27 @@ class Scan(unittest.TestCase):
         self.assertNotIn("unins000.exe", names)
 
 
+class SteamOwned(unittest.TestCase):
+    def test_missing_steam_info_is_rebuilt_during_the_scan(self):
+        # regression (Dec 5): something emptied ~/.cache, the Steam info file went with it, and every owned but
+        # not-installed Steam game vanished until Gameshelf restarted
+        from gs_sources import import_steam
+        lc = _env.HOME / ".local/share/Steam/appcache/librarycache"
+        for a in range(1000, 1030):
+            _env.write(lc / str(a) / "library_600x900.jpg", b"\xff\xd8")
+        store = {}
+
+        def fill(appids):
+            store.update({a: {"ok": True, "type": 0, "name": f"Game {a}"} for a in appids})
+            return len(appids)
+        with mock.patch("gs_sources.steam_store_cache", side_effect=lambda: dict(store)), \
+             mock.patch("gs_sources.fill_steam_store_cache", side_effect=fill) as f:
+            titles = {g["title"] for g in import_steam()}
+        f.assert_called_once()
+        self.assertIn("Game 1000", titles)
+        self.assertEqual(len([t for t in titles if t.startswith("Game ")]), 30)
+
+
 class Lutris(unittest.TestCase):
     def test_uses_the_games_own_file(self):
         # regression (1.8.2): every PS2 game in a shared folder counted as "Jak II"

@@ -32,6 +32,7 @@ from gs_util import (
     update_config,
 )
 from gs_steam import (
+    fill_steam_store_cache,
     owned_steam_appids,
     steam_art,
     steam_playtimes,
@@ -93,7 +94,12 @@ def import_steam() -> list[dict]:
                                playtime=pt, last_played=lp, extra=json.dumps({"header": art.get("header")})))
         # games you own but haven't installed
         store = steam_store_cache()
-        for appid in sorted(owned_steam_appids() - seen):
+        owned = owned_steam_appids() - seen
+        unknown = [a for a in owned if a not in store]
+        if len(unknown) > 20:      # the info file is new or was deleted: look the games up now, not just at start-up
+            fill_steam_store_cache(unknown)
+            store = steam_store_cache()
+        for appid in sorted(owned):
             info = store.get(appid)
             if info and info.get("ok"):
                 if info.get("type") != 0 or not info.get("name"):

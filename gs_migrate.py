@@ -8,14 +8,15 @@ Anything you set by hand (a "locked" field) is always left alone.
 from __future__ import annotations
 
 import json
+import shutil
 from typing import TYPE_CHECKING
 
-from gs_util import (report)
 from gs_db import set_extra
 from gs_launch import vtuple
 from gs_playtime import PlaytimeWatcher
 from gs_sources import import_lutris
-from gs_util import is_port, log
+from gs_steam import STEAM_STORE_CACHE
+from gs_util import ART_DIR, CACHE_DIR, is_port, log, report
 
 if TYPE_CHECKING:
     from gs_db import DB
@@ -147,6 +148,25 @@ def reset_shared_folder_playtime(db: DB):
             log("reset play time for", g["title"], "to", t.get("playtime", 0), "min")
 
 
+def move_art_out_of_cache(db: DB):
+    """1.12.6: covers and Steam info moved from ~/.cache (which cleanup tools empty) to ~/.local/share/gameshelf."""
+    old_img, new_img = CACHE_DIR / "img", ART_DIR
+    if old_img.is_dir():
+        new_img.mkdir(parents=True, exist_ok=True)
+        for f in old_img.iterdir():
+            if f.is_file() and not (new_img / f.name).exists():
+                shutil.move(str(f), new_img / f.name)
+        shutil.rmtree(old_img, ignore_errors=True)
+    old_store = CACHE_DIR / "steam_store.json"
+    if old_store.exists() and not STEAM_STORE_CACHE.exists():
+        shutil.move(str(old_store), STEAM_STORE_CACHE)
+    a, b = str(old_img) + "/", str(new_img) + "/"
+    with db.lock:
+        for col in ("cover", "hero", "logo", "extra"):
+            db.c.execute(f"UPDATE games SET {col}=replace({col}, ?, ?) WHERE instr({col}, ?) > 0", (a, b, a))  # noqa: S608
+        db.c.commit()
+
+
 # (version, step) — oldest first. A step runs when you update from a version older than its own.
 STEPS = [
     ((1, 2, 2), redo_automatic_matches),
@@ -159,6 +179,7 @@ STEPS = [
     ((1, 8, 1), rename_recomps),
     ((1, 8, 2), reset_shared_folder_playtime),
     ((1, 9, 1), rename_recomps),
+    ((1, 12, 6), move_art_out_of_cache),
 ]
 
 

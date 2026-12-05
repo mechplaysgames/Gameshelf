@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING
 
 from gs_util import (
     alt_titles,
+    ART_DIR,
     CACHE_DIR,
     clean_rom_title,
     http_get,
@@ -81,7 +82,7 @@ class Metadata(threading.Thread):
             return None
         if not url.startswith("http"):
             return url if Path(url).exists() else None
-        d = CACHE_DIR / "img"
+        d = ART_DIR
         d.mkdir(parents=True, exist_ok=True)
         ext = ".png" if url.lower().split("?")[0].endswith(".png") else ".jpg"
         # readable name + a short hash, so two games with long, similar paths can't share (overwrite) a file

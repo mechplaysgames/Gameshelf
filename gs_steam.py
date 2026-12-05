@@ -13,7 +13,7 @@ import urllib.request
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from gs_util import (CACHE_DIR, HERE, HOME, http_get, load_config, parse_vdf_text, report, warn)
+from gs_util import (DATA_DIR, HERE, HOME, http_get, load_config, parse_vdf_text, report, warn)
 
 if TYPE_CHECKING:
     from gs_db import DB
@@ -76,7 +76,7 @@ def steam_playtimes(root: Path) -> dict[str, tuple[int, int]]:
     return out
 
 
-STEAM_STORE_CACHE = CACHE_DIR / "steam_store.json"
+STEAM_STORE_CACHE = DATA_DIR / "steam_store.json"     # names/types of the games you own (not in ~/.cache: see ART_DIR)
 
 
 def steam_store_cache() -> dict:

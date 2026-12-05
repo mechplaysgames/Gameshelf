@@ -40,7 +40,7 @@ class Migrations(unittest.TestCase):
 
     def test_only_newer_steps_run(self):
         ran = migrate(self.db, "1.8.1", "1.12.1")
-        self.assertEqual(ran, ["reset_shared_folder_playtime", "rename_recomps"])
+        self.assertEqual(ran, ["reset_shared_folder_playtime", "rename_recomps", "move_art_out_of_cache"])
 
     def test_repeated_step_runs_once(self):
         ran = migrate(self.db, "1.0.0", "1.12.1")
@@ -105,6 +105,20 @@ class Migrations(unittest.TestCase):
         gid = self.add(**game("steam:1", source="steam", meta="notfound"))
         migrate(self.db, "1.12.0", "1.12.1")
         self.assertEqual(self.db.get(gid)["meta"], "pending")
+
+    def test_art_moves_out_of_the_cache_folder(self):
+        from gs_util import ART_DIR, CACHE_DIR
+        old = _env.write(CACHE_DIR / "img" / "x_cover.jpg", b"\xff\xd8art")
+        hdr = _env.write(CACHE_DIR / "img" / "x_header.jpg", b"\xff\xd8hdr")
+        gid = self.add(**game("folder:/g/X", cover=str(old), extra=json.dumps({"header": str(hdr)})))
+        keep = self.add(**game("steam:1", source="steam", cover="/home/me/.local/share/Steam/appcache/librarycache/1/a.jpg"))
+        migrate(self.db, "1.12.5", "1.12.6")
+        g = self.db.get(gid)
+        self.assertEqual(g["cover"], str(ART_DIR / "x_cover.jpg"))
+        self.assertEqual(json.loads(g["extra"])["header"], str(ART_DIR / "x_header.jpg"))
+        self.assertEqual((ART_DIR / "x_cover.jpg").read_bytes(), b"\xff\xd8art")
+        self.assertFalse((CACHE_DIR / "img").exists())
+        self.assertTrue(self.db.get(keep)["cover"].startswith("/home/me/.local/share/Steam"))   # Steam's own art stays
 
 
 if __name__ == "__main__":
