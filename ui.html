@@ -140,7 +140,7 @@ body.kids .kidshide{display:none!important}
 <div class="app">
   <div class="top">
     <div class="brand"><i></i>Gameshelf</div>
-    <div class="search"><input id="q" placeholder="Search your games…  ( / )" autocomplete="off"></div>
+    <div class="search"><input id="q" placeholder="Search — try “ps2 coop short” or “unplayed rpg”  ( / )" autocomplete="off" title="Words like ps2, steam, coop, short, long, unplayed, backlog, rpg, 90s, 4★ or gold filter your games; anything else searches titles. Put words in quotes to search them as text."></div>
     <select class="btn" id="sort" title="Sort">
       <option value="recent">Recently played</option><option value="name">A → Z</option>
       <option value="added">Recently added</option><option value="playtime">Most played</option><option value="year">Release date</option><option value="rating">Your rating</option>
@@ -158,7 +158,7 @@ body.kids .kidshide{display:none!important}
   <aside class="side" id="side"></aside>
   <main class="main" id="main">
     <div class="couchnav" id="couchnav"></div>
-    <div class="bar"><h2 id="vtitle">All games</h2><span class="count" id="vcount"></span></div>
+    <div class="bar"><h2 id="vtitle">All games</h2><span class="count" id="vcount"></span><span id="qchips" class="row" style="gap:6px;flex-wrap:wrap;margin-left:10px"></span></div>
     <div class="grid" id="grid"></div>
   </main>
 </div>
@@ -196,7 +196,7 @@ function inView(g){const v=S.view;
   if(v.kind==="uninstalled")return!g.installed; return true}
 function sorted(list){const s=S.sort;return list.sort(s==="name"?(a,b)=>a.title.localeCompare(b.title):s==="added"?(a,b)=>(b.added_at||0)-(a.added_at||0):
   s==="playtime"?(a,b)=>(b.playtime||0)-(a.playtime||0)||a.title.localeCompare(b.title):s==="year"?(a,b)=>(b.year||0)-(a.year||0)||a.title.localeCompare(b.title):s==="rating"?(a,b)=>(b.rating||0)-(a.rating||0)||(b.playtime||0)-(a.playtime||0):(a,b)=>(b.last_played||0)-(a.last_played||0)||a.title.localeCompare(b.title))}
-function visible(){const q=S.q.trim().toLowerCase();return sorted(S.games.filter(g=>inView(g)&&(!q||g.title.toLowerCase().includes(q)||(g.store||"").toLowerCase().includes(q)||(g.platform||"").toLowerCase().includes(q))))}
+function visible(){S._qp=qparse(S.q);qchips();return sorted(S.games.filter(g=>inView(g)&&qmatch(g)))}
 
 /* ---------- sidebar ---------- */
 function renderSide(){const live=S.games.filter(g=>!g.hidden&&(g.installed||S.showOff));
@@ -204,7 +204,7 @@ function renderSide(){const live=S.games.filter(g=>!g.hidden&&(g.installed||S.sh
   const nav=(kind,val,label,n)=>`<div class="nav ${S.view.kind===kind&&S.view.val===val?"on":""}" onclick="setView(${esc(JSON.stringify({kind,val,label}))})"><span>${esc(label)}</span><small>${n}</small></div>`;
   const off=S.games.filter(g=>!g.installed&&!g.hidden).length, hid=S.games.filter(g=>g.hidden).length;
   $("#side").innerHTML=`<h4>Library</h4>${nav("all",undefined,"All games",cnt(g=>g.primary))}${nav("fav",undefined,"★ Favorites",cnt(g=>g.primary&&g.favorite))}${nav("recent",undefined,"Recently played",cnt(g=>g.primary&&g.last_played))}
-   <h4>Insights</h4>${nav("page","stats","📊 Play stats","")}${nav("page","storage","💾 Storage","")}${nav("page","wish","🛒 Wishlist",S.wishN||"")}${nav("page","recomps","🧩 Recomp finder","")}${nav("page","dups","🧬 Duplicates","")}
+   <h4>Insights</h4>${nav("page","stats","📊 Play stats","")}${nav("page","storage","💾 Storage","")}${nav("page","wish","🛒 Wishlist",S.wishN||"")}${nav("page","recomps","🧩 Recomp finder","")}${nav("page","dups","🧬 Duplicates","")}${nav("page","plan","📋 Backlog planner","")}${nav("page","health","🩺 Health check","")}<div class="nav" onclick="openShare()"><span>🔗 Share my collection</span><small></small></div>
    ${STATUSES.map(([k,l])=>cnt(g=>g.primary&&g.status===k)?nav("status",k,l,cnt(g=>g.primary&&g.status===k)):"").join("")}
    ${(()=>{const m={};live.forEach(g=>(g.collections||[]).forEach(c=>m[c]=(m[c]||0)+1));const e=Object.entries(m).sort();return e.length?`<h4>Collections</h4>${e.map(([k,n])=>nav("coll",k,k,n)).join("")}`:""})()}
    <h4>Shelves</h4>${(()=>{const d=86400,n=Date.now()/1000;return[["new","✦ Recently added",g=>n-(g.added_at||0)<30*d&&(g.added_at||0)>((S.settings&&S.settings.library_created)||0)],["never","◌ Never played",g=>g.installed&&!g.last_played&&!g.playtime],["old","↺ Haven't played in a while",g=>g.last_played&&n-g.last_played>90*d],["news","📰 What's new",g=>g.news_date&&n-g.news_date<14*d],["coop","👥 Couch co-op",g=>(g.features||[]).includes("local_coop")],["versus","🆚 Couch versus",g=>(g.features||[]).includes("local_pvp")],["online","🌐 Online co-op",g=>(g.features||[]).includes("online_coop")]].map(([k,l,f])=>{const c=cnt(g=>g.primary&&f(g));return c?nav("shelf",k,l,c):""}).join("")})()}
@@ -246,6 +246,7 @@ async function openGame(id){const g=await api("/api/game?id="+encodeURIComponent
      <button class="btn" onclick="flag('favorite',${g.favorite?0:1})">${g.favorite?"★ Favorited":"☆ Favorite"}</button>
      <button class="btn" onclick="openEdit()">✎ Edit</button>
      <button class="btn" onclick="openCovers()">🖼 Change cover</button>
+     <button class="btn" onclick="planAdd(${jsq(g.id)})">📋 Add to plan</button>
      <button class="btn" onclick="refreshMeta()">↻ Refresh info</button>
      ${g.installed?`<button class="btn" onclick="troubleshoot()">🩺 Troubleshoot</button>`:""}
      <button class="btn ghost kidshide" onclick="${g.source==="manual"?"removeGame()":`flag('hidden',${g.hidden?0:1})`}">${g.source==="manual"?"Remove":g.hidden?"Unhide":"Hide"}</button></div>
@@ -341,7 +342,8 @@ async function openEdit(){if(!S.protons)S.protons=await api("/api/protons").catc
   <div class="row"><label class="f" style="flex:1"><span>Developer</span><input class="in" id="e_dev" value="${esc(g.developer||"")}"></label><label class="f" style="flex:1"><span>Released</span><input class="in" id="e_rel" value="${esc(g.release||"")}"></label></div>
   <label class="f"><span>Genres</span><input class="in" id="e_gen" value="${esc(g.genres||"")}"></label>
   <div class="grid2" style="margin-top:6px">${Object.entries(FEAT).map(([k,l])=>`<label class="toggle" style="padding:3px 0"><input type="checkbox" class="e_feat" value="${k}" ${(g.features||[]).includes(k)?"checked":""}> ${l}</label>`).join("")}
-   <label class="toggle" style="padding:3px 0"><input type="checkbox" id="e_kidshide" ${g.mature?"checked":""}> 🔒 Hide from kids profiles</label></div></div>
+   <label class="toggle" style="padding:3px 0"><input type="checkbox" id="e_kidshide" ${g.mature?"checked":""}> 🔒 Hide from kids profiles</label>
+   <label class="toggle" style="padding:3px 0"><input type="checkbox" id="e_sharehide" ${g.share_hide?"checked":""}> 🔗 Leave out of my shared page</label></div></div>
  <div class="etab" style="display:none">
   <label class="f"><span>Cover (tall poster)</span><div class="row"><input class="in" id="e_cover" placeholder="Paste an image link or browse for a file"><button class="btn" onclick="pick('image','#e_cover')">Browse…</button></div></label>
   <label class="f"><span>Background (wide)</span><div class="row"><input class="in" id="e_hero" placeholder="Image link or file"><button class="btn" onclick="pick('image','#e_hero')">Browse…</button></div></label>
@@ -373,7 +375,7 @@ async function saveEdit(){const g=S.cur,v=id=>{const e=$(id);return e?e.value.tr
  if(v("#e_cmd"))b.launch_command=v("#e_cmd");b.args=v("#e_args")||"";if($("#e_prefix"))b.prefix=v("#e_prefix");if($("#e_proton"))b.proton=$("#e_proton").value;
  const perf=readPerf(),repo=$("#e_repo")?$("#e_repo").value.trim():undefined;if(perf||repo!==undefined){try{await api("/api/game/meta",{id:g.id,...(perf?{perf}:{}),...(repo!==undefined?{gh_repo:repo}:{})})}catch(e){}}
  const fm={};document.querySelectorAll(".e_feat").forEach(x=>{if(x.checked!==(g.features||[]).includes(x.value))fm[x.value]=x.checked});
- const kh=$("#e_kidshide")?$("#e_kidshide").checked:g.mature,mx={};if(Object.keys(fm).length)mx.features_manual={...(g.features_manual||{}),...fm};if(kh!==!!g.mature){mx.kids_hidden=kh;mx.kids_ok=!kh}
+ const kh=$("#e_kidshide")?$("#e_kidshide").checked:g.mature,mx={};if($("#e_sharehide")&&$("#e_sharehide").checked!==!!g.share_hide)mx.share_hide=$("#e_sharehide").checked;if(Object.keys(fm).length)mx.features_manual={...(g.features_manual||{}),...fm};if(kh!==!!g.mature){mx.kids_hidden=kh;mx.kids_ok=!kh}
  if(Object.keys(mx).length){try{await api("/api/game/meta",{id:g.id,...mx})}catch(e){}}
  try{await api("/api/game/update",b);closeModal();toast("Saved");await load();openGame(g.id)}catch(e){toast(e.message,1)}}
 
@@ -450,8 +452,8 @@ const money=x=>x==null?"—":"$"+(+x).toFixed(2);
 const PDB={platinum:"Platinum",gold:"Gold",silver:"Silver",bronze:"Bronze",borked:"Borked",native:"Native",pending:"Pending"};
 async function renderPage(force){const v=S.view.val;if(!force&&S._page===v&&!(v==="storage"&&S._stBusy))return;S._page=v;$("#vcount").textContent="";
   if(force!==2&&!$("#grid .page"))$("#grid").innerHTML='<div class="page"><p class="hint" style="margin:20px 0">Loading…</p></div>';
-  try{const html=await(v==="stats"?pageStats():v==="storage"?pageStorage():v==="recomps"?pageRecomps():v==="dups"?pageDups():pageWish());
-    if(S.view.kind==="page"&&S.view.val===v){const keep=$("#main").scrollTop;$("#grid").innerHTML=`<div class="page">${html}</div>`;$("#main").scrollTop=keep}}
+  try{const html=await(v==="stats"?pageStats():v==="storage"?pageStorage():v==="recomps"?pageRecomps():v==="dups"?pageDups():v==="plan"?pagePlan():v==="health"?pageHealth():pageWish());
+    if(S.view.kind==="page"&&S.view.val===v){const keep=$("#main").scrollTop;$("#grid").innerHTML=`<div class="page">${html}</div>`;$("#main").scrollTop=keep;if(v==="plan")planWire()}}
   catch(e){$("#grid").innerHTML=`<div class="page"><div class="empty">${esc(e.message)}</div></div>`}}
 const thumb=(c,w)=>c?`<img class="${w?"thumbw":"thumb"}" src="${esc(c)}" loading="lazy" onerror="this.style.visibility='hidden'">`:`<span class="${w?"thumbw":"thumb"}"></span>`;
 const hbars=(rows,mx)=>rows.map(([n,m])=>`<div class="hrow"><span>${esc(n)}</span><div class="hbar"><i style="width:${Math.max(1,Math.round(100*m/mx))}%"></i></div><span style="text-align:right">${fmtTime(m)}</span></div>`).join("");
@@ -654,6 +656,97 @@ async function cloudConnect(sw){const p=sw?prompt("Which one? Type drive, dropbo
   try{await api("/api/cloud/connect",{provider:p.trim()});toast("Your browser will open — sign in and allow access");setTimeout(cloudPanel,1500)}catch(e){toast(e.message,1)}}
 async function showRecap(){try{const r=await api("/api/recap",{});modal(`<header><h3>📅 ${esc(r.title)}</h3><button class="btn ghost" onclick="closeModal()">✕</button></header><div class="body">${r.lines.map(l=>`<p style="margin:0 0 10px">${esc(l)}</p>`).join("")}</div>`)}catch(e){toast(e.message,1)}}
 async function rerunNongames(btn){btn.disabled=true;try{const r=await api("/api/nongames/run",{});toast(r.hidden?`Hid ${r.hidden} launcher${r.hidden>1?"s":""}/tool${r.hidden>1?"s":""}`:"Nothing new to hide");await load()}catch(e){toast(e.message,1)}btn.disabled=false}
+
+const fmtm=m=>m<60?Math.round(m)+" min":(m/60).toFixed(m<600?1:0).replace(/\.0$/,"")+" hrs";
+/* ---------- 1.10: search words, backlog planner, health check, share page ---------- */
+const QPLAT={ps1:"PlayStation",psx:"PlayStation",ps2:"PlayStation 2",ps3:"PlayStation 3",psp:"PSP",n64:"Nintendo 64",gc:"GameCube",gamecube:"GameCube",wii:"Wii",switch:"Nintendo Switch",switch2:"Switch 2",gba:"Game Boy Advance",gbc:"Game Boy Color",gb:"Game Boy",ds:"Nintendo DS",nds:"Nintendo DS","3ds":"Nintendo 3DS",snes:"Super Nintendo",nes:"NES",genesis:"Genesis",megadrive:"Genesis",dreamcast:"Dreamcast",dc:"Dreamcast",xbox:"Xbox",x360:"Xbox 360",xbox360:"Xbox 360",pc:"PC"};
+const QGENRE={rpg:"rpg|role",jrpg:"rpg|role",shooter:"shoot",fps:"shoot",platformer:"platform",horror:"horror",racing:"racing",fighting:"fight",puzzle:"puzzle",strategy:"strategy",sports:"sport",sim:"simulation",simulation:"simulation",action:"action",adventure:"adventure",indie:"indie",stealth:"stealth",survival:"survival",open:"open world",roguelike:"rogue",metroidvania:"metroidvania"};
+function qparse(q){const words=[],filters=[];const toks=(q||"").match(/"[^"]*"|\S+/g)||[];const hl=g=>g.hltb_main||0;
+  for(const raw of toks){const t=raw.toLowerCase();let f=null;
+    if(/^".*"$/.test(raw)){words.push(t.slice(1,-1));continue}
+    if(QPLAT[t])f=[QPLAT[t],g=>g.platform===QPLAT[t]];
+    else if(["steam","epic","gog","amazon","lutris","heroic"].includes(t))f=[t[0].toUpperCase()+t.slice(1),g=>(g.store||"").toLowerCase().includes(t)||(t==="heroic"&&g.source==="heroic")];
+    else if(["emulated","rom","roms","retro"].includes(t))f=["Emulated",g=>g.source==="rom"];
+    else if(["recomp","recomps","port","ports"].includes(t))f=["PC ports",g=>/\(PC Port\)|recomp|port/i.test(g.title)||g.store==="Recomp Library"];
+    else if(["playing","backlog","beaten","dropped"].includes(t))f=[t[0].toUpperCase()+t.slice(1),g=>g.status===t];
+    else if(["finished","completed","done"].includes(t))f=["Beaten",g=>g.status==="beaten"];
+    else if(["unplayed","new","untouched"].includes(t))f=["Never played",g=>g.installed&&!g.playtime&&!g.last_played];
+    else if(t==="played")f=["Played",g=>g.playtime>0];
+    else if(t==="installed")f=["Installed",g=>g.installed];
+    else if(["uninstalled","notinstalled"].includes(t))f=["Not installed",g=>!g.installed];
+    else if(["fav","favs","favorite","favorites","★"].includes(t))f=["★ Favorites",g=>g.favorite];
+    else if(t==="short")f=["Short (≤ 8 hrs)",g=>hl(g)&&hl(g)<=8];
+    else if(t==="medium")f=["8–25 hrs",g=>hl(g)>8&&hl(g)<=25];
+    else if(t==="long")f=["Long (25+ hrs)",g=>hl(g)>25];
+    else if(/^[<>]\d+h?$/.test(t)){const n=+t.slice(1).replace("h","");f=[(t[0]==="<"?"Under ":"Over ")+n+" hrs",g=>hl(g)&&(t[0]==="<"?hl(g)<n:hl(g)>n)]}
+    else if(["coop","co-op","couch"].includes(t))f=["👥 Couch co-op",g=>(g.features||[]).includes("local_coop")];
+    else if(["versus","pvp"].includes(t))f=["🆚 Couch versus",g=>(g.features||[]).includes("local_pvp")];
+    else if(t==="online")f=["🌐 Online co-op",g=>(g.features||[]).includes("online_coop")];
+    else if(["multiplayer","mp"].includes(t))f=["Multiplayer",g=>(g.features||[]).some(x=>/coop|pvp/.test(x))];
+    else if(QGENRE[t])f=[{rpg:"RPG",jrpg:"RPG",fps:"Shooter",sim:"Simulation",open:"Open world"}[t]||t[0].toUpperCase()+t.slice(1),g=>new RegExp(QGENRE[t],"i").test(g.genres||"")];
+    else if(/^(\d0)s$/.test(t)||/^(19|20)\d0s$/.test(t)){let d=+t.slice(0,-1);if(d<100)d+=d<30?2000:1900;f=[d+"s",g=>g.year>=d&&g.year<d+10]}
+    else if(/^(19[5-9]\d|20\d\d)$/.test(t))f=[t,g=>g.year===+t];
+    else if(/^[1-5]★\+?$/.test(t)||/^[1-5]stars?\+?$/.test(t)){const n=+t[0];f=[n+"★ and up",g=>(g.rating||0)>=n]}
+    else if(t==="rated")f=["Rated",g=>g.rating>0];else if(t==="unrated")f=["Not rated",g=>!g.rating];
+    else if(["platinum","gold","silver","bronze","borked"].includes(t))f=["ProtonDB "+t,g=>g.protondb===t];
+    if(f)filters.push({tok:raw,label:f[0],fn:f[1]});else words.push(t)}
+  return{words,filters}}
+function qchips(){const box=$("#qchips");if(!box)return;const{filters,words}=qparse(S.q);
+  box.innerHTML=filters.length?filters.map(f=>`<span class="chip on" style="cursor:pointer" title="Remove" onclick="qdrop(${jsq(f.tok)})">${esc(f.label)} ✕</span>`).join("")+(words.length?`<span class="csub">+ “${esc(words.join(" "))}”</span>`:""):""}
+function qdrop(tok){S.q=(S.q.match(/"[^"]*"|\S+/g)||[]).filter(x=>x!==tok).join(" ");$("#q").value=S.q;renderGrid()}
+function qmatch(g){const{words,filters}=S._qp||qparse(S.q);const hay=(g.title+" "+(g.store||"")+" "+(g.platform||"")).toLowerCase();return filters.every(f=>f.fn(g))&&words.every(w=>hay.includes(w))}
+
+async function pagePlan(){const r=await api("/api/plan");S._plan=r;const opts=S.games.filter(g=>g.primary&&!g.hidden&&!r.items.some(i=>i.id===g.id));
+  const fd=d=>new Date(d+"T12:00").toLocaleDateString(undefined,{month:"short",day:"numeric",year:new Date(d).getFullYear()!==new Date().getFullYear()?"numeric":undefined});
+  const last=[...r.items].reverse().find(i=>i.done_by);
+  return `<div class="sec"><div class="row" style="flex-wrap:wrap;gap:18px"><div style="flex:1;min-width:240px"><b style="font-size:17px">${r.items.length?`${r.items.length} game${r.items.length>1?"s":""} · about ${fmtm(r.total_remaining)} to go`:"Plan the games you want to finish"}</b>
+    <div class="csub" style="white-space:normal">${r.items.length&&last?`At ${r.weekly_guess?"about 5 hrs a week (a guess until Gameshelf has a few weeks of your play time)":`your usual ${fmtm(r.weekly)} a week`}, you'll be through ${r.unknown?"the ones with known lengths":"the list"} around <b style="color:var(--accent2)">${fd(last.done_by)}</b>.`:"Add games in the order you want to play them. Lengths come from HowLongToBeat, or set your own."}</div></div>
+    <div class="row" style="min-width:300px;flex:1"><input class="in" list="planopts" id="plan_add" placeholder="Add a game…" onkeydown="if(event.key==='Enter')planAddByName()"><datalist id="planopts">${opts.slice(0,3000).map(g=>`<option value="${esc(g.title)}">`).join("")}</datalist><button class="btn primary" onclick="planAddByName()">＋ Add</button></div></div></div>
+   <div class="sec" id="planlist">${r.items.map((x,i)=>`<div class="lrow plan" draggable="true" data-id="${esc(x.id)}" style="grid-template-columns:18px 44px 1fr 170px auto">
+     <span class="csub" style="cursor:grab" title="Drag to reorder">⋮⋮</span>${thumb(x.cover)}
+     <div style="min-width:0;cursor:pointer" onclick="openGame(${jsq(x.id)})"><b>${i+1}. ${esc(x.title)}</b><div class="csub">${esc(x.platform)} · ${x.played?fmtm(x.played)+" played":"not started"}${x.est?` of ~${fmtm(x.est)}${x.est_custom?" (your estimate)":""}`:" · length unknown"}</div></div>
+     <div>${x.est?`<div class="hbar"><i style="width:${Math.round(100*(x.progress||0))}%"></i></div><div class="csub" style="margin-top:4px">${Math.round(100*(x.progress||0))}% · ${x.remaining?fmtm(x.remaining)+" left":"almost done"}${x.done_by?` · ~${fd(x.done_by)}`:""}</div>`:`<button class="btn sm" onclick="planHours(${jsq(x.id)})">Set length…</button>`}</div>
+     <div class="row" style="gap:4px"><button class="btn sm ghost" title="Move up" ${i?"":"disabled"} onclick="planMove(${i},-1)">▲</button><button class="btn sm ghost" title="Move down" ${i<r.items.length-1?"":"disabled"} onclick="planMove(${i},1)">▼</button>
+      ${x.est?`<button class="btn sm ghost" title="Change length" onclick="planHours(${jsq(x.id)})">⏱</button>`:""}<button class="btn sm" title="Finished it" onclick="planDone(${jsq(x.id)})">✓ Beat it</button><button class="btn sm ghost" title="Take off the plan" onclick="planRemove(${jsq(x.id)})">✕</button></div></div>`).join("")||'<p class="hint" style="margin:0">Nothing planned yet. Add games above, or use “📋 Add to plan” on any game\'s page.</p>'}</div>`}
+function planWire(){const list=$("#planlist");if(!list)return;let drag=null;list.querySelectorAll(".plan").forEach(el=>{
+  el.ondragstart=()=>{drag=el;el.style.opacity=.4};el.ondragend=()=>{el.style.opacity=1;const ids=[...list.querySelectorAll(".plan")].map(x=>x.dataset.id);api("/api/plan",{ids}).then(()=>renderPage(2))};
+  el.ondragover=e=>{e.preventDefault();if(!drag||drag===el)return;const r=el.getBoundingClientRect();el.parentNode.insertBefore(drag,e.clientY<r.top+r.height/2?el:el.nextSibling)}})}
+async function planAddByName(){const v=$("#plan_add").value.trim().toLowerCase();const g=S.games.find(x=>x.primary&&x.title.toLowerCase()===v)||S.games.find(x=>x.primary&&x.title.toLowerCase().includes(v));if(!v)return;if(!g)return toast("No game by that name");await planAdd(g.id)}
+async function planAdd(id){await api("/api/plan/add",{id});toast("Added to your plan");if(S.view.kind==="page")renderPage(2);else if(S.cur&&S.cur.id===id)openGame(id)}
+async function planRemove(id){await api("/api/plan/remove",{id});renderPage(2)}
+async function planMove(i,d){const ids=S._plan.items.map(x=>x.id);[ids[i],ids[i+d]]=[ids[i+d],ids[i]];await api("/api/plan",{ids});renderPage(2)}
+async function planHours(id){const x=S._plan.items.find(i=>i.id===id);const v=prompt(`How many hours do you think ${x.title} takes? (leave empty to use HowLongToBeat)`,x.est_custom?Math.round(x.est/6)/10:"");if(v===null)return;
+  await api("/api/game/meta",{id,plan_hours:v.trim()?+v:null});renderPage(2)}
+async function planDone(id){await api("/api/game/meta",{id,status:"beaten"});await api("/api/plan/remove",{id});toast("Nice! Marked as beaten 🎉");await load();renderPage(2)}
+
+async function pageHealth(){const r=await api("/api/health_check");const ic={error:"⛔",warn:"⚠️",info:"ℹ️"};
+  return `<p class="csub" style="margin:0 0 14px;white-space:normal">Checked ${r.checked} installed games for anything that would stop them from starting. ${r.issues.some(i=>i.level==="error")?"":"Nothing serious found."}</p>
+   ${r.issues.map(x=>`<div class="sec"><b>${ic[x.level]} ${esc(x.title)}</b>${x.detail?`<p class="csub" style="white-space:normal;margin:4px 0 8px">${esc(x.detail)}</p>`:""}
+    ${(x.fixes||[]).length?`<div class="row" style="flex-wrap:wrap">${x.fixes.map(f=>`<button class="btn sm primary" onclick="fixEmu('${f.kind}',${jsq(f.id)},this)">${esc(f.label)}</button>`).join("")}</div>`:""}
+    ${(x.games||[]).slice(0,12).map(g=>`<div class="lrow" style="grid-template-columns:1fr auto;padding:6px 0"><div style="min-width:0"><b style="font-weight:600">${esc(g.title)}</b>${x.kind==="missing"?`<div class="csub" style="font-size:11px">${esc(g.path||"")}</div>`:""}</div>
+      <div class="row">${(x.actions||[]).map(a=>({locate:`<button class="btn sm" onclick="hcLocate(${jsq(g.id)})">Locate file…</button>`,hide:`<button class="btn sm ghost" onclick="hcHide(${jsq(g.id)})">Hide</button>`,
+        troubleshoot:`<button class="btn sm" onclick="openGame(${jsq(g.id)}).then(()=>troubleshoot())">🩺 Troubleshoot</button>`,cover:`<button class="btn sm" onclick="openGame(${jsq(g.id)}).then(()=>openCovers())">🖼 Change cover</button>`,
+        open:`<button class="btn sm" onclick="openGame(${jsq(g.id)})">Open</button>`})[a]||"").join("")}</div></div>`).join("")}
+    ${(x.games||[]).length>12?`<p class="csub" style="margin:6px 0 0">…and ${x.games.length-12} more</p>`:""}</div>`).join("")||'<div class="sec"><p style="margin:0">✅ Everything looks good.</p></div>'}
+   <button class="btn" onclick="renderPage(2)">↻ Check again</button>`}
+async function hcLocate(id){const r=await api("/api/pick",{kind:"file"});if(!r.path)return;try{await api("/api/game/update",{id,launch_file:r.path});toast("Updated");await load();renderPage(2)}catch(e){toast(e.message,1)}}
+async function hcHide(id){await api("/api/game/flag",{id,hidden:1});await load();renderPage(2)}
+
+function openShare(){const p=S.profile||{};modal(`<header><h3>🔗 Share my collection</h3><button class="btn ghost" onclick="closeModal()">✕</button></header><div class="body">
+  <p class="hint" style="margin:0 0 12px">Makes a single web page of your games, with covers, search and platform filters, that you can send to anyone or put online. It opens in any browser, nothing to install.</p>
+  <label class="f"><span>Whose games</span><input class="in" id="sh_name" value="${esc(p.id==="main"||!p.name?"":p.name)}" placeholder="Your name (shown as “Name's games”)"></label>
+  <label class="toggle" style="padding-left:0"><input type="radio" name="sh_sc" value="installed" checked> Installed games</label>
+  <label class="toggle" style="padding-left:0"><input type="radio" name="sh_sc" value="all"> Everything I own (including not installed)</label>
+  <label class="toggle" style="padding-left:0;margin-top:6px"><input type="checkbox" id="sh_h" checked> Show hours played</label>
+  <label class="toggle" style="padding-left:0"><input type="checkbox" id="sh_r" checked> Show my ratings</label>
+  <p class="hint">Hidden games are always left out. To leave out others, tick “Leave out of my shared page” in a game's ✎ Edit → Details.</p><div id="sh_res"></div></div>
+  <footer><button class="btn" onclick="closeModal()">Close</button><button class="btn primary" id="sh_go" onclick="buildShare()">Make the page</button></footer>`)}
+async function buildShare(){const b=$("#sh_go");b.disabled=true;b.textContent="Making it…";
+  try{const r=await api("/api/share",{name:$("#sh_name").value.trim(),scope:document.querySelector("input[name=sh_sc]:checked").value,hours:$("#sh_h").checked,ratings:$("#sh_r").checked});S._share=r;
+   $("#sh_res").innerHTML=`<div class="sec" style="margin-top:8px"><b>✓ Saved ${r.games} games</b> <span class="csub">· ${fmtBytes(r.bytes)}</span><div class="csub" style="margin:4px 0 10px">${esc(r.path)}</div>
+    <div class="row"><button class="btn primary" onclick="api('/api/open_path',{path:S._share.path})">Open it</button><button class="btn" onclick="api('/api/open_path',{path:S._share.path,folder:true})">Show in folder</button></div>
+    <p class="hint" style="margin:10px 0 0">Send the file to friends, or upload it to any web host (for example Netlify Drop or GitHub Pages) to get a link. Covers from Steam load from the internet; the rest are inside the file.</p></div>`}
+  catch(e){toast(e.message,1)}b.disabled=false;b.textContent="Make it again"}
 
 /* ---------- status ---------- */
 async function poll(){try{const s=await api("/api/status");

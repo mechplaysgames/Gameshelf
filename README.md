@@ -52,6 +52,10 @@ Click **＋ Add game** to add anything else: an `.exe`, an AppImage, a ROM, or a
 - **Profiles:** separate favorites, statuses, ratings, notes and play time for each person, and kids profiles that hide mature games behind a PIN.
 - **Cloud copy of save backups** to Google Drive, Dropbox or OneDrive (Settings → Saves), using rclone.
 - **Weekly recap:** a Sunday-evening notification with your hours, top game, wishlist sales and game news.
+- **Smarter search:** type words like `ps2 coop short`, `unplayed rpg`, `steam gold`, `90s 4★` or `backlog <10h`. They become filter chips; anything else searches titles (put it in quotes to force a text search).
+- **📋 Backlog planner:** line up games to finish, see progress and time left from HowLongToBeat (or your own estimate), and when you'll get through the list at your usual weekly hours.
+- **🩺 Health check:** one report of anything that would stop a game from starting (missing files, emulators, BIOS, umu-run, recent crashes, missing covers, recomp updates) with fix buttons.
+- **🔗 Share my collection:** builds a single web page of your games with covers, search and platform filters to send to friends or put online.
 
 ## Covers and info
 These come from Steam's store, libretro's box-art collection (for ROMs) and Wikipedia, with no account needed. If something matches the wrong game, open it and choose **✎ Edit → Artwork → Find the right game on Steam**, or set your own image. For better art on games that aren't on Steam, add a free SteamGridDB key in **⚙ Settings → Artwork**.

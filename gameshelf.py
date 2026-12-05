@@ -36,7 +36,7 @@ from datetime import date as _date, datetime, timedelta as _td
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-VERSION = "1.9.1"
+VERSION = "1.10.0"
 UPDATE_REPO = "mechplaysgames/Gameshelf"
 APP = "Gameshelf"
 HOME = Path.home()
@@ -1444,6 +1444,7 @@ class Metadata(threading.Thread):
         fresh = json.loads((cur or {}).get("extra") or "{}")
         for k in ("protondb", "hltb", "size", "news", "rating", "notes", "fixes", "perf", "proton", "proton_auto", "last_exit",
                   "nongame_checked", "auto_hidden", "features_manual", "kids_ok", "kids_hidden", "ps2_widescreen", "dup_ok",
+                  "plan_hours", "share_hide",
                   "prefix", "args", "backup", "gh_repo", "gh_tag", "status"):
             if k in fresh:
                 extra[k] = fresh[k]
@@ -2941,6 +2942,8 @@ def public(g: dict, full=False) -> dict:
     out["auto_hidden"] = bool(_ex.get("auto_hidden"))
     out["kids_ok"], out["kids_hidden"] = bool(_ex.get("kids_ok")), bool(_ex.get("kids_hidden"))
     out["ps2_widescreen"] = _ex.get("ps2_widescreen") or "default"
+    out["share_hide"] = bool(_ex.get("share_hide"))
+    out["protondb_tier"] = (_ex.get("protondb") or {}).get("tier")
     ex0 = json.loads(g.get("extra") or "{}")
     out["update_available"] = bool(ex0.get("gh_latest") and ex0.get("gh_latest") != ex0.get("gh_tag"))
     for kind in ("cover", "hero", "logo"):
@@ -3067,6 +3070,10 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
                                        "rev": db.c.total_changes})       # goes up whenever anything in the library changes
             if u.path == "/api/storage":
                 return self.send(200, sizes.report())
+            if u.path == "/api/plan":
+                return self.send(200, plan_get(db))
+            if u.path == "/api/health_check":
+                return self.send(200, health_check(db))
             if u.path == "/api/duplicates":
                 return self.send(200, find_duplicates(db))
             if u.path == "/api/emu_display":
@@ -3249,7 +3256,7 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
                     upd["status"] = b["status"] or ""
                 if "collections" in b:
                     upd["collections"] = json.dumps(sorted({c.strip() for c in b["collections"] if c.strip()}))
-                for k in ("perf", "backup", "ludusavi_name", "gh_repo", "rating", "notes", "fixes", "features_manual", "kids_ok", "kids_hidden"):
+                for k in ("perf", "backup", "ludusavi_name", "gh_repo", "rating", "notes", "fixes", "features_manual", "kids_ok", "kids_hidden", "plan_hours", "share_hide"):
                     if k in b:
                         extra[k] = b[k]
                 upd["extra"] = json.dumps(extra)
@@ -3284,6 +3291,23 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
                 return {"ok": True}
             if path == "/api/emulators/fix":
                 return {"message": fix_emulator(b.get("kind", ""), b.get("id", ""))}
+            if path == "/api/plan":
+                plan_save([i for i in b.get("ids") or [] if db.get(i)])
+                return plan_get(db)
+            if path == "/api/plan/add":
+                plan_save(plan_ids() + [b["id"]])
+                return plan_get(db)
+            if path == "/api/plan/remove":
+                plan_save([i for i in plan_ids() if i != b["id"]])
+                return plan_get(db)
+            if path == "/api/share":
+                return build_share_page(db, b)
+            if path == "/api/open_path":
+                pth = Path(os.path.expanduser(b.get("path") or ""))
+                if pth.name != "My Gameshelf.html" and not str(pth).endswith(".html"):
+                    raise RuntimeError("Can only open the shared page")
+                subprocess.Popen(["xdg-open", str(pth.parent if b.get("folder") else pth)])
+                return {"ok": True}
             if path == "/api/duplicates/act":
                 return duplicate_action(db, b.get("ids") or [], b.get("action") or "")
             if path == "/api/emu_display":
@@ -5215,6 +5239,215 @@ def weekly_recap(db: "DB", force=False) -> dict | None:
         notify(recap["title"], "\n".join(lines))
     return recap
 
+
+
+# =========================================================================== #
+# 1.10: backlog planner, library health check, shareable collection page
+# =========================================================================== #
+def weekly_minutes(db: "DB") -> tuple[int, bool]:
+    """Your usual play time per week (last 4 weeks), and whether it's a guess."""
+    today = _date.today()
+    with db.lock:
+        first = db.c.execute("SELECT MIN(day) FROM play_log").fetchone()[0]
+        total = db.c.execute("SELECT SUM(minutes) FROM play_log WHERE day>=?", ((today - _td(days=27)).isoformat(),)).fetchone()[0] or 0
+    if not first:
+        return 300, True
+    days = min(28, (today - _date.fromisoformat(first)).days + 1)
+    if days < 7 or total < 60:
+        return 300, True
+    return max(60, round(total / days * 7)), False
+
+
+def plan_ids() -> list[str]:
+    return list((load_config().get("plans") or {}).get(ACTIVE_PROFILE[0], []))
+
+
+def plan_save(ids: list[str]):
+    plans = load_config().get("plans") or {}
+    plans[ACTIVE_PROFILE[0]] = list(dict.fromkeys(ids))
+    update_config(plans=plans)
+
+
+def plan_get(db: "DB") -> dict:
+    weekly, guess = weekly_minutes(db)
+    items, cum = [], 0
+    for gid in plan_ids():
+        g = db.get(gid)
+        if not g:
+            continue
+        ov = overlay_profile(db, [public(g)])
+        if not ov:
+            continue
+        pg = ov[0]
+        ex = json.loads(g.get("extra") or "{}")
+        est = round(float(ex["plan_hours"]) * 60) if ex.get("plan_hours") else (round(ex["hltb"]["main"] * 60) if (ex.get("hltb") or {}).get("main") else None)
+        played = pg.get("playtime") or 0
+        rem = max(0, est - played) if est else None
+        if rem is not None:
+            cum += rem
+        items.append({**{k: pg.get(k) for k in ("id", "title", "cover", "platform", "store", "installed", "status", "last_played")},
+                      "played": played, "est": est, "est_custom": bool(ex.get("plan_hours")), "remaining": rem,
+                      "progress": min(0.99, played / est) if est else None,
+                      "done_by": (_date.today() + _td(days=round(cum / weekly * 7))).isoformat() if rem is not None else None,
+                      "hltb_id": (ex.get("hltb") or {}).get("id")})
+    return {"items": items, "weekly": weekly, "weekly_guess": guess, "total_remaining": cum,
+            "unknown": sum(1 for i in items if i["est"] is None)}
+
+
+# ---------- health check ----------
+def health_check(db: "DB") -> dict:
+    issues = []
+    games = db.all("installed=1 AND hidden=0")
+    missing, crashed, nocover, exe_games = [], [], [], []
+    for g in games:
+        L = json.loads(g.get("launch") or "{}")
+        ex = json.loads(g.get("extra") or "{}")
+        f = L.get("file")
+        if g["source"] in ("folder", "manual", "rom") and L.get("type") in ("file", "rom") and f and not Path(f).exists():
+            missing.append(g)
+        if f and f.lower().endswith((".exe", ".msi", ".bat")):
+            exe_games.append(g)
+        le = ex.get("last_exit") or {}
+        if le.get("code") not in (0, None) and (le.get("seconds") or 999) < 60 and le.get("time", 0) >= (g.get("last_played") or 0) - 120:
+            crashed.append(g)
+        if not g.get("cover") and g.get("meta") in ("notfound", "done"):
+            nocover.append(g)
+    brief = lambda lst: [{"id": g["id"], "title": g["title"], "path": json.loads(g.get("launch") or "{}").get("file") or g.get("path")} for g in lst]   # noqa: E731
+    if missing:
+        drives = {Path(json.loads(g.get("launch") or "{}").get("file", "/")).parts[1:3] for g in missing}
+        issues.append({"kind": "missing", "level": "error", "title": f"{len(missing)} game file{'s are' if len(missing) > 1 else ' is'} missing",
+                       "detail": "Gameshelf can't find the file these games start from. If they're on a drive that isn't plugged in, "
+                                 "plug it in and rescan. Otherwise point Gameshelf to the file, or hide the game." + (" " if len(drives) else ""),
+                       "games": brief(missing), "actions": ["locate", "hide"]})
+    for e in emulator_health(db):
+        if not e["ok"]:
+            issues.append({"kind": "emulator", "level": "warn" if all("BIOS" in p or "ignore" in p for p in e["problems"]) else "error",
+                           "title": f"{e['name']}: " + e["problems"][0].split(". ")[0], "detail": " · ".join(e["problems"][1:]),
+                           "games": [], "fixes": e["fixes"], "platform": e["platform"], "count": e["games"]})
+    if exe_games and not which_any("umu-run"):
+        issues.append({"kind": "umu", "level": "error", "title": "umu-run isn't installed",
+                       "detail": f"{len(exe_games)} Windows games need it to start. Bazzite includes it: run 'ujust update' or reinstall umu-launcher.",
+                       "games": brief(exe_games[:8])})
+    if crashed:
+        issues.append({"kind": "crashed", "level": "warn", "title": f"{len(crashed)} game{'s' if len(crashed) > 1 else ''} closed with an error last time",
+                       "detail": "Troubleshoot reads their logs and suggests a fix.", "games": brief(crashed), "actions": ["troubleshoot"]})
+    if nocover:
+        issues.append({"kind": "cover", "level": "info", "title": f"{len(nocover)} game{'s have' if len(nocover) > 1 else ' has'} no cover",
+                       "detail": "Pick one with Change cover.", "games": brief(nocover[:40]), "actions": ["cover"]})
+    upd = [g for g in games if (lambda x: x.get("gh_latest") and x.get("gh_latest") != x.get("gh_tag"))(json.loads(g.get("extra") or "{}"))]
+    if upd:
+        issues.append({"kind": "update", "level": "info", "title": f"{len(upd)} recomp{'s have' if len(upd) > 1 else ' has'} an update",
+                       "detail": "Open the game and click Update.", "games": brief(upd), "actions": ["open"]})
+    return {"issues": issues, "checked": len(games), "t": int(time.time())}
+
+
+# ---------- shareable collection page ----------
+def _thumb_data_uri(path: str, width=220) -> str | None:
+    """A small JPEG of a local cover, so the page stays a single, light file."""
+    import base64
+    import tempfile
+    p = Path(path)
+    if not p.is_file():
+        return None
+    try:
+        from PIL import Image          # noqa: F401
+        import io
+        im = Image.open(p).convert("RGB")
+        im.thumbnail((width, width * 2))
+        buf = io.BytesIO()
+        im.save(buf, "JPEG", quality=78)
+        return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()
+    except Exception:  # noqa: BLE001
+        pass
+    with tempfile.TemporaryDirectory() as tmp:
+        out = Path(tmp) / "t.jpg"
+        for cmd in ([shutil.which("magick"), str(p), "-resize", f"{width}x", "-quality", "78", str(out)],
+                    [shutil.which("convert"), str(p), "-resize", f"{width}x", "-quality", "78", str(out)],
+                    [shutil.which("ffmpeg"), "-loglevel", "error", "-y", "-i", str(p), "-vf", f"scale={width}:-2", "-q:v", "5", str(out)]):
+            if cmd[0] and subprocess.call(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20) == 0 and out.exists():
+                return "data:image/jpeg;base64," + base64.b64encode(out.read_bytes()).decode()
+    if p.stat().st_size < 150_000:
+        return f"data:{IMAGE_TYPES.get(p.suffix.lower(), 'image/jpeg')};base64," + base64.b64encode(p.read_bytes()).decode()
+    return None
+
+
+def build_share_page(db: "DB", opts: dict) -> dict:
+    scope = opts.get("scope") or "installed"
+    show_hours, show_ratings = opts.get("hours", True), opts.get("ratings", True)
+    name = (opts.get("name") or active_profile().get("name") or "My").strip()[:40]
+    pool = [g for g in db.all("hidden=0") if scope == "all" or g.get("installed")]
+    rows = []
+    for k, lst in grouped(pool).items():
+        g = lst[0]
+        ex = json.loads(g.get("extra") or "{}")
+        if ex.get("share_hide"):
+            continue
+        ov = overlay_profile(db, [public(g)])
+        if not ov:
+            continue
+        pg = ov[0]
+        cover = None
+        if g.get("cover") and not str(g["cover"]).startswith("http"):
+            cover = _thumb_data_uri(g["cover"])
+        if not cover and g.get("steam_appid"):
+            cover = f"https://cdn.cloudflare.steamstatic.com/steam/apps/{g['steam_appid']}/library_600x900.jpg"
+        if not cover and str(g.get("cover") or "").startswith("http"):
+            cover = g["cover"]
+        rows.append({"t": pg["title"], "p": pg.get("platform") or "PC", "s": pg.get("store") or "", "c": cover,
+                     "h": round((pg.get("playtime") or 0) / 60, 1) if show_hours else None,
+                     "r": (pg.get("rating") or 0) if show_ratings else 0, "y": pg.get("year"),
+                     "f": bool(pg.get("favorite")), "st": pg.get("status") or ""})
+    rows.sort(key=lambda r: r["t"].lower())
+    stats = {"games": len(rows), "platforms": len({r["p"] for r in rows}), "hours": round(sum(r["h"] or 0 for r in rows)) if show_hours else None}
+    data = json.dumps({"name": name, "games": rows, "stats": stats, "made": _date.today().isoformat()}).replace("</", "<\\/")
+    html = SHARE_TEMPLATE.replace("__DATA__", data).replace("__TITLE__", html_escape(f"{name}'s games" if name != "My" else "My games"))
+    out = Path(os.path.expanduser(opts.get("path") or str(HOME / "Games" / "My Gameshelf.html")))
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(html)
+    return {"path": str(out), "games": len(rows), "bytes": out.stat().st_size}
+
+
+def html_escape(s: str) -> str:
+    return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
+
+
+SHARE_TEMPLATE = r"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>__TITLE__</title><style>
+:root{--bg:#0a0c10;--panel:#11141b;--panel2:#171b24;--line:#232937;--text:#e9ecf3;--mute:#8a93a6;--accent:#ff7a45;--accent2:#ffb38f}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
+header{padding:42px 28px 22px;background:radial-gradient(1200px 300px at 20% -10%,#ff7a4533,transparent),radial-gradient(900px 300px at 90% 0,#7a5cff22,transparent)}
+.brand{display:flex;align-items:center;gap:10px;color:var(--mute);font-weight:700;font-size:13px;letter-spacing:.5px;text-transform:uppercase}
+.brand i{width:20px;height:20px;border-radius:6px;background:conic-gradient(from 200deg,var(--accent),#ffcf6b,#ff4f7b,var(--accent))}
+h1{font-size:clamp(30px,5vw,48px);margin:12px 0 18px;letter-spacing:-.5px}
+.stats{display:flex;gap:28px;flex-wrap:wrap}.stats b{display:block;font-size:26px}.stats span{color:var(--mute);font-size:13px}
+.bar{position:sticky;top:0;z-index:5;background:#0a0c10ee;backdrop-filter:blur(10px);padding:12px 28px;border-bottom:1px solid var(--line);display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.bar input{flex:1;min-width:200px;background:var(--panel2);border:1px solid var(--line);border-radius:11px;padding:10px 13px;color:var(--text);font:inherit;outline:none}
+.chip{padding:7px 12px;border-radius:20px;background:var(--panel2);color:#c9cfdb;font-size:13px;cursor:pointer;user-select:none;white-space:nowrap}
+.chip.on{background:#ff7a4530;color:var(--accent2)}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:18px 14px;padding:22px 28px 60px}
+.card{min-width:0}.poster{aspect-ratio:2/3;border-radius:11px;overflow:hidden;background:var(--panel2);position:relative;box-shadow:0 8px 24px #0006}
+.poster img{width:100%;height:100%;object-fit:cover;display:block}
+.ph{position:absolute;inset:0;display:flex;align-items:flex-end;padding:10px;font-weight:800;font-size:14px;line-height:1.15;background:linear-gradient(160deg,#2a3550,#120f1c)}
+.fav{position:absolute;top:7px;right:7px;background:#000a;color:#ffcf6b;border-radius:20px;padding:1px 7px;font-size:12px}
+.name{font-weight:650;font-size:13.5px;margin-top:7px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sub{color:var(--mute);font-size:12px;display:flex;justify-content:space-between;gap:6px}.stars{color:#ffcf6b;letter-spacing:1px}
+footer{color:var(--mute);font-size:12px;text-align:center;padding:0 0 40px}.empty{color:var(--mute);padding:40px 28px}
+</style></head><body>
+<header><div class="brand"><i></i>Gameshelf</div><h1 id="h"></h1><div class="stats" id="st"></div></header>
+<div class="bar"><input id="q" placeholder="Search games…"><span id="chips" style="display:flex;gap:6px;flex-wrap:wrap"></span></div>
+<div class="grid" id="g"></div><footer id="ft"></footer>
+<script>
+const D=__DATA__;const $=s=>document.querySelector(s),esc=s=>(s??"").toString().replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+let plat=null;$("#h").textContent=D.name==="My"?"My games":D.name+"'s games";
+$("#st").innerHTML=`<div><b>${D.stats.games}</b><span>games</span></div><div><b>${D.stats.platforms}</b><span>platforms</span></div>`+(D.stats.hours!=null?`<div><b>${D.stats.hours.toLocaleString()}</b><span>hours played</span></div>`:"");
+const counts={};D.games.forEach(g=>counts[g.p]=(counts[g.p]||0)+1);
+function chips(){$("#chips").innerHTML=[["","All"],...Object.entries(counts).sort((a,b)=>b[1]-a[1]).map(([p,n])=>[p,`${p} · ${n}`])].map(([p,l])=>`<span class="chip ${(plat||"")===p?"on":""}" data-p="${esc(p)}">${esc(l)}</span>`).join("");
+  document.querySelectorAll(".chip").forEach(c=>c.onclick=()=>{plat=c.dataset.p||null;chips();draw()})}
+function draw(){const q=$("#q").value.trim().toLowerCase();const list=D.games.filter(g=>(!plat||g.p===plat)&&(!q||g.t.toLowerCase().includes(q)));
+  $("#g").innerHTML=list.map(g=>`<div class="card"><div class="poster">${g.c?`<img loading="lazy" src="${esc(g.c)}" alt="" onerror="this.outerHTML='<div class=ph>'+this.dataset.t+'</div>'" data-t="${esc(g.t)}">`:`<div class="ph">${esc(g.t)}</div>`}${g.f?'<span class="fav">★</span>':""}</div>
+   <div class="name" title="${esc(g.t)}">${esc(g.t)}</div><div class="sub"><span>${esc(g.p)}${g.y?" · "+g.y:""}</span><span>${g.r?`<span class="stars">${"★".repeat(g.r)}</span>`:g.h?g.h+" h":""}</span></div></div>`).join("")||'<div class="empty">No games match.</div>'}
+$("#q").oninput=draw;chips();draw();$("#ft").textContent=`Made with Gameshelf · ${new Date(D.made+"T12:00").toLocaleDateString(undefined,{year:"numeric",month:"long",day:"numeric"})}`;
+</script></body></html>"""
 
 
 class Background(threading.Thread):
