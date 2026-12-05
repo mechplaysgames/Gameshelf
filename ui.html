@@ -1374,24 +1374,39 @@ function phEl(t) {
   d.textContent = t;
   return d;
 }
-function renderGrid() {
-  if (S.view.kind === "page") return renderPage();
-  const list = visible();
-  $("#vcount").textContent = `${list.length} game${list.length == 1 ? "" : "s"}`;
-  $("#grid").innerHTML = list.length
-    ? list
-        .map(
-          (
-            g,
-            i,
-          ) => `<div class="card ${g.installed ? "" : "off"}" tabindex="0" data-id="${esc(g.id)}" data-i="${i}" onclick="openGame(this.dataset.id)" onkeydown="cardKey(event,this)">
+function cardHtml(g) {
+  return `<div class="card ${g.installed ? "" : "off"}" tabindex="0" data-id="${esc(g.id)}" onclick="openGame(this.dataset.id)" onkeydown="cardKey(event,this)">
    <div class="poster">${poster(g)}<div class="badges"><span class="chip">${esc(g.store)}</span><span style="display:flex;gap:4px">${g.protondb && PDB[g.protondb] && g.protondb !== "pending" ? `<span class="chip pdb pdb-${g.protondb}" title="ProtonDB: ${PDB[g.protondb]}">${PDB[g.protondb]}</span>` : ""}${g.favorite ? '<span class="chip star">★</span>' : ""}</span></div>
    ${g.versions > 1 && g.primary ? `<span class="vbadge">${g.versions} versions</span>` : ""}${g.update_available ? '<span class="ubadge">UPDATE</span>' : ""}
    ${g.installed ? `<button class="play-mini" title="Play" onclick="event.stopPropagation();play(${jsq(g.id)})">▶</button>` : ""}</div>
-   <div class="cname">${esc(g.title)}</div><div class="csub">${g.installed ? (g.last_played ? ago(g.last_played) : esc(g.platform)) : "Not installed"}</div></div>`,
-        )
-        .join("")
-    : `<div class="empty">${S.games.length ? "Nothing here." : "Looking for your games…"}</div>`;
+   <div class="cname">${esc(g.title)}</div><div class="csub">${g.installed ? (g.last_played ? ago(g.last_played) : esc(g.platform)) : "Not installed"}</div></div>`;
+}
+function renderGrid() {
+  if (S.view.kind === "page") return renderPage();
+  const list = visible();
+  const grid = $("#grid");
+  $("#vcount").textContent = `${list.length} game${list.length == 1 ? "" : "s"}`;
+  if (!list.length) {
+    grid.innerHTML = `<div class="empty">${S.games.length ? "Nothing here." : "Looking for your games…"}</div>`;
+    return;
+  }
+  // Re-use the cards that haven't changed (same game, same content) so their covers don't flash
+  // while the library refreshes in the background; only new or changed cards are rebuilt.
+  const old = new Map();
+  for (const c of grid.children) if (c._h) old.set(c.dataset.id, c);
+  const tmp = document.createElement("div");
+  const nodes = list.map((g, i) => {
+    const h = cardHtml(g);
+    let n = old.get(g.id);
+    if (!n || n._h !== h) {
+      tmp.innerHTML = h;
+      n = tmp.firstElementChild;
+      n._h = h;
+    }
+    n.dataset.i = i;
+    return n;
+  });
+  grid.replaceChildren(...nodes);
 }
 
 /* ---------- detail ---------- */

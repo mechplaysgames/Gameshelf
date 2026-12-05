@@ -20,6 +20,12 @@ FIELDS = ["id", "source", "store", "title", "platform", "installed", "launch", "
 
 
 class DB:
+    quiet = 0      # changes the UI doesn't need to redraw for (see set_extra)
+
+    def rev(self) -> int:
+        """Goes up whenever something the library grid shows changes."""
+        return self.c.total_changes - self.quiet
+
     def __init__(self, path=DB_FILE):
         path.parent.mkdir(parents=True, exist_ok=True)
         self.lock = threading.RLock()
@@ -112,6 +118,10 @@ class DB:
             self.c.commit()
 
 
+# info background jobs fill in that the library grid doesn't show (only a game's own page does)
+QUIET_KEYS = {"steamf", "hltb", "news", "size"}
+
+
 def set_extra(db: "DB", gid: str, **kv):
     """Change a few keys of a game's extra data without overwriting what other threads wrote meanwhile."""
     with db.lock:
@@ -120,5 +130,8 @@ def set_extra(db: "DB", gid: str, **kv):
             return
         ex = json.loads(r[0] or "{}")
         ex.update(kv)
+        before = db.c.total_changes
         db.c.execute("UPDATE games SET extra=? WHERE id=?", (json.dumps(ex), gid))
         db.c.commit()
+        if kv and set(kv) <= QUIET_KEYS:
+            db.quiet += db.c.total_changes - before      # don't make open windows redraw for these

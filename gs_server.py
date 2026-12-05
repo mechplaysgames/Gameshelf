@@ -173,7 +173,7 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
                 return self.send(200, {**lib.status, "meta_pending": pend, "meta_current": meta.current, "version": VERSION,
                                        "update": {**updater.state, "just_updated": note}, "events": launcher.events[-5:],
                                        "running": [{"id": i, "title": (db.get(i) or {}).get("title", "")} for i in running_games(launcher)],
-                                       "rev": db.c.total_changes})       # goes up whenever anything in the library changes
+                                       "rev": db.rev()})       # goes up whenever anything in the library changes
             if u.path == "/api/storage":
                 return self.send(200, sizes.report())
             if u.path == "/api/deck":
