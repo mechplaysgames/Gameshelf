@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 import itertools
 import os
 import re
 import shutil
+from pathlib import Path
 
 from gs_util import (
     battery_saver_on,
@@ -23,8 +23,7 @@ from gs_util import (
     update_config,
     VERSION,
 )
-from gs_sources import (steam_roots)
-from gs_tools import (is_gameshelf_tile, read_kv, shortcut_appid, steam_launch, steam_running, write_kv)
+from gs_steam import (is_gameshelf_tile, read_kv, shortcut_appid, steam_launch, steam_running, steam_user_configs, write_kv)
 
 
 # =========================================================================== #
@@ -96,11 +95,7 @@ def add_gameshelf_to_steam() -> dict:
     """Adds 'Gameshelf' to Steam (Library → Non-Steam) with artwork, so it opens fullscreen from Game Mode."""
     if steam_running():
         raise RuntimeError("steam-running")
-    users = []
-    for root in steam_roots():
-        users += [d for d in (root / "userdata").glob("*") if d.name.isdigit() and d.name != "0" and (d / "config").is_dir()]
-    if not users:
-        raise RuntimeError("Couldn't find your Steam user folder. Open Steam once, then try again.")
+    users = steam_user_configs()
     exe, launch = steam_launch("open --couch --wait")
     uid = shortcut_appid(exe, "Gameshelf")
     art = deck_art_dir()

@@ -22,8 +22,9 @@ class Server(unittest.TestCase):
         _env.write(cls.home / ".config/gameshelf/config.json", json.dumps({"meta_version": "1.0.0"}))
         cls.env = _env.env_for(cls.home)
         cls.base = f"http://127.0.0.1:{cls.env['GAMESHELF_PORT']}"
+        cls.logfile = cls.home / "server.log"
         cls.proc = subprocess.Popen([sys.executable, str(_env.REPO / "gameshelf.py"), "serve"], env=cls.env,
-                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                                    stdout=open(cls.logfile, "w"), stderr=subprocess.STDOUT, text=True)
         page = None
         for _ in range(100):
             time.sleep(0.2)
@@ -35,7 +36,7 @@ class Server(unittest.TestCase):
                     break
         if page is None:
             cls.proc.kill()
-            raise RuntimeError("server didn't start:\n" + cls.proc.stdout.read())
+            raise RuntimeError("server didn't start:\n" + cls.logfile.read_text())
         cls.page = page
         cls.token = re.search(r'TOKEN\s*=\s*"([^"]+)"', page).group(1)
         for _ in range(100):     # wait for the first scan
@@ -46,9 +47,8 @@ class Server(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):
         cls.proc.terminate()
-        out = cls.proc.communicate(timeout=10)[0]
+        cls.proc.wait(timeout=10)
         shutil.rmtree(cls.home, ignore_errors=True)
-        cls.log = out
 
     @classmethod
     def get(cls, path, token=True, body=None):
@@ -97,6 +97,29 @@ class Server(unittest.TestCase):
     def test_search_and_planner(self):
         self.assertIsInstance(self.get("/api/suggest", body={"hours": 2}), (dict, list))
         self.assertIsInstance(self.get("/api/recap", body={}), (dict, list))
+
+    def test_a_message_for_you_is_shown_as_is(self):
+        with self.assertRaises(urllib.error.HTTPError) as e:
+            self.get("/api/launch", body={"id": "no-such-game"})
+        self.assertEqual(e.exception.code, 400)
+        self.assertEqual(json.loads(e.exception.read())["error"], "Game not found")
+
+    def test_a_bug_is_logged_with_details(self):
+        with self.assertRaises(urllib.error.HTTPError) as e:
+            self.get("/api/game/flag", body={})          # missing "id": a bug in the caller
+        self.assertEqual(e.exception.code, 500)
+        self.assertIn("Something went wrong", json.loads(e.exception.read())["error"])
+        time.sleep(0.3)
+        log = self.logfile.read_text()
+        self.assertIn("unexpected error in POST /api/game/flag", log)
+        self.assertIn("Traceback", log)
+
+    def test_no_unexpected_errors_during_normal_use(self):
+        self.test_every_screen_loads()
+        time.sleep(0.3)
+        log = self.logfile.read_text().split("unexpected error in POST /api/game/flag")[0]
+        self.assertNotIn("unexpected error", log)
+        self.assertNotIn("Traceback", log)
 
 
 if __name__ == "__main__":

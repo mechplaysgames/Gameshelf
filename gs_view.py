@@ -2,15 +2,16 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 import json
 import re
 import time
 import urllib.request
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from gs_util import (alt_titles, is_port, norm)
-from gs_tools import (guess_repo)
+from gs_online import (game_features, is_mature)
+from gs_installs import (guess_repo)
 
 if TYPE_CHECKING:
     from gs_launch import Launcher
@@ -85,7 +86,6 @@ def version_label(g: dict) -> str:
 
 
 def public(g: dict, full=False) -> dict:
-    from gs_extras import game_features, is_mature  # noqa: PLC0415 (avoid import cycle)
     v = int(time.time()) // 3600
     out = {k: g.get(k) for k in ("id", "source", "store", "title", "platform", "installed", "favorite", "hidden",
                                  "playtime", "last_played", "added_at", "genres", "release", "meta", "status")}

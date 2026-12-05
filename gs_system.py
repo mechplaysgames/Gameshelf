@@ -1,35 +1,20 @@
-"""Gameshelf: Autostart, debug info, screenshots, emulator health, file picker."""
+"""Gameshelf: Autostart, debug info, screenshots, file picker."""
 
 from __future__ import annotations
 
-from pathlib import Path
 import json
 import os
-import re
 import shlex
 import shutil
 import subprocess
 import sys
+from pathlib import Path
 from typing import TYPE_CHECKING
 
-from gs_util import (
-    APP,
-    clean_rom_title,
-    DATA_DIR,
-    flatpaks,
-    HOME,
-    http_get,
-    load_config,
-    LOG_FILE,
-    norm,
-    PLATFORMS,
-    reset_flatpaks,
-    retroarch_core,
-    VERSION,
-    which_any,
-)
-from gs_sources import (steam_roots)
-from gs_tools import (gameshelf_cmd, ludusavi_cmd, perf_tools, shortcut_appid, steam_launch)
+from gs_util import (APP, clean_rom_title, HOME, LOG_FILE, norm, VERSION, which_any)
+from gs_steam import (gameshelf_cmd, shortcut_appid, steam_launch, steam_users)
+from gs_tuning import (perf_tools)
+from gs_saves import (ludusavi_cmd)
 
 if TYPE_CHECKING:
     from gs_db import DB
@@ -118,12 +103,11 @@ def screenshots(g: dict, limit=60) -> list[str]:
         ids.add(str(shortcut_appid(exe, g["title"])))   # Game Mode shortcut made by Gameshelf
     except Exception:  # noqa: BLE001
         pass
-    for root in steam_roots():
-        for u in (root / "userdata").glob("*"):
-            for i in ids:
-                d = u / "760/remote" / i / "screenshots"
-                if d.is_dir():
-                    out += [p for p in d.glob("*") if p.suffix.lower() in SHOT_EXT]
+    for u in steam_users():
+        for i in ids:
+            d = u / "760/remote" / i / "screenshots"
+            if d.is_dir():
+                out += [p for p in d.glob("*") if p.suffix.lower() in SHOT_EXT]
     if g["source"] == "rom":
         ex = json.loads(g.get("extra") or "{}")
         want = {norm(g["title"]), norm(clean_rom_title(ex.get("rom_name", "")))} - {""}
@@ -137,108 +121,6 @@ def screenshots(g: dict, limit=60) -> list[str]:
                         out.append(p)
     out = sorted(set(out), key=lambda p: -p.stat().st_mtime)[:limit]
     return [str(p) for p in out]
-
-
-# =========================================================================== #
-# Emulator health check
-# =========================================================================== #
-EMU_FLATPAK = {"ps1": "org.duckstation.DuckStation", "ps2": "net.pcsx2.PCSX2", "gc": "org.DolphinEmu.dolphin-emu",
-               "wii": "org.DolphinEmu.dolphin-emu", "gba": "io.mgba.mGBA", "gb": "io.mgba.mGBA", "gbc": "io.mgba.mGBA",
-               "psp": "org.ppsspp.PPSSPP", "xbox": "app.xemu.xemu", "nds": "net.kuribo64.melonDS",
-               "dreamcast": "org.flycast.Flycast", "ps3": "net.rpcs3.RPCS3", "switch": "io.github.ryubing.Ryujinx",
-               "snes": "org.libretro.RetroArch", "n64": "org.libretro.RetroArch", "nes": "org.libretro.RetroArch",
-               "genesis": "org.libretro.RetroArch"}
-BIOS_NEEDED = {
-    "ps1": ([HOME / ".var/app/org.duckstation.DuckStation/config/duckstation/bios", HOME / ".local/share/duckstation/bios"],
-            "a PlayStation BIOS (e.g. scph5501.bin)"),
-    "ps2": ([HOME / ".var/app/net.pcsx2.PCSX2/config/PCSX2/bios", HOME / ".config/PCSX2/bios"], "a PS2 BIOS"),
-    "xbox": ([HOME / ".var/app/app.xemu.xemu/data/xemu/xemu"], "the Xbox BIOS, MCPX boot ROM and HDD image"),
-    "switch": ([HOME / ".config/Ryujinx/system", HOME / ".var/app/io.github.ryubing.Ryujinx/config/Ryujinx/system"], "prod.keys"),
-}
-CORE_URL = "https://buildbot.libretro.com/nightly/linux/x86_64/latest/{core}_libretro.so.zip"
-
-
-def emulator_health(db: "DB") -> list[dict]:
-    cfg = load_config()
-    used = {}
-    for g in db.all("source='rom' AND installed=1 AND hidden=0"):
-        pid = json.loads(g.get("extra") or "{}").get("pid")
-        if pid:
-            used[pid] = used.get(pid, 0) + 1
-    fp = flatpaks()
-    out = []
-    for pid, n in sorted(used.items(), key=lambda x: -x[1]):
-        name = PLATFORMS[pid][0]
-        tmpl = cfg["emulators"].get(pid, "")
-        item = {"platform": pid, "name": name, "games": n, "problems": [], "fixes": []}
-        if not tmpl:
-            item["problems"].append("No emulator set")
-            if EMU_FLATPAK.get(pid) and EMU_FLATPAK[pid] not in fp:
-                item["fixes"].append({"kind": "flatpak", "id": EMU_FLATPAK[pid], "label": f"Install {EMU_FLATPAK[pid].split('.')[-1]}"})
-        else:
-            parts = shlex.split(tmpl)
-            if parts[:2] == ["flatpak", "run"] and len(parts) > 2:
-                if parts[2] not in fp:
-                    item["problems"].append(f"{parts[2]} isn't installed")
-                    item["fixes"].append({"kind": "flatpak", "id": parts[2], "label": f"Install {parts[2].split('.')[-1]}"})
-            elif parts and not shutil.which(parts[0]):
-                item["problems"].append(f"'{parts[0]}' wasn't found")
-            for core in re.findall(r"\{core:([^}]+)\}", tmpl):
-                if not Path(retroarch_core(core)).is_absolute():
-                    item["problems"].append(f"RetroArch core '{core}' is missing")
-                    item["fixes"].append({"kind": "core", "id": core, "label": f"Download {core} core"})
-        if pid in BIOS_NEEDED:
-            dirs, what = BIOS_NEEDED[pid]
-            have = any(d.is_dir() and any(f.is_file() and f.stat().st_size > 1000 for f in d.rglob("*")) for d in dirs)
-            # EmuDeck / RetroDECK / ES-DE keep BIOS files in one shared folder
-            shared = [HOME / "Emulation/bios", HOME / "retrodeck/bios", HOME / ".var/app/net.retrodeck.retrodeck/data/bios"]
-            pat = {"ps1": r"^(scph|psxonpsp|ps1_rom|openbios)", "ps2": r"(scph|ps2|bios).*\.(bin|rom0)$|^ps2",
-                   "xbox": r"^(mcpx|complex|cromwell|xbox)", "switch": r"^prod\.keys$"}[pid]
-            have = have or any(d.is_dir() and any(re.search(pat, f.name, re.I) for f in d.rglob("*") if f.is_file()) for d in shared)
-            if pid == "switch":
-                have = any((d / "prod.keys").exists() for d in dirs) or have
-            if not have and (tmpl or pid in ("ps1", "ps2")):
-                existing = next((d for d in dirs if d.parent.is_dir()), dirs[0])
-                item["problems"].append(f"Couldn't find {what}. If its games already run, you can ignore this.")
-                item["fixes"].append({"kind": "folder", "id": str(existing), "label": "Open BIOS folder"})
-        item["ok"] = not item["problems"]
-        out.append(item)
-    return out
-
-
-def fix_emulator(kind: str, ident: str) -> str:
-    if kind == "flatpak":
-        configured = set(re.findall(r"flatpak run (?:--\S+ )*([A-Za-z0-9._-]+)", " ".join(load_config()["emulators"].values())))
-        if not re.fullmatch(r"[A-Za-z0-9._-]+\.[A-Za-z0-9._-]+", ident) or ident not in set(EMU_FLATPAK.values()) | configured:
-            raise RuntimeError("Unknown emulator")
-        subprocess.Popen(["flatpak", "install", "--user", "-y", "--noninteractive", "flathub", ident],
-                         stdout=open(DATA_DIR / "emulator-install.log", "w"), stderr=subprocess.STDOUT, start_new_session=True)
-        reset_flatpaks()
-
-        return f"Installing {ident} — this takes a minute or two"
-    if kind == "core":
-        import io
-        import zipfile
-        if not re.fullmatch(r"[a-z0-9_]+", ident):
-            raise RuntimeError("Bad core name")
-        dest = (HOME / ".var/app/org.libretro.RetroArch/config/retroarch/cores") if "org.libretro.RetroArch" in flatpaks() \
-            else (HOME / ".config/retroarch/cores")
-        dest.mkdir(parents=True, exist_ok=True)
-        data = http_get(CORE_URL.format(core=ident), timeout=120, raw=True)
-        with zipfile.ZipFile(io.BytesIO(data)) as z:
-            name = f"{ident}_libretro.so"
-            if name not in z.namelist():
-                raise RuntimeError("Core download looked wrong")
-            (dest / name).write_bytes(z.read(name))
-        return f"Installed the {ident} core"
-    if kind == "folder":
-        p = Path(ident)
-        if not str(p.resolve()).startswith(str(HOME)):
-            raise RuntimeError("Bad folder")
-        p.mkdir(parents=True, exist_ok=True)
-        subprocess.Popen(["xdg-open", str(p)])
-        return "Opened the folder - put your BIOS files there"
-    raise RuntimeError("Unknown fix")
 
 
 # =========================================================================== #

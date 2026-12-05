@@ -13,6 +13,7 @@ pkill -f "gameshelf/app/gameshelf.py serve" 2>/dev/null || true
 
 mkdir -p "$app" ~/.local/bin ~/.local/share/applications ~/.local/share/icons/hicolor/scalable/apps
 # the app is gameshelf.py plus its gs_*.py modules (and any .js/.css next to ui.html)
+rm -f "$app"/gs_*.py   # drop modules an older version had
 for f in "$here"/*.py "$here"/*.js "$here"/*.css; do
   [ -f "$f" ] && install -m 644 "$f" "$app/$(basename "$f")"
 done

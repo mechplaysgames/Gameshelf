@@ -56,6 +56,15 @@ class Updating(unittest.TestCase):
             self.assertTrue((REPO / f).exists(), f)
 
 
+class RetiredModules(unittest.TestCase):
+    def test_retired_names_arent_used_anymore(self):
+        # gs_app deletes these at start-up (older updaters left them behind); nothing may still need them
+        for name in ("gs_tools", "gs_insights", "gs_features", "gs_extras"):
+            self.assertFalse((REPO / f"{name}.py").exists(), name)
+            for f in REPO.glob("gs_*.py"):
+                self.assertNotIn(f"from {name} import", f.read_text(), f.name)
+
+
 class Installer(unittest.TestCase):
     def test_install_script_syntax(self):
         self.assertEqual(subprocess.run(["bash", "-n", str(REPO / "install.sh")]).returncode, 0)

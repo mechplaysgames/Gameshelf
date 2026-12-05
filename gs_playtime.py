@@ -1,0 +1,244 @@
+"""Gameshelf: Playtime: live tracking, stats, weekly recap, backlog planner, "I've got N hours"."""
+
+from __future__ import annotations
+
+import json
+import os
+import threading
+import time
+from datetime import date as _date
+from datetime import datetime
+from datetime import timedelta as _td
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from gs_util import (ACTIVE_PROFILE, HOME, load_config, notify, report, update_config)
+from gs_steam import (running_cmdlines)
+from gs_view import (grouped, public)
+from gs_profiles import (overlay_profile)
+
+if TYPE_CHECKING:
+    from gs_db import DB
+    from gs_launch import Launcher
+
+
+# =========================================================================== #
+# 7. Live playtime for games launched outside Gameshelf (Steam, Heroic, Lutris, ...)
+# =========================================================================== #
+class PlaytimeWatcher(threading.Thread):
+    TICK = 20
+
+    def __init__(self, db: "DB", launcher: "Launcher"):
+        super().__init__(daemon=True)
+        self.db, self.launcher = db, launcher
+        self.active: dict[str, float] = {}
+
+    def markers(self, g: dict) -> list[str]:
+        out = []
+        if g["source"] == "steam" and g.get("steam_appid"):
+            out.append(f"appid={g['steam_appid']} ")
+        p = g.get("path")
+        if p and len(p) > 12 and g["source"] != "steam":
+            out.append(p.lower() if g["source"] in ("rom", "manual") and Path(p).suffix else p.lower().rstrip("/") + "/")
+        if g["source"] == "steam" and p and len(p) > 12:
+            out.append(p.lower() + "/")
+        return out
+
+    @staticmethod
+    def shared_dirs(games: list[dict]) -> set[str]:
+        """Folders that hold more than one game (or are library folders): seeing them running says nothing."""
+        paths = sorted({(g.get("path") or "").lower().rstrip("/") for g in games if g.get("path")})
+        out = {os.path.expanduser(f.get("path", "")).lower().rstrip("/") + "/" for f in load_config().get("folders", [])}
+        out |= {str(HOME).lower() + "/", str(HOME).lower() + "/games/"}
+        for i, p in enumerate(paths):
+            if i + 1 < len(paths) and paths[i + 1].startswith(p + "/"):
+                out.add(p + "/")
+        return out
+
+    def run(self):
+        while True:
+            time.sleep(self.TICK)
+            try:
+                procs = " \n ".join(c + " " for c in running_cmdlines())
+                now = time.time()
+                games = self.db.all("installed=1")
+                shared = self.shared_dirs(games)
+                for g in games:
+                    if g["id"] in self.launcher.running:
+                        continue
+                    on = any(m in procs for m in self.markers(g) if m not in shared)
+                    if on:
+                        last = self.active.get(g["id"])
+                        if last:
+                            mins_add = (now - last) / 60
+                            ex = json.loads(g.get("extra") or "{}")
+                            ex["pt_frac"] = ex.get("pt_frac", 0) + mins_add
+                            whole = int(ex["pt_frac"])
+                            ex["pt_frac"] -= whole
+                            self.db.update(g["id"], playtime=(g.get("playtime") or 0) + whole,
+                                           last_played=int(now), extra=json.dumps(ex))
+                        else:
+                            self.db.update(g["id"], last_played=int(now))
+                        self.active[g["id"]] = now
+                    else:
+                        self.active.pop(g["id"], None)
+            except Exception as e:  # noqa: BLE001
+                report("playtime watcher:", e)
+
+
+# ---------- play stats ----------
+def play_stats(db: "DB") -> dict:
+    allg = [g for g in db.all() if not g.get("hidden")]
+    played = [g for g in allg if (g.get("playtime") or 0) > 0]
+    by = lambda k: sorted(((name, sum(g["playtime"] for g in played if (g.get(k) or "Other") == name))   # noqa: E731
+                           for name in {(g.get(k) or "Other") for g in played}), key=lambda x: -x[1])
+    with db.lock:
+        rows = db.c.execute("SELECT day, game_id, minutes FROM play_log").fetchall()
+    today = _date.today()
+    monday = today - _td(days=today.weekday())
+    weeks = []
+    for i in range(11, -1, -1):
+        start = monday - _td(weeks=i)
+        end = start + _td(days=7)
+        mins = sum(r[2] for r in rows if start.isoformat() <= r[0] < end.isoformat())
+        weeks.append({"week": start.isoformat(), "minutes": mins})
+    days = []
+    for i in range(13, -1, -1):
+        d = (today - _td(days=i)).isoformat()
+        days.append({"day": d, "minutes": sum(r[2] for r in rows if r[0] == d)})
+    names = {g["id"]: g for g in allg}
+    recent: dict[str, int] = {}
+    cut = (today - _td(days=30)).isoformat()
+    for d, gid, m in rows:
+        if d >= cut and gid in names:
+            recent[gid] = recent.get(gid, 0) + m
+    pick = lambda g: {"id": g["id"], "title": g["title"], "cover": public(g)["cover"], "platform": g["platform"],   # noqa: E731
+                      "playtime": g.get("playtime") or 0, "last_played": g.get("last_played") or 0}
+    statuses: dict[str, int] = {}
+    for g in allg:
+        if g.get("status"):
+            statuses[g["status"]] = statuses.get(g["status"], 0) + 1
+    return {"total_minutes": sum(g["playtime"] for g in played), "games_played": len(played),
+            "games_owned": len({g["title"].lower() for g in allg}),
+            "never_played": sum(1 for g in allg if g.get("installed") and not g.get("playtime") and not g.get("last_played")),
+            "top": [pick(g) for g in sorted(played, key=lambda g: -g["playtime"])[:12]],
+            "month": sorted(({**pick(names[k]), "minutes": v} for k, v in recent.items()), key=lambda x: -x["minutes"])[:8],
+            "by_platform": by("platform")[:10], "by_store": by("store")[:10], "weeks": weeks, "days": days,
+            "tracking_since": min((r[0] for r in rows), default=None), "statuses": statuses}
+
+
+# ---------- "I've got N hours" ----------
+def suggest(db: "DB", hours: float) -> dict:
+    mins = hours * 60
+    pool = []
+    for k, lst in grouped([g for g in db.all("installed=1") if not g.get("hidden")]).items():
+        g = lst[0]
+        if (g.get("status") or "") in ("beaten", "dropped"):
+            continue
+        h = json.loads(g.get("extra") or "{}").get("hltb") or {}
+        pool.append((g, h))
+    pick = lambda g, h, why: {**public(g), "why": why, "hltb_main": h.get("main")}   # noqa: E731
+    finish, short, keep = [], [], []
+    for g, h in pool:
+        played = g.get("playtime") or 0
+        main = (h.get("main") or 0) * 60
+        if main and played > 30 and 0 < main - played <= mins:
+            finish.append((main - played, pick(g, h, f"About {fmtm(main - played)} left of the main story")))
+        elif main and not played and main <= mins * 1.25:
+            short.append((main, pick(g, h, f"Main story is about {fmtm(main)}")))
+        if g.get("status") == "playing" or (played and g.get("last_played") and time.time() - g["last_played"] < 30 * 86400):
+            if not (main and played >= main):
+                keep.append((-(g.get("last_played") or 0), pick(g, h, "You've been playing this" + (f" · {fmtm(max(0, main - played))} left" if main else ""))))
+    srt = lambda x: [i for _, i in sorted(x, key=lambda y: y[0])][:6]   # noqa: E731
+    known = sum(1 for _, h in pool if h.get("main"))
+    return {"finish": srt(finish), "short": srt(short), "keep": srt(keep), "known": known, "total": len(pool)}
+
+
+def fmtm(m: float) -> str:
+    return f"{round(m)} min" if m < 60 else f"{m / 60:.1f}".rstrip("0").rstrip(".") + " hrs"
+
+
+# ---------- weekly recap ----------
+def weekly_recap(db: "DB", force=False) -> dict | None:
+    now = datetime.now()
+    week = now.strftime("%G-W%V")
+    cfg = load_config()
+    if not force and (cfg.get("recap") is False or now.weekday() != 6 or now.hour < 18 or cfg.get("recap_last") == week):
+        return None
+    monday = (_date.today() - _td(days=_date.today().weekday())).isoformat()
+    with db.lock:
+        rows = db.c.execute("SELECT game_id, SUM(minutes) FROM play_log WHERE day>=? GROUP BY game_id ORDER BY 2 DESC", (monday,)).fetchall()
+    total = sum(m for _, m in rows)
+    top = db.get(rows[0][0]) if rows else None
+    sales = [w for w in db.wish_all() if w.get("price") is not None and w.get("retail") and w["price"] < w["retail"] - 0.01]
+    news = [g for g in db.all("hidden=0") if (((json.loads(g.get("extra") or "{}").get("news") or {}).get("items") or [{}])[0].get("date") or 0)
+            > time.time() - 7 * 86400]
+    lines = []
+    if total:
+        lines.append(f"You played {fmtm(total)} this week" + (f", mostly {top['title']}" if top else "") +
+                     (f" ({len(rows)} games)" if len(rows) > 1 else "") + ".")
+    else:
+        lines.append("No games played this week.")
+    if sales:
+        lines.append(f"{len(sales)} game{'s' if len(sales) > 1 else ''} on your wishlist {'are' if len(sales) > 1 else 'is'} on sale: "
+                     + ", ".join(w["title"] for w in sales[:3]) + ("…" if len(sales) > 3 else ""))
+    if news:
+        lines.append(f"News for {len(news)} of your games: " + ", ".join(g["title"] for g in news[:3]) + ("…" if len(news) > 3 else ""))
+    recap = {"title": "Your week in games", "lines": lines, "minutes": total, "week": week}
+    if not force:
+        update_config(recap_last=week)
+        notify(recap["title"], "\n".join(lines))
+    return recap
+
+
+# =========================================================================== #
+# Backlog planner
+# =========================================================================== #
+def weekly_minutes(db: "DB") -> tuple[int, bool]:
+    """Your usual play time per week (last 4 weeks), and whether it's a guess."""
+    today = _date.today()
+    with db.lock:
+        first = db.c.execute("SELECT MIN(day) FROM play_log").fetchone()[0]
+        total = db.c.execute("SELECT SUM(minutes) FROM play_log WHERE day>=?", ((today - _td(days=27)).isoformat(),)).fetchone()[0] or 0
+    if not first:
+        return 300, True
+    days = min(28, (today - _date.fromisoformat(first)).days + 1)
+    if days < 7 or total < 60:
+        return 300, True
+    return max(60, round(total / days * 7)), False
+
+
+def plan_ids() -> list[str]:
+    return list((load_config().get("plans") or {}).get(ACTIVE_PROFILE[0], []))
+
+
+def plan_save(ids: list[str]):
+    plans = load_config().get("plans") or {}
+    plans[ACTIVE_PROFILE[0]] = list(dict.fromkeys(ids))
+    update_config(plans=plans)
+
+
+def plan_get(db: "DB") -> dict:
+    weekly, guess = weekly_minutes(db)
+    items, cum = [], 0
+    for gid in plan_ids():
+        g = db.get(gid)
+        if not g:
+            continue
+        ov = overlay_profile(db, [public(g)])
+        if not ov:
+            continue
+        pg = ov[0]
+        ex = json.loads(g.get("extra") or "{}")
+        est = round(float(ex["plan_hours"]) * 60) if ex.get("plan_hours") else (round(ex["hltb"]["main"] * 60) if (ex.get("hltb") or {}).get("main") else None)
+        played = pg.get("playtime") or 0
+        rem = max(0, est - played) if est else None
+        if rem is not None:
+            cum += rem
+        items.append({**{k: pg.get(k) for k in ("id", "title", "cover", "platform", "store", "installed", "status", "last_played")},
+                      "played": played, "est": est, "est_custom": bool(ex.get("plan_hours")), "remaining": rem,
+                      "progress": min(0.99, played / est) if est else None,
+                      "done_by": (_date.today() + _td(days=round(cum / weekly * 7))).isoformat() if rem is not None else None,
+                      "hltb_id": (ex.get("hltb") or {}).get("id")})
+    return {"items": items, "weekly": weekly, "weekly_guess": guess, "total_remaining": cum,
+            "unknown": sum(1 for i in items if i["est"] is None)}

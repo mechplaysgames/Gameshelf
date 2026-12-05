@@ -3,7 +3,7 @@ import unittest
 from unittest import mock
 
 import _env
-from gs_tools import read_kv, shortcut_appid, write_kv
+from gs_steam import read_kv, shortcut_appid, write_kv
 from gs_sources import import_steam
 import gs_deck
 
@@ -97,18 +97,27 @@ class SteamSync(unittest.TestCase):
 
     shortcuts = GameModeTile.shortcuts
 
-    @mock.patch("gs_tools.steam_running", return_value=False)
+    @mock.patch("gs_steam.steam_running", return_value=False)
+    def test_unreadable_shortcuts_are_never_overwritten(self, _):
+        from gs_steam import sync_steam
+        f = USERCFG / "shortcuts.vdf"
+        f.write_bytes(b"\x00not a shortcuts file")
+        with self.assertRaises(RuntimeError):
+            sync_steam(self.db)
+        self.assertEqual(f.read_bytes(), b"\x00not a shortcuts file")
+
+    @mock.patch("gs_steam.steam_running", return_value=False)
     def test_games_launch_through_gameshelf(self, _):
-        from gs_tools import sync_steam
+        from gs_steam import sync_steam
         sync_steam(self.db)
         by_name = {e["AppName"]: e for e in self.shortcuts().values()}
         self.assertIn('launch "folder:/x/Hollow Knight"', by_name["Hollow Knight"]["LaunchOptions"])
         self.assertNotIn(" ", by_name["Hollow Knight"]["Exe"].strip('"'))    # one runnable program, not "python3 script"
 
     @mock.patch("gs_deck.steam_running", return_value=False)
-    @mock.patch("gs_tools.steam_running", return_value=False)
+    @mock.patch("gs_steam.steam_running", return_value=False)
     def test_sync_and_deck_tile_give_one_gameshelf(self, *_):
-        from gs_tools import sync_steam
+        from gs_steam import sync_steam
         for step in (sync_steam, gs_deck.add_gameshelf_to_steam, sync_steam, gs_deck.add_gameshelf_to_steam):
             step(self.db) if step is sync_steam else step()
             names = sorted(e["AppName"] for e in self.shortcuts().values())

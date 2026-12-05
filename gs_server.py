@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from http.server import BaseHTTPRequestHandler
-from pathlib import Path
 import json
 import os
 import secrets
@@ -12,11 +10,14 @@ import subprocess
 import threading
 import time
 import urllib.request
+from http.server import BaseHTTPRequestHandler
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from gs_util import (
     ACTIVE_PROFILE,
     APP,
+    bug,
     clean_rom_title,
     DATA_DIR,
     default_emulators,
@@ -28,76 +29,35 @@ from gs_util import (
     pretty_folder,
     reset_flatpaks,
     update_config,
+    USER_ERRORS,
     VERSION,
     which_any,
 )
-from gs_sources import (_jload, G, heroic_roots, steam_roots)
-from gs_metadata import (installed_protons)
+from gs_db import (set_extra)
+from gs_steam import (steam_roots, steam_running, sync_steam)
+from gs_sources import (_jload, G, heroic_roots)
+from gs_online import (cover_choices, game_extras, game_news, is_mature)
+from gs_tuning import (FIXES, fixes_state, install_runtimes, installed_protons, perf_tools, troubleshoot)
+from gs_emulators import (emu_display_state, emulator_health, fix_emulator, set_emu_display, set_ps2_game_widescreen)
+from gs_saves import (BACKUP_DIR, cloud_connect, cloud_info, cloud_upload, ludusavi_cmd, save_backup)
 from gs_launch import (vtuple)
-from gs_tools import (
-    BACKUP_DIR,
-    check_project_update,
-    install_project_update,
-    ludusavi_cmd,
-    perf_tools,
-    save_backup,
-    steam_running,
-    sync_steam,
-)
-from gs_system import (debug_info, emulator_health, fix_emulator, pick_path, screenshots, set_autostart)
+from gs_installs import (check_project_update, find_recomps, heroic_install, install_project_update, install_recomp)
+from gs_system import (debug_info, pick_path, screenshots, set_autostart)
 from gs_view import (grouped, IMAGE_TYPES, public, running_games, version_label)
-from gs_insights import (
-    cover_choices,
-    cs_search,
-    game_extras,
-    game_paths,
-    import_steam_wishlist,
-    play_stats,
-    set_extra,
-    Sizes,
-    wishlist_check,
-)
-from gs_features import (
-    find_leftovers,
-    find_recomps,
-    FIXES,
-    fixes_state,
-    game_news,
-    heroic_install,
-    install_recomp,
-    install_runtimes,
-    PAIRING,
-    PHONE,
-    phone_cfg,
-    phone_info,
-    remove_leftovers,
-    suggest,
-    troubleshoot,
-)
-from gs_extras import (
-    active_profile,
-    build_share_page,
-    cloud_connect,
-    cloud_info,
-    cloud_upload,
+from gs_wishlist import (cs_search, import_steam_wishlist, wishlist_check)
+from gs_profiles import (active_profile, overlay_profile, profile_write, profiles, save_profiles, switch_profile)
+from gs_playtime import (plan_get, plan_ids, plan_save, play_stats, suggest, weekly_recap)
+from gs_cleanup import (
     duplicate_action,
-    emu_display_state,
     find_duplicates,
+    find_leftovers,
+    game_paths,
     health_check,
     hide_non_games,
-    is_mature,
-    overlay_profile,
-    plan_get,
-    plan_ids,
-    plan_save,
-    profile_write,
-    profiles,
-    save_profiles,
-    set_emu_display,
-    set_ps2_game_widescreen,
-    switch_profile,
-    weekly_recap,
+    remove_leftovers,
+    Sizes,
 )
+from gs_sharing import (build_share_page, PAIRING, PHONE, phone_cfg, phone_info)
 from gs_deck import (add_gameshelf_to_steam, deck_setup, deck_status)
 
 if TYPE_CHECKING:
@@ -135,6 +95,17 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
             self.wfile.write(b)
 
         def do_GET(self):
+            try:
+                return self._get()
+            except (BrokenPipeError, ConnectionResetError):
+                pass     # the window closed mid-request
+            except Exception as e:  # noqa: BLE001
+                try:
+                    return self.fail(self.path.split("?")[0], e)
+                except OSError:
+                    pass
+
+        def _get(self):
             if not self._ok_host():
                 return self.send(403, {"error": "forbidden"})
             u = urllib.parse.urlparse(self.path)
@@ -249,7 +220,14 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
             try:
                 return self.send(200, self.route(path, body))
             except Exception as e:  # noqa: BLE001
+                return self.fail(path, e)
+
+        def fail(self, path, e):
+            if isinstance(e, USER_ERRORS):
                 return self.send(400, {"error": str(e)})
+            bug(f"{self.command} {path}", e)
+            return self.send(500, {"error": f"Something went wrong ({type(e).__name__}). Details are in the Gameshelf log - "
+                                            "Settings → Updates → Copy debug info includes it."})
 
         def route(self, path, b):
             if path == "/api/launch":

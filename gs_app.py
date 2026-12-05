@@ -1,20 +1,21 @@
-"""Gameshelf: Background jobs and the command-line entry points."""
+"""Gameshelf: Background jobs, upgrades between versions and the command line."""
 
 from __future__ import annotations
 
-from http.server import ThreadingHTTPServer
-from pathlib import Path
 import json
 import shutil
 import subprocess
 import sys
 import threading
 import time
+from http.server import ThreadingHTTPServer
+from pathlib import Path
 
 from gs_util import (
     ACTIVE_PROFILE,
     APP,
     battery_saver_on,
+    bug,
     DATA_DIR,
     edition,
     flatpaks,
@@ -22,25 +23,30 @@ from gs_util import (
     HOME,
     http_get,
     in_game_mode,
-    is_port,
     load_config,
     log,
     LOG_FILE,
     on_battery,
     on_deck_hardware,
     PORT,
+    report,
     update_config,
     VERSION,
 )
-from gs_db import (DB)
-from gs_sources import (fill_steam_store_cache, import_lutris, Library, owned_steam_appids)
+from gs_db import (DB, set_extra)
+from gs_steam import (fill_steam_store_cache, owned_steam_appids, sync_steam)
+from gs_sources import (Library)
+from gs_online import (DB_REF, game_extras, game_news, protondb_eligible, protondb_tier, steam_features)
 from gs_metadata import (Metadata)
-from gs_launch import (Launcher, Updater, vtuple)
-from gs_tools import (check_project_update, guess_repo, PlaytimeWatcher, sync_steam)
+from gs_migrate import migrate
+from gs_launch import (Launcher, Updater)
+from gs_installs import (check_project_update, guess_repo)
 from gs_system import (set_autostart)
-from gs_insights import (game_extras, protondb_eligible, protondb_tier, set_extra, Sizes, wishlist_check)
-from gs_features import (ensure_app_files, game_news, PHONE, phone_cfg)
-from gs_extras import (DB_REF, DropFolder, hide_non_games, profiles, steam_features, weekly_recap)
+from gs_wishlist import (wishlist_check)
+from gs_profiles import (profiles)
+from gs_playtime import (PlaytimeWatcher, weekly_recap)
+from gs_cleanup import (DropFolder, hide_non_games, Sizes)
+from gs_sharing import (ensure_app_files, PHONE, phone_cfg)
 from gs_deck import (add_gameshelf_to_steam, deck_setup)
 from gs_server import (make_handler)
 
@@ -86,7 +92,7 @@ class Background(threading.Thread):
                     try:
                         fn()
                     except Exception as e:  # noqa: BLE001
-                        log(f"background {job}:", e)
+                        report(f"background {job}:", e)
 
     def hltb(self):
         n = 0
@@ -97,7 +103,7 @@ class Background(threading.Thread):
             try:
                 game_extras(self.db, g)
             except Exception as e:  # noqa: BLE001
-                log("hltb:", g["title"], e)
+                report("hltb:", g["title"], e)
             n += 1
             time.sleep(4)
 
@@ -113,7 +119,7 @@ class Background(threading.Thread):
                 data = (d.get(str(g["steam_appid"])) or {}).get("data")
                 set_extra(self.db, g["id"], steamf=steam_features(data) if data else {"features": [], "t": int(time.time())})
             except Exception as e:  # noqa: BLE001
-                log("steam features:", g["title"], e)
+                report("steam features:", g["title"], e)
             n += 1
             time.sleep(2)
 
@@ -124,7 +130,7 @@ class Background(threading.Thread):
             try:
                 game_news(self.db, g, max_age=11 * 3600)
             except Exception as e:  # noqa: BLE001
-                log("news:", g["title"], e)
+                report("news:", g["title"], e)
             time.sleep(1.5)
 
     def protondb(self):
@@ -138,7 +144,7 @@ class Background(threading.Thread):
             try:
                 set_extra(self.db, g["id"], protondb=protondb_tier(g["steam_appid"]))
             except Exception as e:  # noqa: BLE001
-                log("protondb:", g["title"], e)
+                report("protondb:", g["title"], e)
             n += 1
             time.sleep(1.5)
 
@@ -147,6 +153,14 @@ class Background(threading.Thread):
 # =========================================================================== #
 def serve():
     DATA_DIR.mkdir(parents=True, exist_ok=True)
+    # a background job that crashes should say why in the log, with the full traceback
+    threading.excepthook = lambda a: None if a.exc_type is SystemExit else \
+        bug(f"background job {a.thread.name if a.thread else ''}", a.exc_value)
+    for retired in ("gs_tools.py", "gs_insights.py", "gs_features.py", "gs_extras.py"):   # merged into others in 1.12.1
+        try:
+            (HERE / retired).unlink(missing_ok=True)
+        except OSError:
+            pass
     db = DB()
     lib = Library(db)
     meta = Metadata(db)
@@ -158,112 +172,8 @@ def serve():
         set_autostart(cfg.get("autostart", True))
     except OSError as e:
         log("autostart:", e)
-    if cfg.get("meta_version") != VERSION:   # new version may find art the old one couldn't
-        with db.lock:
-            db.c.execute("UPDATE games SET meta='pending' WHERE meta IN ('notfound','error')")
-            db.c.commit()
-        if vtuple(cfg.get("meta_version") or "0") < (1, 9, 1):
-            for g in db.all("source IN ('folder','manual')"):       # 1.9.1: name recomps again (1.8.1 let scans undo it)
-                if is_port(g) and "title" not in json.loads(g.get("locked") or "[]"):
-                    set_extra(db, g["id"], folder_id_done=False)
-                    db.update(g["id"], meta="pending")
-        if vtuple(cfg.get("meta_version") or "0") < (1, 8, 2):
-            # 1.8.2: games whose 'folder' was a whole library folder (Lutris Jak II = PS2 Games) were credited
-            # with other games' play time. Reset them to what their launcher says.
-            try:
-                shared = PlaytimeWatcher.shared_dirs(db.all("installed=1"))
-                truth = {g["id"]: g for g in import_lutris(set())}
-                for g in db.all("installed=1"):
-                    if (g.get("path") or "").lower().rstrip("/") + "/" in shared and g["source"] == "lutris" and g["id"] in truth:
-                        t = truth.get(g["id"], {})
-                        with db.lock:
-                            db.c.execute("UPDATE games SET playtime=?, last_played=?, path=COALESCE(?, path) WHERE id=?",
-                                         (t.get("playtime", 0), t.get("last_played", 0), t.get("path"), g["id"]))
-                            db.c.execute("DELETE FROM play_log WHERE game_id=?", (g["id"],))
-                            db.c.commit()
-                        log("reset play time for", g["title"], "to", t.get("playtime", 0), "min")
-            except Exception as e:  # noqa: BLE001
-                log("1.8.2 play time fix:", e)
-        if vtuple(cfg.get("meta_version") or "0") < (1, 8, 1):
-            for g in db.all("source IN ('folder','manual')"):       # 1.8.1: rename recomps the earlier check skipped
-                if is_port(g) and "title" not in json.loads(g.get("locked") or "[]"):
-                    set_extra(db, g["id"], folder_id_done=False)
-                    db.update(g["id"], meta="pending")
-        if vtuple(cfg.get("meta_version") or "0") < (1, 7, 0):
-            for g in db.all("source IN ('folder','manual')"):       # 1.7.0 names recomps after the game they play
-                if is_port(g) and "title" not in json.loads(g.get("locked") or "[]"):
-                    set_extra(db, g["id"], folder_id_done=False)
-                    db.update(g["id"], meta="pending")
-        if vtuple(cfg.get("meta_version") or "0") < (1, 6, 0):
-            for g in db.all("source IN ('folder','manual')"):       # 1.6.0 finds the game each recomp plays
-                if not is_port(g):
-                    continue
-                locked = set(json.loads(g.get("locked") or "[]"))
-                ex = json.loads(g.get("extra") or "{}")
-                for k in ("folder_id_done", "lr_match", "lr_match_done", "original"):
-                    ex.pop(k, None)
-                ex["force_refresh"] = "cover" not in locked
-                upd = {"extra": json.dumps(ex), "meta": "pending"}
-                if "cover" not in locked and "/gameshelf/img/" in str(g.get("cover") or ""):
-                    upd["cover"] = None
-                db.update(g["id"], **upd)
-        if vtuple(cfg.get("meta_version") or "0") < (1, 5, 2):
-            for g in db.all("source IN ('folder','manual','rom')"):      # sequels were sometimes matched to the original
-                locked = set(json.loads(g.get("locked") or "[]"))
-                ex = json.loads(g.get("extra") or "{}")
-                if not ex.get("lr_match") or "cover" in locked:
-                    continue
-                for k in ("lr_match", "lr_match_done"):
-                    ex.pop(k, None)
-                ex["force_refresh"] = True
-                upd = {"extra": json.dumps(ex), "meta": "pending"}
-                if "/gameshelf/img/" in str(g.get("cover") or ""):
-                    upd["cover"] = None
-                db.update(g["id"], **upd)
-        if vtuple(cfg.get("meta_version") or "0") < (1, 5, 1):
-            for g in db.all("source IN ('folder','manual')"):
-                locked = set(json.loads(g.get("locked") or "[]"))
-                ex = json.loads(g.get("extra") or "{}")
-                if "cover" in locked:
-                    continue
-                stale_hdr = ex.pop("header", None)
-                cov = str(g.get("cover") or "")
-                upd = {"extra": json.dumps(ex)}
-                if stale_hdr and cov.endswith(("_header.jpg", "_header.png")):
-                    upd.update(cover=None, meta="pending")     # it was showing an old match's banner
-                db.update(g["id"], **upd)
-        if vtuple(cfg.get("meta_version") or "0") < (1, 5, 0):
-            for g in db.all("source IN ('folder','manual')"):   # 1.5.0 reads games' own files to identify them
-                locked = set(json.loads(g.get("locked") or "[]"))
-                ex = json.loads(g.get("extra") or "{}")
-                ex.pop("folder_id_done", None)
-                ex["force_refresh"] = "cover" not in locked
-                upd = {"meta": "pending", "extra": json.dumps(ex)}
-                if "steam_appid" not in locked:
-                    upd["steam_appid"] = None
-                db.update(g["id"], **upd)
-        if vtuple(cfg.get("meta_version") or "0") < (1, 4, 0):
-            with db.lock:      # 1.4.0 can identify ROMs from their contents: look at every ROM once
-                db.c.execute("UPDATE games SET meta='pending' WHERE source='rom'")
-                db.c.commit()
-        if vtuple(cfg.get("meta_version") or "0") < (1, 2, 2):
-            # 1.2.2 fixes bad Steam / box-art matches: redo automatic matches (anything you set by hand is kept)
-            for g in db.all("source IN ('folder','manual','rom')"):
-                locked = set(json.loads(g.get("locked") or "[]"))
-                ex = json.loads(g.get("extra") or "{}")
-                for k in ("lr_match", "lr_match_done", "art_source"):
-                    ex.pop(k, None)
-                ex["force_refresh"] = "cover" not in locked
-                upd = {"meta": "pending", "extra": json.dumps(ex)}
-                if "steam_appid" not in locked and g["source"] != "steam":
-                    upd["steam_appid"] = None
-                for k in ("cover", "hero", "logo"):
-                    if k not in locked and g.get(k) and "/gameshelf/img/" in str(g.get(k)):
-                        upd[k] = None      # drop auto-downloaded art; it's fetched again with the new rules
-                for k in ("description", "developer", "publisher", "release", "genres"):
-                    if k not in locked:
-                        upd[k] = None
-                db.update(g["id"], **upd)
+    if cfg.get("meta_version") != VERSION:
+        migrate(db, cfg.get("meta_version"), VERSION)
         update_config(meta_version=VERSION)
     srv = ThreadingHTTPServer(("127.0.0.1", PORT), make_handler(db, lib, meta, launcher, updater, sizes))
     updater.start()
@@ -275,7 +185,7 @@ def serve():
         try:
             log("Steam Deck setup:", deck_setup())
         except Exception as e:  # noqa: BLE001
-            log("deck setup:", e)
+            report("deck setup:", e)
     ACTIVE_PROFILE[0] = cfg.get("active_profile") or "main" if any(p["id"] == cfg.get("active_profile") for p in profiles()) else "main"
     if phone_cfg()["enabled"]:
         try:
@@ -299,7 +209,7 @@ def serve():
                             ex["gh_latest"] = info["latest"]; ex.setdefault("gh_repo", info["repo"])
                             db.update(g["id"], extra=json.dumps(ex))
                     except Exception as e:  # noqa: BLE001
-                        log("project check", g["title"], e)
+                        report("project check", g["title"], e)
                     time.sleep(3)
             time.sleep(12 * 3600)
     threading.Thread(target=project_checks, daemon=True).start()
@@ -311,7 +221,7 @@ def serve():
                 if load_config()["sources"].get("steam", True) and fill_steam_store_cache(sorted(owned_steam_appids())):
                     lib.scan(); meta.wake.set()
             except Exception as e:  # noqa: BLE001
-                log("steam owned games:", e)
+                report("steam owned games:", e)
             time.sleep(12 * 3600)
     threading.Thread(target=steam_owned_names, daemon=True).start()
     log(f"{APP} {VERSION} on http://127.0.0.1:{PORT}")

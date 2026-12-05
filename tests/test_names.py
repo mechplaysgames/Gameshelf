@@ -3,7 +3,7 @@ import unittest
 
 import _env  # noqa: F401  (sets up a fake home first)
 from gs_util import camel_split, clean_rom_title, expand_abbrev, is_port, norm, pretty_folder, similar
-from gs_extras import NON_GAME_RE
+from gs_cleanup import NON_GAME_RE
 
 
 class RomTitles(unittest.TestCase):

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 import difflib
 import json
 import os
@@ -12,6 +11,7 @@ import subprocess
 import threading
 import time
 import urllib.request
+from pathlib import Path
 
 
 
@@ -33,6 +33,39 @@ UA = f"Gameshelf/{VERSION} (personal game library; +https://github.com)"
 def log(*a):
     msg = time.strftime("%Y-%m-%d %H:%M:%S ") + " ".join(str(x) for x in a)
     print(msg, flush=True)
+
+
+_WARNED: dict[str, float] = {}
+
+
+def warn(key: str, *msg, every: int = 3600):
+    """Log a problem that's expected now and then (offline, a site down, a bad API key) - at most once per
+    `every` seconds for the same kind of problem, so the log shows it without filling up."""
+    now = time.time()
+    if now - _WARNED.get(key, 0) >= every:
+        _WARNED[key] = now
+        log("warning:", *msg)
+
+
+def bug(where: str, e: BaseException):
+    """Log an unexpected error with its full traceback (these are bugs worth reporting)."""
+    import traceback  # noqa: PLC0415
+    log(f"unexpected error in {where}: {type(e).__name__}: {e}\n" + "".join(traceback.format_exception(e)).rstrip())
+
+
+# errors that are just a message for you (e.g. "Close Steam first"), as opposed to bugs
+USER_ERRORS = (RuntimeError, ValueError, FileNotFoundError, PermissionError, TimeoutError, ConnectionError)
+
+
+def report(*a):
+    """Log a caught error: a one-liner for everyday problems (offline, file missing, a message for you),
+    the full traceback for anything unexpected (a bug). Call as report("what failed:", details..., e)."""
+    *parts, e = a
+    if isinstance(e, (OSError, *USER_ERRORS, subprocess.SubprocessError)):
+        log(*parts, e)
+    else:
+        bug(" ".join(str(p) for p in parts).rstrip(": "), e)
+
 
 
 # =========================================================================== #
@@ -203,8 +236,8 @@ def flatpaks() -> set[str]:
                 out = subprocess.run(["flatpak", "list", "--app", "--columns=application"],
                                      capture_output=True, text=True, timeout=15).stdout
                 _FLATPAKS = {l.strip() for l in out.splitlines() if l.strip()}
-            except Exception:  # noqa: BLE001
-                pass
+            except Exception as e:  # noqa: BLE001
+                warn("flatpak-list", "couldn't list flatpak apps:", repr(e))
     return _FLATPAKS
 
 
@@ -410,3 +443,38 @@ def reset_flatpaks():
     """Forget the cached flatpak list (after installing one)."""
     global _FLATPAKS
     _FLATPAKS = None
+
+
+# ---- Your own folders -------------------------------------------------------- #
+EXE_SKIP = re.compile(r"(unins|uninstall|crash|setup|redist|vcredist|dxweb|dxsetup|oalinst|dotnet|ndp\d|"
+                      r"ubisoftconnect|easyanticheat|eac_|updater|bssndrpt|capabilit|install|clean|rebuild|"
+                      r"test_|config|settings|dxwebsetup|physx|ue4prereq|prereq|helper|server|benchmark|"
+                      r"apprun-hooks|\.so\b)", re.I)
+
+
+# =========================================================================== #
+# Web requests and desktop notifications
+# =========================================================================== #
+BROWSER_UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+
+
+def http_post_json(url: str, data, headers=None, timeout=15):
+    req = urllib.request.Request(url, data=json.dumps(data).encode(), method="POST",
+                                 headers={"User-Agent": UA, "Content-Type": "application/json", **(headers or {})})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.loads(r.read())
+
+
+def notify(title: str, body: str, url: str | None = None):
+    """Desktop notification (KDE/GNOME)."""
+    try:
+        if shutil.which("notify-send"):
+            subprocess.Popen(["notify-send", "-a", "Gameshelf", "-i", "applications-games", title, body],
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        elif shutil.which("gdbus"):
+            subprocess.Popen(["gdbus", "call", "--session", "--dest", "org.freedesktop.Notifications", "--object-path",
+                              "/org/freedesktop/Notifications", "--method", "org.freedesktop.Notifications.Notify",
+                              "Gameshelf", "0", "applications-games", title, body, "[]", "{}", "8000"],
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError as e:
+        log("notification failed:", e)

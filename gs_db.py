@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from datetime import date as _date
+import json
 import sqlite3
 import threading
 import time
+from datetime import date as _date
 
 from gs_util import (ACTIVE_PROFILE, DB_FILE)
 
@@ -109,3 +110,15 @@ class DB:
         with self.lock:
             self.c.execute("DELETE FROM games WHERE id=?", (gid,))
             self.c.commit()
+
+
+def set_extra(db: "DB", gid: str, **kv):
+    """Change a few keys of a game's extra data without overwriting what other threads wrote meanwhile."""
+    with db.lock:
+        r = db.c.execute("SELECT extra FROM games WHERE id=?", (gid,)).fetchone()
+        if not r:
+            return
+        ex = json.loads(r[0] or "{}")
+        ex.update(kv)
+        db.c.execute("UPDATE games SET extra=? WHERE id=?", (json.dumps(ex), gid))
+        db.c.commit()

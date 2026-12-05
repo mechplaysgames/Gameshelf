@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from datetime import datetime
-from pathlib import Path
 import html as htmlmod
 import json
 import os
@@ -13,23 +11,34 @@ import sqlite3
 import threading
 import time
 import urllib.request
+from datetime import datetime
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from gs_util import (
     BIOS_RE,
-    CACHE_DIR,
     camel_split,
     clean_rom_title,
+    EXE_SKIP,
     HOME,
-    http_get,
     load_config,
     log,
     norm,
     parse_vdf_text,
     PLATFORMS,
     pretty_folder,
+    report,
     similar,
     update_config,
+)
+from gs_steam import (
+    owned_steam_appids,
+    steam_art,
+    steam_playtimes,
+    steam_roots,
+    steam_schema_name,
+    steam_store_cache,
+    sync_steam,
 )
 
 if TYPE_CHECKING:
@@ -50,115 +59,6 @@ def G(source, key, title, **kw) -> dict:
 
 # ---- Steam ---------------------------------------------------------------- #
 STEAM_TOOLS = re.compile(r"^(proton\b|steam linux runtime|steamworks|steamvr|.*redistributable)", re.I)
-
-
-def steam_roots() -> list[Path]:
-    out, seen = [], set()
-    for c in (HOME / ".local/share/Steam", HOME / ".steam/steam", HOME / ".steam/root",
-              HOME / ".var/app/com.valvesoftware.Steam/.local/share/Steam"):
-        if (c / "steamapps").is_dir():
-            r = c.resolve()
-            if r not in seen:
-                seen.add(r); out.append(c)
-    return out
-
-
-def steam_art(root: Path, appid: str) -> dict:
-    out = {}
-    lc = root / "appcache/librarycache"
-    names = {"cover": ("library_600x900", "library_capsule"), "hero": ("library_hero",), "logo": ("logo",),
-             "header": ("header", "library_header")}
-    d = lc / appid
-    for kind, bases in names.items():
-        cands = []
-        for base in bases:
-            if d.is_dir():
-                cands += [p for p in d.rglob(f"{base}*") if p.suffix.lower() in (".jpg", ".png") and "blur" not in p.name]
-            cands += [p for p in (lc / f"{appid}_{base}.jpg", lc / f"{appid}_{base}.png") if p.exists()]
-        if cands:
-            out[kind] = str(sorted(cands, key=lambda p: "_2x" not in p.name)[0])
-    return out
-
-
-def steam_playtimes(root: Path) -> dict[str, tuple[int, int]]:
-    out = {}
-    for lc in (root / "userdata").glob("*/config/localconfig.vdf"):
-        try:
-            d = parse_vdf_text(lc.read_text(errors="ignore"))
-            apps = d["UserLocalConfigStore"]["Software"]["Valve"]["Steam"]["apps"]
-        except (KeyError, OSError):
-            continue
-        for appid, v in apps.items():
-            if isinstance(v, dict):
-                pt, lp = int(v.get("Playtime", 0) or 0), int(v.get("LastPlayed", 0) or 0)
-                old = out.get(appid, (0, 0))
-                out[appid] = (max(pt, old[0]), max(lp, old[1]))
-    return out
-
-
-STEAM_STORE_CACHE = CACHE_DIR / "steam_store.json"
-
-
-def steam_store_cache() -> dict:
-    try:
-        return json.loads(STEAM_STORE_CACHE.read_text())
-    except (OSError, json.JSONDecodeError):
-        return {}
-
-
-def owned_steam_appids() -> set[str]:
-    """Every app in your Steam library has a folder of cached artwork, installed or not."""
-    out = set()
-    for root in steam_roots():
-        lc = root / "appcache/librarycache"
-        if lc.is_dir():
-            for d in lc.iterdir():
-                if d.name.isdigit():
-                    out.add(d.name)
-                else:
-                    m = re.match(r"^(\d+)_library_600x900", d.name)   # older flat layout
-                    if m:
-                        out.add(m.group(1))
-    return out
-
-
-def fill_steam_store_cache(appids: list[str]) -> int:
-    """Look up names/types for many apps at once (Steam's public store service, no key needed)."""
-    cache = steam_store_cache()
-    todo = [a for a in appids if a not in cache or time.time() - cache[a].get("t", 0) > 60 * 86400]
-    done = 0
-    for i in range(0, len(todo), 100):
-        batch = todo[i:i + 100]
-        q = json.dumps({"ids": [{"appid": int(a)} for a in batch],
-                        "context": {"language": "english", "country_code": "US"}, "data_request": {}})
-        try:
-            r = http_get("https://api.steampowered.com/IStoreBrowseService/GetItems/v1/?input_json=" + urllib.parse.quote(q),
-                         timeout=30)
-        except Exception as e:  # noqa: BLE001
-            log("steam store lookup failed:", e)
-            break
-        for it in (r.get("response") or {}).get("store_items", []):
-            a = str(it.get("id"))
-            cache[a] = {"name": it.get("name") or "", "type": it.get("type"), "ok": it.get("success") == 1, "t": int(time.time())}
-            done += 1
-        time.sleep(1.5)
-    if done:
-        STEAM_STORE_CACHE.parent.mkdir(parents=True, exist_ok=True)
-        STEAM_STORE_CACHE.write_text(json.dumps(cache))
-    return done
-
-
-def steam_schema_name(root: Path, appid: str) -> str | None:
-    """Fallback name for games no longer on the store, from Steam's achievement schema."""
-    p = root / "appcache/stats" / f"UserGameStatsSchema_{appid}.bin"
-    if not p.exists():
-        return None
-    try:
-        m = re.search(rb"gamename\x00([^\x00]{2,120})\x00", p.read_bytes()[:4096])
-        n = m.group(1).decode("utf-8", "ignore") if m else None
-        return None if not n or n.startswith("ValveTestApp") else n
-    except OSError:
-        return None
 
 
 def import_steam() -> list[dict]:
@@ -356,13 +256,6 @@ def lutris_game_file(configpath: str | None, flatpak: bool) -> str | None:
             if m and Path(os.path.expanduser(m.group(1))).is_file():
                 return os.path.expanduser(m.group(1))
     return None
-
-
-# ---- Your own folders -------------------------------------------------------- #
-EXE_SKIP = re.compile(r"(unins|uninstall|crash|setup|redist|vcredist|dxweb|dxsetup|oalinst|dotnet|ndp\d|"
-                      r"ubisoftconnect|easyanticheat|eac_|updater|bssndrpt|capabilit|install|clean|rebuild|"
-                      r"test_|config|settings|dxwebsetup|physx|ue4prereq|prereq|helper|server|benchmark|"
-                      r"apprun-hooks|\.so\b)", re.I)
 SKIP_DIRS = {"_commonredist", "~common redist", "_redist", "redist", "redistributables", "directx", "support",
              "easyanticheat", "battleye", ".pad", "__pycache__", "node_modules", ".git", "logs", "saves", "screenshots",
              "apprun-hooks", "lib", "lib64", "libs", "plugins", "mods", "bin32", "engine", "gamelauncher"}
@@ -508,7 +401,6 @@ class Library:
         self.status = {"scanning": False, "last_scan": 0, "counts": {}, "errors": []}
 
     def scan(self):
-        from gs_tools import sync_steam  # noqa: PLC0415 (avoid import cycle)
         if not self.scan_lock.acquire(blocking=False):
             return
         try:
@@ -522,7 +414,7 @@ class Library:
                     found[name] = fn(*a)
                 except Exception as e:  # noqa: BLE001
                     errors.append(f"{name}: {e}")
-                    log(f"scan {name} failed:", e)
+                    report(f"scan {name} failed:", e)
 
             src = cfg["sources"]
             if src.get("steam", True):
@@ -542,7 +434,7 @@ class Library:
                 try:
                     sync_steam(self.db, auto=True)
                 except Exception as e:  # noqa: BLE001
-                    log("steam sync skipped:", e)
+                    report("steam sync skipped:", e)
             self.status.update(scanning=False, last_scan=int(time.time()), errors=errors,
                                counts={k: len(v) for k, v in found.items()})
             log("scan done:", self.status["counts"])

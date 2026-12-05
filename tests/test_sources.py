@@ -18,7 +18,7 @@ class Scan(unittest.TestCase):
                                {"path": str(_env.HOME / "Emulation/roms/snes"), "type": "roms", "platform": "snes"}],
                       sources={"steam": True, "heroic": True, "lutris": True, "folders": True})
         cls.db = DB(_env.HOME / "scan-test.db")
-        with mock.patch("gs_tools.steam_running", return_value=True):
+        with mock.patch("gs_steam.steam_running", return_value=True):
             Library(cls.db).scan()
         cls.games = {g["title"]: g for g in cls.db.all()}
 
@@ -42,7 +42,7 @@ class Scan(unittest.TestCase):
     def test_rescan_keeps_your_changes(self):
         gid = self.games["Hollow Knight"]["id"]
         self.db.update(gid, favorite=1, status="playing")
-        with mock.patch("gs_tools.steam_running", return_value=True):
+        with mock.patch("gs_steam.steam_running", return_value=True):
             Library(self.db).scan()
         g = self.db.get(gid)
         self.assertEqual((g["favorite"], g["status"]), (1, "playing"))

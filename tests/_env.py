@@ -8,6 +8,7 @@ import os
 import socket
 import sys
 import tempfile
+import warnings
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
@@ -56,6 +57,7 @@ def env_for(h: Path = HOME, **extra) -> dict:
     return e
 
 
+warnings.simplefilter("ignore", ResourceWarning)   # test databases/log files are closed when the run ends
 build_home()
 os.environ.clear()
 os.environ.update(env_for())

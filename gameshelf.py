@@ -17,24 +17,32 @@ import sys
 from pathlib import Path
 
 # The version lives here (the release workflow and older updaters read it from this line).
-VERSION = "1.12.0"
+VERSION = "1.12.1"
 
-# The app itself is split across the gs_*.py files next to this one:
-#   gs_util      paths, config, helpers, platforms, Steam Deck detection
-#   gs_db        the library database
-#   gs_identify  what a ROM / game folder really is
-#   gs_sources   Steam, Heroic, Lutris, folders, ROMs -> library
-#   gs_metadata  covers, artwork, descriptions, Proton fixes
-#   gs_launch    launching games, self-updater
-#   gs_tools     Steam shortcuts, performance, project updates, save backups, playtime
-#   gs_system    autostart, debug info, screenshots, emulator health, file picker
-#   gs_view      grouping versions, shaping games for the UI
-#   gs_insights  ProtonDB, HowLongToBeat, storage, stats, wishlist
-#   gs_features  fixes, troubleshoot, recomp finder, news, leftovers, phone
-#   gs_extras    duplicates, profiles, cloud saves, planner, health check, sharing, ...
-#   gs_deck      Steam Deck edition
-#   gs_server    web server + API
-#   gs_app       background jobs + command line
+# The app itself is split across the gs_*.py files next to this one (lower ones build on higher ones):
+#   gs_util      paths, config, small helpers, platform list and Steam Deck detection
+#   gs_db        the SQLite library database
+#   gs_identify  working out what a ROM or game folder really is
+#   gs_steam     Steam: its shortcut file (non-Steam games in Game Mode), library folders, whether it's running
+#   gs_sources   importers (Steam, Heroic, Lutris, your folders, ROMs) and library sync
+#   gs_online    info from the web: ProtonDB, HowLongToBeat, Steam news, co-op/age tags, cover choices
+#   gs_metadata  covers, artwork and descriptions
+#   gs_tuning    making Windows games run well: Proton/umu, performance toggles, game fixes, runtimes, troubleshooting
+#   gs_emulators emulators: health check and fixes, widescreen/HD settings
+#   gs_saves     save backups (Ludusavi) and cloud copies (rclone)
+#   gs_launch    launching games and the self-updater
+#   gs_installs  installing and updating games: recomps, GitHub projects, Heroic installs
+#   gs_system    autostart, debug info, screenshots, file picker
+#   gs_view      how games are grouped (versions) and shaped for the UI
+#   gs_wishlist  wishlist and price alerts (prices from CheapShark)
+#   gs_profiles  profiles (kids mode) and per-profile favorites, ratings and playtime
+#   gs_playtime  playtime: live tracking, stats, weekly recap, backlog planner, "I've got N hours"
+#   gs_cleanup   library housekeeping: duplicates, non-games, drop-in folder, leftovers, storage, health check
+#   gs_sharing   other devices: phone access and the shareable collection page
+#   gs_deck      Steam Deck edition: EmuDeck/SteamOS paths and the Game Mode app tile
+#   gs_server    the local web server (UI + JSON API)
+#   gs_migrate   upgrade steps that run once after an update
+#   gs_app       background jobs, upgrades between versions and the command line
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from gs_app import main  # noqa: E402

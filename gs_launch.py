@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 import json
 import os
 import re
@@ -13,6 +12,7 @@ import sys
 import threading
 import time
 import urllib.request
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from gs_util import (
@@ -24,13 +24,15 @@ from gs_util import (
     load_config,
     log,
     PLATFORMS,
+    report,
     retroarch_core,
     UPDATE_REPO,
     VERSION,
     which_any,
 )
 from gs_sources import (_kind)
-from gs_metadata import (installed_protons, umu_gameid)
+from gs_tuning import (apply_fixes, apply_perf, FIXES, installed_protons, umu_gameid)
+from gs_saves import (ludusavi_cmd, save_backup)
 
 if TYPE_CHECKING:
     from gs_db import DB
@@ -72,7 +74,6 @@ class Launcher:
         return order[0]
 
     def build(self, g: dict, dry=False) -> tuple[list[str], dict, str | None]:
-        from gs_features import apply_fixes  # noqa: PLC0415 (avoid import cycle)
         cfg = load_config()
         L = json.loads(g.get("launch") or "{}")
         extra = json.loads(g.get("extra") or "{}")
@@ -160,8 +161,6 @@ class Launcher:
         self.db.update(g["id"], extra=json.dumps(extra))
 
     def launch(self, gid: str) -> str:
-        from gs_features import FIXES  # noqa: PLC0415 (avoid import cycle)
-        from gs_tools import apply_perf, ludusavi_cmd, save_backup  # noqa: PLC0415 (avoid import cycle)
         g = self.db.get(gid)
         if not g:
             raise RuntimeError("Game not found")
@@ -178,7 +177,7 @@ class Launcher:
             try:
                 save_backup(g)        # finish the backup before the game can touch its saves
             except Exception as e:  # noqa: BLE001
-                log("backup skipped:", e)
+                report("backup skipped:", e)
         log("launch:", g["title"], "→", " ".join(shlex.quote(c) for c in cmd),
             f"[GAMEID={env.get('GAMEID')} PROTON={env.get('GAMESHELF_PROTON_NAME')}]" if "PROTONPATH" in env else "")
         (DATA_DIR / "logs").mkdir(parents=True, exist_ok=True)
@@ -276,19 +275,30 @@ class Updater(threading.Thread):
                 self.install(tag, url)
         except Exception as e:  # noqa: BLE001
             self.state["error"] = str(e)
-            log("update check failed:", e)
+            report("update check failed:", e)
         finally:
             self.state["busy"] = False
         return self.state
 
     def install(self, tag: str, url: str):
         import tempfile
-        import zipfile
         log(f"updating {VERSION} -> {tag}")
         data = http_get(url, timeout=120, raw=True)
         with tempfile.TemporaryDirectory(prefix="gameshelf-update-") as tmp:
             zpath = Path(tmp) / "update.zip"
             zpath.write_bytes(data)
+            new_ver = self.install_zip(zpath)
+        (DATA_DIR / "update.json").write_text(json.dumps({"from": VERSION, "to": new_ver, "time": int(time.time())}))
+        log(f"updated to {new_ver} - restarting")
+        self.restart()
+
+    def install_zip(self, zpath: Path, app: Path | None = None) -> str:
+        """Check an update zip, install it over the app folder and make sure it starts.
+        If the new version doesn't start, the previous one is put back. Returns the new version."""
+        import tempfile
+        import zipfile
+        app = app or HERE
+        with tempfile.TemporaryDirectory(prefix="gameshelf-update-") as tmp:
             with zipfile.ZipFile(zpath) as z:
                 for n in z.namelist():  # refuse anything that would escape the temp folder
                     if n.startswith("/") or ".." in Path(n).parts:
@@ -304,21 +314,45 @@ class Updater(threading.Thread):
                                  capture_output=True, text=True)
             if chk.returncode != 0:
                 raise RuntimeError("update failed a safety check: " + chk.stderr[-300:])
-            backup = HERE.parent / "app.previous"
+            backup = app.parent / "app.previous"
             shutil.rmtree(backup, ignore_errors=True)
-            shutil.copytree(HERE, backup, ignore=shutil.ignore_patterns("__pycache__"))
-            for f in {*self.FILES, *(p.name for p in src.iterdir() if p.is_file() and p.suffix in (".py", ".html", ".js", ".css", ".svg", ".sh", ".md"))}:
-                if (src / f).exists():
-                    shutil.copy2(src / f, HERE / f)
-            if (src / "deck").is_dir():
-                shutil.copytree(src / "deck", HERE / "deck", dirs_exist_ok=True)
-            shutil.rmtree(HERE / "__pycache__", ignore_errors=True)
+            shutil.copytree(app, backup, ignore=shutil.ignore_patterns("__pycache__"))
+            try:
+                for f in {*self.FILES, *(p.name for p in src.iterdir() if p.is_file() and p.suffix in (".py", ".html", ".js", ".css", ".svg", ".sh", ".md"))}:
+                    if (src / f).exists():
+                        shutil.copy2(src / f, app / f)
+                if (src / "deck").is_dir():
+                    shutil.copytree(src / "deck", app / "deck", dirs_exist_ok=True)
+                for stale in app.glob("gs_*.py"):         # modules a newer version merged or renamed
+                    if not (src / stale.name).exists():
+                        stale.unlink()
+                shutil.rmtree(app / "__pycache__", ignore_errors=True)
+                # does the new version start? (loads every module)
+                run = subprocess.run([sys.executable, str(app / "gameshelf.py"), "help"], capture_output=True, text=True, timeout=120)
+                if run.returncode != 0:
+                    raise RuntimeError("the new version didn't start: " + (run.stderr or run.stdout)[-400:])
+            except Exception:
+                self.restore(backup, app)
+                raise
             icon = HOME / ".local/share/icons/hicolor/scalable/apps/gameshelf.svg"
             if (src / "gameshelf.svg").exists() and icon.parent.exists():
                 shutil.copy2(src / "gameshelf.svg", icon)
-        (DATA_DIR / "update.json").write_text(json.dumps({"from": VERSION, "to": new_ver.group(1), "time": int(time.time())}))
-        log(f"updated to {new_ver.group(1)} - restarting")
-        self.restart()
+        return new_ver.group(1)
+
+    @staticmethod
+    def restore(backup: Path, app: Path):
+        """Put the previous version back (after a failed update)."""
+        log("update failed - putting the previous version back")
+        for p in app.iterdir():
+            if p.is_file() and not (backup / p.name).exists():
+                p.unlink()
+        for p in backup.iterdir():
+            if p.is_file():
+                shutil.copy2(p, app / p.name)
+            elif p.is_dir():
+                shutil.rmtree(app / p.name, ignore_errors=True)
+                shutil.copytree(p, app / p.name)
+        shutil.rmtree(app / "__pycache__", ignore_errors=True)
 
     def restart(self):
         # wait for games we're tracking playtime for to finish first

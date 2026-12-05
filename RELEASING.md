@@ -2,25 +2,33 @@
 
 ## How the code is laid out
 
-`gameshelf.py` is a small launcher that holds the version number. The app itself is in the `gs_*.py` files next to it:
+`gameshelf.py` is a small launcher that holds the version number. The app itself is in the `gs_*.py` files next to it, listed here so that each file only builds on the ones above it:
 
 | File | What's in it |
 |---|---|
-| `gs_util.py` | paths, config, small helpers, platform list, Steam Deck detection |
-| `gs_db.py` | the library database |
+| `gs_util.py` | paths, config, small helpers, platform list and Steam Deck detection |
+| `gs_db.py` | the SQLite library database |
 | `gs_identify.py` | working out what a ROM or game folder really is |
-| `gs_sources.py` | Steam, Heroic, Lutris, your folders and ROMs → the library |
-| `gs_metadata.py` | covers, artwork, descriptions, Proton fixes |
-| `gs_launch.py` | launching games, the self-updater |
-| `gs_tools.py` | Steam shortcuts, performance toggles, project updates, save backups, playtime |
-| `gs_system.py` | autostart, debug info, screenshots, emulator health, file picker |
-| `gs_view.py` | grouping versions of a game, shaping games for the UI |
-| `gs_insights.py` | ProtonDB, HowLongToBeat, storage, stats, wishlist |
-| `gs_features.py` | fixes, troubleshooting, recomp finder, news, leftovers, phone access |
-| `gs_extras.py` | duplicates, profiles, cloud saves, planner, health check, sharing |
-| `gs_deck.py` | the Steam Deck edition |
-| `gs_server.py` | the web server and API |
-| `gs_app.py` | background jobs, upgrades between versions, command line |
+| `gs_steam.py` | Steam: its shortcut file (non-Steam games in Game Mode), library folders, whether it's running |
+| `gs_sources.py` | importers (Steam, Heroic, Lutris, your folders, ROMs) and library sync |
+| `gs_online.py` | info from the web: ProtonDB, HowLongToBeat, Steam news, co-op/age tags, cover choices |
+| `gs_metadata.py` | covers, artwork and descriptions |
+| `gs_tuning.py` | making Windows games run well: Proton/umu, performance toggles, game fixes, runtimes, troubleshooting |
+| `gs_emulators.py` | emulators: health check and fixes, widescreen/HD settings |
+| `gs_saves.py` | save backups (Ludusavi) and cloud copies (rclone) |
+| `gs_launch.py` | launching games and the self-updater |
+| `gs_installs.py` | installing and updating games: recomps, GitHub projects, Heroic installs |
+| `gs_system.py` | autostart, debug info, screenshots, file picker |
+| `gs_view.py` | how games are grouped (versions) and shaped for the UI |
+| `gs_wishlist.py` | wishlist and price alerts (prices from CheapShark) |
+| `gs_profiles.py` | profiles (kids mode) and per-profile favorites, ratings and playtime |
+| `gs_playtime.py` | playtime: live tracking, stats, weekly recap, backlog planner, "I've got N hours" |
+| `gs_cleanup.py` | library housekeeping: duplicates, non-games, drop-in folder, leftovers, storage, health check |
+| `gs_sharing.py` | other devices: phone access and the shareable collection page |
+| `gs_deck.py` | Steam Deck edition: EmuDeck/SteamOS paths and the Game Mode app tile |
+| `gs_server.py` | the local web server (UI + JSON API) |
+| `gs_migrate.py` | upgrade steps that run once after an update (add one here when a release changes stored data) |
+| `gs_app.py` | background jobs, upgrades between versions and the command line |
 | `ui.html` | the whole interface (one page) |
 
 Keep every app file at the top level, not in a subfolder. Gameshelf 1.10 and older only copy top-level files when they update. A test checks this.

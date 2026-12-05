@@ -2,17 +2,17 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 import json
 import os
 import re
 import struct
+import zlib
 import threading
 import time
 import urllib.request
-import zlib
+from pathlib import Path
 
-from gs_util import (CACHE_DIR, camel_split, clean_rom_title, http_get, log, norm)
+from gs_util import (CACHE_DIR, camel_split, clean_rom_title, EXE_SKIP, http_get, norm, report)
 
 
 # =========================================================================== #
@@ -43,7 +43,7 @@ def load_dat(path: str) -> list[dict]:
                 cache.parent.mkdir(parents=True, exist_ok=True)
                 cache.write_text(text)
             except Exception as e:  # noqa: BLE001
-                log("rom database download failed:", path, e)
+                report("rom database download failed:", path, e)
                 text = cache.read_text(errors="ignore") if cache.exists() else ""
         games = []
         for block in re.split(r"\n(?=game \()", text):
@@ -337,7 +337,6 @@ def project_name(folder: Path) -> str | None:
 
 def identify_folder(g: dict) -> dict:
     """Names, developer and Steam id found inside a game's folder."""
-    from gs_sources import EXE_SKIP  # noqa: PLC0415 (avoid import cycle)
     folder = Path(g.get("path") or "")
     if not folder.is_dir():
         return {}

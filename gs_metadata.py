@@ -1,33 +1,34 @@
-"""Gameshelf: Covers, artwork and descriptions; Proton fixes and version selection."""
+"""Gameshelf: Covers, artwork and descriptions."""
 
 from __future__ import annotations
 
-from pathlib import Path
 import difflib
 import json
 import re
 import threading
 import time
 import urllib.request
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from gs_util import (
     alt_titles,
     CACHE_DIR,
     clean_rom_title,
-    HOME,
     http_get,
     is_port,
     load_config,
-    log,
     norm,
-    parse_vdf_text,
     PLATFORMS,
+    report,
     sequel_numbers,
     similar,
+    warn,
 )
 from gs_identify import (clean_company, identify_folder, identify_rom)
-from gs_sources import (fill_steam_store_cache, steam_roots, steam_store_cache, strip_html)
+from gs_steam import (fill_steam_store_cache, steam_store_cache)
+from gs_sources import (strip_html)
+from gs_online import (steam_features)
 
 if TYPE_CHECKING:
     from gs_db import DB
@@ -62,7 +63,8 @@ class Metadata(threading.Thread):
                 return None
             dest.write_bytes(data)
             return str(dest)
-        except Exception:  # noqa: BLE001
+        except Exception as e:  # noqa: BLE001
+            warn("art-download", f"couldn't download art ({urllib.parse.urlparse(url).netloc}):", repr(e))
             return None
 
     # ---------- Steam store ----------
@@ -70,7 +72,8 @@ class Metadata(threading.Thread):
         q = urllib.parse.quote(re.sub(r"[™®©]", "", title))
         try:
             d = http_get(f"https://store.steampowered.com/api/storesearch/?term={q}&cc=us&l=english", timeout=12)
-        except Exception:  # noqa: BLE001
+        except Exception as e:  # noqa: BLE001
+            warn("steam-search", "Steam store search failed:", repr(e))
             return []
         return [i for i in d.get("items", []) if i.get("type") in ("app", "game", None)]
 
@@ -105,7 +108,8 @@ class Metadata(threading.Thread):
         try:
             d = http_get(f"https://store.steampowered.com/api/appdetails?appids={appid}&l=english", timeout=15)
             return (d.get(str(appid)) or {}).get("data") or {}
-        except Exception:  # noqa: BLE001
+        except Exception as e:  # noqa: BLE001
+            warn("steam-details", "Steam store details failed:", repr(e))
             return {}
 
     # ---------- libretro thumbnails (ROMs) ----------
@@ -137,7 +141,7 @@ class Metadata(threading.Thread):
                     cache.parent.mkdir(parents=True, exist_ok=True)
                     cache.write_text(json.dumps(names))
             except Exception as e:  # noqa: BLE001
-                log("libretro index failed for", system, e)
+                report("libretro index failed for", system, e)
                 if cache.exists():
                     names = json.loads(cache.read_text())
         self.libretro_index[system] = names
@@ -200,7 +204,8 @@ class Metadata(threading.Thread):
                 if d:
                     out[kind] = d[0]["url"]
             return out
-        except Exception:  # noqa: BLE001
+        except Exception as e:  # noqa: BLE001
+            warn("steamgriddb", "SteamGridDB failed (check the API key in Settings → Artwork):", repr(e))
             return {}
 
     # ---------- Wikipedia (descriptions for anything) ----------
@@ -222,14 +227,13 @@ class Metadata(threading.Thread):
                     if img and not img.lower().split("?")[0].endswith(".svg"):
                         out["cover"] = img
                     return out
-            except Exception:  # noqa: BLE001
-                pass
+            except Exception as e:  # noqa: BLE001
+                warn("wikipedia", "Wikipedia lookup failed:", repr(e))
             time.sleep(0.5)
         return {}
 
     # ---------- main per-game routine ----------
     def enrich(self, g: dict, force=False):
-        from gs_extras import steam_features  # noqa: PLC0415 (avoid import cycle)
         cfg = load_config()
         locked = set(json.loads(g.get("locked") or "[]"))
         extra = json.loads(g.get("extra") or "{}")
@@ -252,7 +256,7 @@ class Metadata(threading.Thread):
                 fid = identify_folder(g)
             except Exception as e:  # noqa: BLE001
                 fid = {}
-                log("folder id failed for", g["title"], e)
+                report("folder id failed for", g["title"], e)
             new_title = None
             if fid.get("steam_appid") and "steam_appid" not in locked:
                 # check the id really is this game (some modified copies use other games' ids)
@@ -321,7 +325,7 @@ class Metadata(threading.Thread):
                 ident = identify_rom(g)
             except Exception as e:  # noqa: BLE001
                 ident = None
-                log("rom id failed for", g["title"], e)
+                report("rom id failed for", g["title"], e)
             extra["rom_id_done"] = True
             if ident:
                 extra["rom_id"] = {k: ident.get(k) for k in ("name", "serial") if ident.get(k)}
@@ -427,109 +431,5 @@ class Metadata(threading.Thread):
                     ex = json.loads(self.db.get(g["id"])["extra"]); ex.pop("force_refresh", None)
                     self.db.update(g["id"], extra=json.dumps(ex))
             except Exception as e:  # noqa: BLE001
-                log("metadata error for", g["title"], e)
+                report("metadata error for", g["title"], e)
                 self.db.update(g["id"], meta="error")
-
-
-# =========================================================================== #
-# Proton: per-game fixes (umu GAMEID) and automatic version selection
-# =========================================================================== #
-def installed_protons() -> list[tuple[str, str]]:
-    """[(display name, PROTONPATH value)] best-first. Names umu understands are downloaded on demand."""
-    out = [("GE-Proton (latest)", "GE-Proton"), ("UMU-Proton (latest)", "UMU-Latest")]
-    found = []
-    for root in steam_roots():
-        libs = [root / "steamapps"]
-        lf = root / "steamapps/libraryfolders.vdf"
-        if lf.exists():
-            try:
-                libs += [Path(v["path"]) / "steamapps" for v in parse_vdf_text(lf.read_text(errors="ignore"))
-                         .get("libraryfolders", {}).values() if isinstance(v, dict) and v.get("path")]
-            except OSError:
-                pass
-        for lib in libs:
-            for d in (lib / "common").glob("Proton*"):
-                if (d / "proton").exists():
-                    found.append((d.name, str(d)))
-        for d in (root / "compatibilitytools.d").glob("*"):
-            if (d / "proton").exists():
-                found.append((d.name, str(d)))
-    for d in (HOME / ".local/share/umu/compatibilitytools").glob("*") if (HOME / ".local/share/umu/compatibilitytools").is_dir() else []:
-        if (d / "proton").exists():
-            found.append((d.name, str(d)))
-
-    def rank(item):
-        n = item[0].lower()
-        if "experimental" in n:
-            return (0, 0)
-        if "hotfix" in n:
-            return (3, 0)
-        nums = [int(x) for x in re.findall(r"\d+", n)] or [0]
-        return (1 if "ge" not in n else 2, -nums[0], -(nums[1] if len(nums) > 1 else 0))
-    seen = set()
-    for name, path in sorted(found, key=rank):
-        if name not in seen:
-            seen.add(name); out.append((name, path))
-    return out
-
-
-class UmuDB:
-    """umu-database: maps games from GOG / Epic / Amazon / etc. to the GAMEID that umu's per-game fixes use."""
-    URL = "https://raw.githubusercontent.com/Open-Wine-Components/umu-database/main/umu-database.csv"
-
-    def __init__(self):
-        self.rows: list[dict] = []
-        self.loaded = 0.0
-
-    def load(self):
-        if self.rows and time.time() - self.loaded < 86400:
-            return
-        import csv
-        import io
-        cache = CACHE_DIR / "umu-database.csv"
-        text = ""
-        if cache.exists() and time.time() - cache.stat().st_mtime < 7 * 86400:
-            text = cache.read_text(errors="ignore")
-        else:
-            try:
-                text = http_get(self.URL, timeout=20, raw=True).decode("utf-8", "ignore")
-                cache.parent.mkdir(parents=True, exist_ok=True)
-                cache.write_text(text)
-            except Exception as e:  # noqa: BLE001
-                log("umu-database download failed:", e)
-                text = cache.read_text(errors="ignore") if cache.exists() else ""
-        self.rows = [r for r in csv.DictReader(io.StringIO(text)) if r.get("UMU_ID")]
-        self.loaded = time.time()
-
-    def lookup(self, title: str, store: str = "", codename: str = "", exe: str = "") -> str | None:
-        self.load()
-        st = {"Epic": "egs", "GOG": "gog", "Amazon": "amazon"}.get(store, "")
-        if codename and st:
-            for r in self.rows:
-                if r["STORE"].lower() == st and r["CODENAME"] == codename:
-                    return r["UMU_ID"]
-        exe_l = Path(exe).name.lower() if exe else ""
-        best, score = None, 0.0
-        for r in self.rows:
-            if exe_l and exe_l in (r.get("EXE_STRINGS (Optional)") or "").lower():
-                return r["UMU_ID"]
-            sc = similar(title, r["TITLE"])
-            if sc > score:
-                best, score = r["UMU_ID"], sc
-        return best if score >= 0.92 else None
-
-
-UMUDB = UmuDB()
-
-
-def umu_gameid(g: dict, exe: str = "") -> str:
-    extra = json.loads(g.get("extra") or "{}")
-    if extra.get("umu_id"):
-        return extra["umu_id"]
-    if g.get("steam_appid"):
-        return f"umu-{g['steam_appid']}"   # umu applies Steam-keyed fixes from the Steam app id
-    try:
-        found = UMUDB.lookup(g["title"], g.get("store", ""), exe=exe)
-    except Exception:  # noqa: BLE001
-        found = None
-    return found or "umu-default"
