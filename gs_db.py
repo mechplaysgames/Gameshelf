@@ -43,6 +43,9 @@ class DB:
             if col not in cols:
                 self.c.execute(f"ALTER TABLE games ADD COLUMN {col} {typ}")
         self.c.execute("CREATE TABLE IF NOT EXISTS play_log(day TEXT, game_id TEXT, minutes INTEGER, PRIMARY KEY(day, game_id))")
+        # when you played (start/end times): screenshots taken meanwhile belong to that game
+        self.c.execute("CREATE TABLE IF NOT EXISTS sessions(game_id TEXT, start INTEGER, end INTEGER)")
+        self.c.execute("CREATE INDEX IF NOT EXISTS sessions_game ON sessions(game_id, end)")
         self.c.execute("""CREATE TABLE IF NOT EXISTS profile_data(profile TEXT, game_id TEXT, favorite INTEGER DEFAULT 0, status TEXT DEFAULT '',
             rating INTEGER DEFAULT 0, notes TEXT DEFAULT '', collections TEXT DEFAULT '[]', playtime INTEGER DEFAULT 0,
             last_played INTEGER DEFAULT 0, PRIMARY KEY(profile, game_id))""")
@@ -88,6 +91,7 @@ class DB:
         if not kw:
             return
         with self.lock:
+            delta = 0
             if "playtime" in kw:     # log new play time by day for the stats page
                 r = self.c.execute("SELECT playtime FROM games WHERE id=?", (gid,)).fetchone()
                 delta = int(kw["playtime"] or 0) - int((r[0] if r else 0) or 0)
@@ -101,6 +105,14 @@ class DB:
             if "last_played" in kw and "playtime" not in kw and ACTIVE_PROFILE[0] != "main" and (kw["last_played"] or 0) > time.time() - 120:
                 self.c.execute("INSERT OR IGNORE INTO profile_data(profile, game_id) VALUES(?,?)", (ACTIVE_PROFILE[0], gid))
                 self.c.execute("UPDATE profile_data SET last_played=? WHERE profile=? AND game_id=?", (kw["last_played"], ACTIVE_PROFILE[0], gid))
+            lp = kw.get("last_played") or 0
+            if lp > time.time() - 120:      # being played right now (or just finished): extend or start a session
+                start = lp - (delta * 60 if 0 < delta <= 16 * 60 else 0)
+                r = self.c.execute("SELECT rowid, end FROM sessions WHERE game_id=? ORDER BY end DESC LIMIT 1", (gid,)).fetchone()
+                if r and r[1] >= start - 300:
+                    self.c.execute("UPDATE sessions SET end=max(end, ?) WHERE rowid=?", (lp, r[0]))
+                else:
+                    self.c.execute("INSERT INTO sessions(game_id, start, end) VALUES(?,?,?)", (gid, int(start), int(lp)))
             sets = ", ".join(f"{k}=?" for k in kw)
             self.c.execute(f"UPDATE games SET {sets} WHERE id=?", (*kw.values(), gid))
             self.c.commit()

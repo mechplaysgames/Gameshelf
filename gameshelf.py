@@ -17,7 +17,7 @@ import sys
 from pathlib import Path
 
 # The version lives here (the release workflow and older updaters read it from this line).
-VERSION = "1.14.0"
+VERSION = "1.15.0"
 
 # The app itself is split across the gs_*.py files next to this one (lower ones build on higher ones):
 #   gs_util      paths, config, small helpers, platform list and Steam Deck detection
@@ -41,6 +41,7 @@ VERSION = "1.14.0"
 #   gs_sharing   other devices: phone access and the shareable collection page
 #   gs_deck      Steam Deck edition: EmuDeck/SteamOS paths and the Game Mode app tile
 #   gs_server    the local web server (UI + JSON API)
+#   gs_achievements  Steam achievements (local) and RetroAchievements
 #   gs_backup    backup & restore (one file, onto this PC or another)
 #   gs_migrate   upgrade steps that run once after an update
 #   gs_app       background jobs, upgrades between versions and the command line

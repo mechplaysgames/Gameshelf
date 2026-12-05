@@ -1060,6 +1060,16 @@ body.kids .kidshide {
 }
 .biosdrop{margin-top:12px;padding:16px;border:2px dashed var(--line,#444);border-radius:12px;text-align:center;color:var(--mute);cursor:pointer;font-size:13px}
 .biosdrop.over,.biosdrop:hover{border-color:var(--acc,#7c5cff);color:inherit}
+.achbar{height:8px;border-radius:6px;background:var(--line,#333);overflow:hidden;margin:4px 0 10px}
+.achbar span{display:block;height:100%;background:linear-gradient(90deg,#ffb347,#ff7a45)}
+.achrow{display:flex;gap:10px;align-items:center;padding:6px 0;border-top:1px solid var(--line,#2a2a2a)}
+.achrow img,.achph{width:40px;height:40px;border-radius:8px;flex:none;display:grid;place-items:center;background:#0003}
+.achrow b{display:block;font-size:13px}.achrow small{display:block;color:var(--mute);font-size:12px;white-space:normal}
+.achrow.locked{opacity:.55}.achrow .achdate{flex:none;white-space:nowrap}
+.shotgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:8px}
+.shotgrid img{width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:8px;cursor:pointer;background:#0003}
+.lb{position:relative;background:#000;border-radius:16px;overflow:hidden}.lb>img{width:100%;display:block;max-height:78vh;object-fit:contain}
+.lbnav{position:absolute;top:45%}.lbbar{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 14px;color:#ccc;font-size:13px;flex-wrap:wrap}
 </style></head>
 <body>
 <div class="app">
@@ -1183,6 +1193,8 @@ function inView(g) {
     if (v.val === "coop") return (g.features || []).includes("local_coop");
     if (v.val === "versus") return (g.features || []).includes("local_pvp");
     if (v.val === "online") return (g.features || []).includes("online_coop");
+    if (v.val === "almost") return achAlmost(g);
+    if (v.val === "done100") return achDone(g);
   }
   if (v.kind === "genre")
     return (g.genres || "")
@@ -1263,7 +1275,7 @@ function renderSide() {
     "Recently played",
     cnt((g) => g.primary && g.last_played),
   )}
-   <h4>Insights</h4>${nav("page", "stats", "📊 Play stats", "")}${nav("page", "storage", "💾 Storage", "")}${nav("page", "wish", "🛒 Wishlist", S.wishN || "")}${nav("page", "recomps", "🧩 Recomp finder", "")}${nav("page", "dups", "🧬 Duplicates", "")}${nav("page", "plan", "📋 Backlog planner", "")}${nav("page", "health", "🩺 Health check", "")}<div class="nav" onclick="openShare()"><span>🔗 Share my collection</span><small></small></div>
+   <h4>Insights</h4>${nav("page", "stats", "📊 Play stats", "")}${nav("page", "storage", "💾 Storage", "")}${nav("page", "wish", "🛒 Wishlist", S.wishN || "")}${nav("page", "recomps", "🧩 Recomp finder", "")}${nav("page", "dups", "🧬 Duplicates", "")}${nav("page", "plan", "📋 Backlog planner", "")}${nav("page", "health", "🩺 Health check", "")}${nav("page", "shots", "📷 Screenshots", "")}<div class="nav" onclick="openShare()"><span>🔗 Share my collection</span><small></small></div>
    ${STATUSES.map(([k, l]) =>
      cnt((g) => g.primary && g.status === k)
        ? nav(
@@ -1295,6 +1307,8 @@ function renderSide() {
        ["coop", "👥 Couch co-op", (g) => (g.features || []).includes("local_coop")],
        ["versus", "🆚 Couch versus", (g) => (g.features || []).includes("local_pvp")],
        ["online", "🌐 Online co-op", (g) => (g.features || []).includes("online_coop")],
+       ["almost", "🏆 Almost 100%", achAlmost],
+       ["done100", "🏆 100% club", achDone],
      ]
        .map(([k, l, f]) => {
          const c = cnt((g) => g.primary && f(g));
@@ -1385,7 +1399,7 @@ function phEl(t) {
 }
 function cardHtml(g) {
   return `<div class="card ${g.installed ? "" : "off"}" tabindex="0" data-id="${esc(g.id)}" onclick="openGame(this.dataset.id)" onkeydown="cardKey(event,this)">
-   <div class="poster">${poster(g)}<div class="badges"><span class="chip">${esc(g.store)}</span><span style="display:flex;gap:4px">${g.protondb && PDB[g.protondb] && g.protondb !== "pending" ? `<span class="chip pdb pdb-${g.protondb}" title="ProtonDB: ${PDB[g.protondb]}">${PDB[g.protondb]}</span>` : ""}${g.favorite ? '<span class="chip star">★</span>' : ""}</span></div>
+   <div class="poster">${poster(g)}<div class="badges"><span class="chip">${esc(g.store)}</span><span style="display:flex;gap:4px">${g.protondb && PDB[g.protondb] && g.protondb !== "pending" ? `<span class="chip pdb pdb-${g.protondb}" title="ProtonDB: ${PDB[g.protondb]}">${PDB[g.protondb]}</span>` : ""}${g.favorite ? '<span class="chip star">★</span>' : ""}${achDone(g) ? '<span class="chip" title="Every achievement unlocked">🏆</span>' : ""}</span></div>
    ${g.versions > 1 && g.primary ? `<span class="vbadge">${g.versions} versions</span>` : ""}${g.update_available ? '<span class="ubadge">UPDATE</span>' : ""}
    ${g.installed ? `<button class="play-mini" title="Play" onclick="event.stopPropagation();play(${jsq(g.id)})">▶</button>` : ""}</div>
    <div class="cname">${esc(g.title)}</div><div class="csub">${g.installed ? (g.last_played ? ago(g.last_played) : esc(g.platform)) : "Not installed"}</div></div>`;
@@ -1482,6 +1496,7 @@ async function openGame(id) {
   d.scrollTop = 0;
   history.pushState({ g: id }, "");
   loadShots(id);
+  loadAch(id);
   loadExtras(id);
   if (g.steam_appid) loadNews(id);
 }
@@ -1549,7 +1564,7 @@ function detailExtras(g) {
       ? `<div class="sec"><h5>Saves</h5><div class="row"><span style="flex:1;color:var(--mute)">${S.tools && S.tools.ludusavi ? (g.backup !== false ? "Backed up automatically before each launch" : "Automatic backups off for this game") : "Install Ludusavi in ⚙ Settings → Saves to back up saves"}</span>
     ${S.tools && S.tools.ludusavi ? `<button class="btn sm" onclick="backup(false)">Back up now</button><button class="btn sm" onclick="backup(true)">Restore</button>` : ""}</div></div>`
       : "";
-  return lastExitLine(g) + vers + upd + st + saves + '<div id="shots"></div>';
+  return lastExitLine(g) + vers + upd + st + saves + '<div id="ach"></div><div id="shots"></div>';
 }
 function dropColl(i) {
   const c = [...(S.cur.collections || [])];
@@ -1731,15 +1746,53 @@ function lastExitLine(g) {
   const bad = x.code && x.seconds < 60;
   return `<div class="sec" style="${bad ? "border-color:#ff5d5d80" : ""}"><h5>Last launch</h5><div class="row"><span style="flex:1">${bad ? `⚠ Closed with error ${x.code} after ${x.seconds}s` : `Ran for ${fmtTime(Math.round(x.seconds / 60)) || "under a minute"}`} · ${ago(x.time)}</span><button class="btn sm" onclick="showLog(${jsq(g.id)})">Show log</button><button class="btn sm" onclick="copyDebug(${jsq(g.id)})">Copy debug info</button></div></div>`;
 }
+/* ---------- achievements ---------- */
+const achPct = (g) => (g.ach_total ? Math.floor((100 * g.ach_got) / g.ach_total) : 0);
+const achDone = (g) => g.ach_total > 0 && g.ach_got >= g.ach_total;
+const achAlmost = (g) => g.ach_total >= 5 && !achDone(g) && achPct(g) >= 70;
+async function loadAch(id) {
+  try {
+    const a = await api("/api/achievements?id=" + encodeURIComponent(id));
+    const box = $("#ach");
+    if (!box || !S.cur || S.cur.id !== id) return;
+    if (!a.total) {
+      box.innerHTML = "";
+      return;
+    }
+    S._ach = a;
+    renderAch(false);
+  } catch (e) {}
+}
+function renderAch(all) {
+  const a = S._ach,
+    box = $("#ach");
+  if (!a || !box) return;
+  const pct = Math.floor((100 * a.got) / a.total);
+  const items = [...a.list.filter((x) => x.unlocked).sort((x, y) => y.time - x.time), ...a.list.filter((x) => !x.unlocked)];
+  const show = all ? items : items.slice(0, 8);
+  const row = (x) => {
+    const secret = x.hidden && !x.unlocked;
+    return `<div class="achrow ${x.unlocked ? "" : "locked"}">${x.icon ? `<img src="${esc(x.icon)}" loading="lazy" alt="" onerror="this.outerHTML='<span class=achph>🏆</span>'">` : '<span class="achph">🏆</span>'}
+      <span style="flex:1;min-width:0"><b>${esc(secret ? "Hidden achievement" : x.name)}</b><small>${esc(secret ? "Keep playing to find out" : x.desc || "")}</small></span>
+      <small class="achdate">${x.unlocked ? (x.time ? new Date(x.time * 1000).toLocaleDateString() : "Unlocked") : ""}</small></div>`;
+  };
+  box.innerHTML = `<div class="sec"><h5>Achievements · ${a.got} / ${a.total} (${pct}%)${a.url ? ` <a href="${esc(a.url)}" target="_blank" style="font-weight:400;color:var(--mute)">${esc(a.source)} ↗</a>` : ""}</h5>
+    <div class="achbar"><span style="width:${pct}%"></span></div>${show.map(row).join("")}
+    ${items.length > show.length ? `<button class="btn sm" style="margin-top:8px" onclick="renderAch(true)">Show all ${items.length}</button>` : ""}</div>`;
+}
+/* ---------- screenshots ---------- */
 async function loadShots(id) {
   try {
     const s = await api("/api/screens?id=" + encodeURIComponent(id));
     const box = $("#shots");
     if (!box || !S.cur || S.cur.id !== id) return;
     box.innerHTML = s.length
-      ? `<div class="sec"><h5>Screenshots · ${s.length}</h5><div style="display:flex;gap:8px;overflow-x:auto;padding-bottom:4px">${s.map((u, i) => `<img src="${u}" loading="lazy" onclick="lightbox(${i})" style="height:110px;border-radius:8px;cursor:pointer;flex:none">`).join("")}</div></div>`
+      ? `<div class="sec"><h5>Screenshots · ${s.length}</h5><div class="shotgrid">${s
+          .slice(0, 24)
+          .map((x, i) => `<img src="${x.url}" loading="lazy" decoding="async" onclick="lightbox(${i})">`)
+          .join("")}</div>${s.length > 24 ? `<button class="btn sm" style="margin-top:8px" onclick="openShotsPage()">See all ${s.length}</button>` : ""}</div>`
       : "";
-    S._shots = s;
+    S._shots = s.map((x) => ({ ...x, id, title: S.cur.title }));
   } catch (e) {}
 }
 function lightbox(i) {
@@ -1747,10 +1800,60 @@ function lightbox(i) {
   if (!s.length) return;
   i = (i + s.length) % s.length;
   S._lb = i;
-  modal(`<div style="position:relative;background:#000;border-radius:16px;overflow:hidden"><img src="${s[i]}" style="width:100%;display:block;max-height:80vh;object-fit:contain">
-  <button class="btn" style="position:absolute;left:10px;top:50%" onclick="lightbox(S._lb-1)">‹</button><button class="btn" style="position:absolute;right:10px;top:50%" onclick="lightbox(S._lb+1)">›</button>
-  <button class="btn" style="position:absolute;right:10px;top:10px" onclick="closeModal()">✕</button></div>`);
-  $("#sheet").style.width = "min(1200px,100%)";
+  const x = s[i];
+  modal(`<div class="lb"><img src="${x.url}">
+  <button class="btn lbnav" style="left:10px" onclick="lightbox(S._lb-1)" title="Previous (←)">‹</button><button class="btn lbnav" style="right:10px" onclick="lightbox(S._lb+1)" title="Next (→)">›</button>
+  <button class="btn" style="position:absolute;right:10px;top:10px" onclick="closeModal()">✕</button>
+  <div class="lbbar"><span>${esc(x.title || "")} · ${x.t ? new Date(x.t * 1000).toLocaleString() : ""} · ${i + 1} / ${s.length}</span>
+   <span class="row"><button class="btn sm" onclick="shotBackground()">Use as background</button><button class="btn sm" onclick="shotFolder()">Open folder</button></span></div></div>`);
+  $("#sheet").style.width = "min(1280px,100%)";
+}
+document.addEventListener("keydown", (e) => {
+  if ($("#modal").classList.contains("show") && $("#sheet .lb")) {
+    if (e.key === "ArrowLeft") lightbox(S._lb - 1);
+    if (e.key === "ArrowRight") lightbox(S._lb + 1);
+  }
+});
+async function shotBackground() {
+  const x = S._shots[S._lb];
+  try {
+    await api("/api/screens/background", { id: x.id, f: x.f });
+    toast("Set as this game's background");
+    if (S.cur && S.cur.id === x.id) openGame(x.id);
+    load();
+  } catch (e) {
+    toast(e.message, 1);
+  }
+}
+function shotFolder() {
+  const x = S._shots[S._lb];
+  api("/api/screens/folder", { id: x.id, f: x.f }).catch((e) => toast(e.message, 1));
+}
+function openShotsPage() {
+  closeModal();
+  setView({ kind: "page", val: "shots", label: "📷 Screenshots" });
+}
+async function pageShots() {
+  const rows = await api("/api/screens_all");
+  S._shotRows = rows;
+  if (!rows.length)
+    return `<div class="empty">No screenshots yet. Take some in a game with Steam (F12 / STEAM + R1), your emulator, or Print Screen - Gameshelf finds them and puts them with the game you were playing.</div>`;
+  const total = rows.reduce((n, r) => n + r.shots.length, 0);
+  return `<p class="csub" style="margin:0 0 14px">${total} screenshots from ${rows.length} game${rows.length > 1 ? "s" : ""}, newest first.</p>` +
+    rows
+      .map(
+        (r, gi) => `<div class="sec"><h5><a href="#" onclick="event.preventDefault();openGame(${jsq(r.id)})">${esc(r.title)}</a> · ${r.shots.length}</h5>
+      <div class="shotgrid">${r.shots
+        .slice(0, 18)
+        .map((x, i) => `<img src="${x.url}" loading="lazy" decoding="async" onclick="pageLightbox(${gi},${i})">`)
+        .join("")}</div>${r.shots.length > 18 ? `<button class="btn sm" style="margin-top:8px" onclick="pageLightbox(${gi},18)">+ ${r.shots.length - 18} more</button>` : ""}</div>`,
+      )
+      .join("");
+}
+function pageLightbox(gi, i) {
+  const r = S._shotRows[gi];
+  S._shots = r.shots.map((x) => ({ ...x, id: r.id, title: r.title }));
+  lightbox(i);
 }
 async function healthPanel() {
   const box = $("#health");
@@ -2081,7 +2184,8 @@ async function openSettings() {
    <label class="toggle" style="padding-left:0;margin-top:16px"><input type="checkbox" id="s_ng" ${s.auto_hide_nongames !== false ? "checked" : ""}> Hide launchers and tools that aren't games <span style="color:var(--mute)">(Epic Games Store, Borderless Gaming, soundtracks…)</span></label>
    <button class="btn sm" onclick="rerunNongames(this)">Check again now</button>
    <label class="toggle" style="padding-left:0;margin-top:12px"><input type="checkbox" id="s_recap" ${s.recap !== false ? "checked" : ""}> Weekly recap notification on Sunday evenings</label>
-   <button class="btn sm" onclick="showRecap()">Show this week's recap</button></div>
+   <button class="btn sm" onclick="showRecap()">Show this week's recap</button><div class="sec" style="margin-top:14px"><h5>🏆 RetroAchievements</h5><p class="hint" style="margin:0 0 8px">See your RetroAchievements on your emulated games' pages. Your web API key is on retroachievements.org → Settings → Keys. (Steam achievements need nothing: they're read from Steam on this PC.)</p>
+  <div class="row" style="gap:8px;flex-wrap:wrap"><input class="in" id="ra_user" placeholder="Username" style="width:180px" value="${esc(s.ra_user || "")}"><input class="in" id="ra_key" type="password" placeholder="Web API key" style="width:260px" value="${esc(s.ra_key || "")}"><button class="btn sm primary" onclick="raConnect(this)">Connect</button></div></div></div>
  <div class="etab" style="display:none"><div class="flist" id="flist">${frows()}</div>
    <div class="row" style="margin-top:6px"><button class="btn" onclick="fadd()">＋ Add folder…</button><button class="btn ghost" onclick="fdetect()">Detect from ~/Games again</button></div>
    <div class="sec" style="margin-top:14px"><h5>Drop-in folder</h5><p class="hint" style="margin:0 0 8px">Drop a ROM, disc image or .zip here and Gameshelf works out the console, unzips it, moves it into that console's ROM folder above and adds it with its cover.</p>
@@ -2195,6 +2299,15 @@ async function saveSettings() {
   closeModal();
   toast("Saved — rescanning…");
   setTimeout(load, 2500);
+}
+async function raConnect(btn) {
+  btn.disabled = true;
+  try {
+    toast((await api("/api/ra/connect", { user: $("#ra_user").value, key: $("#ra_key").value })).message);
+  } catch (e) {
+    toast(e.message, 1);
+  }
+  btn.disabled = false;
 }
 async function downloadBackup(btn) {
   btn.disabled = true;
@@ -2331,7 +2444,9 @@ async function renderPage(force) {
               ? pagePlan()
               : v === "health"
                 ? pageHealth()
-                : pageWish());
+                : v === "shots"
+                  ? pageShots()
+                  : pageWish());
     if (S.view.kind === "page" && S.view.val === v) {
       const keep = $("#main").scrollTop;
       $("#grid").innerHTML = `<div class="page">${html}</div>`;

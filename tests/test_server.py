@@ -179,6 +179,29 @@ class Server(unittest.TestCase):
                                                           headers={"X-Token": self.token}), timeout=10)
         self.assertEqual(e.exception.code, 400)
 
+    def test_achievements_and_screenshot_routes(self):
+        games = self.get("/api/games")
+        gid = (games["games"] if isinstance(games, dict) else games)[0]["id"]
+        self.assertIsInstance(self.get("/api/achievements?id=" + urllib.request.quote(gid)), dict)
+        self.assertIsInstance(self.get("/api/screens?id=" + urllib.request.quote(gid)), list)
+        self.assertIsInstance(self.get("/api/screens_all"), list)
+        with self.assertRaises(urllib.error.HTTPError) as e:     # only files in that game's own list are served
+            urllib.request.urlopen(self.base + "/shot?id=" + urllib.request.quote(gid) + "&f=deadbeef", timeout=10)
+        self.assertEqual(e.exception.code, 404)
+
+    def test_being_offline_isnt_a_bug(self):
+        games = self.get("/api/games")
+        g = next((x for x in (games["games"] if isinstance(games, dict) else games) if x.get("source") == "steam"), None)
+        if not g:
+            self.skipTest("no Steam game in the test library")
+        try:
+            self.get("/api/game/news", body={"id": g["id"]})          # the test machine has no internet
+        except urllib.error.HTTPError as e:
+            self.assertEqual(e.code, 503)
+            self.assertIn("internet", json.loads(e.read())["error"])
+        time.sleep(0.2)
+        self.assertNotIn("unexpected error in POST /api/game/news", self.logfile.read_text())
+
 
 if __name__ == "__main__":
     unittest.main()

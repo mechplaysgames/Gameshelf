@@ -16,11 +16,13 @@ from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from gs_achievements import (game_achievements, ra_test, refresh_achievements)
 from gs_backup import (make_backup, restore_backup)
 from gs_metadata import (heal_missing_art)
 from gs_util import (
     ACTIVE_PROFILE,
     APP,
+    ART_DIR,
     bug,
     clean_rom_title,
     DATA_DIR,
@@ -35,6 +37,7 @@ from gs_util import (
     update_config,
     USER_ERRORS,
     VERSION,
+    warn,
     which_any,
 )
 from gs_db import (set_extra)
@@ -54,7 +57,7 @@ from gs_emulators import (
 from gs_saves import (BACKUP_DIR, cloud_connect, cloud_info, cloud_upload, ludusavi_cmd, save_backup)
 from gs_launch import (vtuple)
 from gs_installs import (check_project_update, find_recomps, heroic_install, install_project_update, install_recomp)
-from gs_system import (debug_info, pick_path, screenshots, set_autostart)
+from gs_system import (all_screenshots, debug_info, pick_path, screenshots, set_autostart)
 from gs_view import (grouped, IMAGE_TYPES, public, running_games, version_label)
 from gs_wishlist import (cs_search, import_steam_wishlist, wishlist_check)
 from gs_profiles import (active_profile, overlay_profile, profile_write, profiles, save_profiles, switch_profile)
@@ -83,9 +86,26 @@ if TYPE_CHECKING:
 # =========================================================================== #
 # Web server
 # =========================================================================== #
+
+def shot_key(p) -> str:
+    return hashlib.sha1(str(p).encode()).hexdigest()[:16]
+
+
+def shot_info(g: dict, p) -> dict:
+    p = Path(p)
+    try:
+        t = int(p.stat().st_mtime)
+    except OSError:
+        t = 0
+    return {"url": f"/shot?id={urllib.parse.quote(g['id'])}&f={shot_key(p)}", "f": shot_key(p), "t": t, "name": p.name}
+
 GAMES_CACHE: dict = {}     # the last /api/games answer, by library version
 TOKEN = secrets.token_urlsafe(24)
 def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updater: "Updater", sizes: "Sizes | None" = None):
+    def shot_file(g: dict, f: str):
+        """A screenshot of this game by its key (only files in the game's own screenshot list)."""
+        return next((Path(p) for p in screenshots(db, g) if shot_key(p) == f), None)
+
     sizes = sizes or Sizes(db)
     ui_path = HERE / "ui.html"
 
@@ -136,12 +156,10 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
                 return self.send(200, {"ok": True, "app": APP})
             if u.path == "/shot":         # only serves files that are in that game's own screenshot list
                 g = db.get(q.get("id", ""))
-                shots = screenshots(g) if g else []
-                try:
-                    p = Path(shots[int(q.get("n", -1))])
-                except (ValueError, IndexError):
+                p = shot_file(g, q.get("f", "")) if g else None
+                if not p or not p.is_file():
                     return self.send(404, b"", "text/plain")
-                return self.send(200, p.read_bytes(), IMAGE_TYPES.get(p.suffix.lower(), "image/png"), {"Cache-Control": "max-age=3600"})
+                return self.send(200, p.read_bytes(), IMAGE_TYPES.get(p.suffix.lower(), "image/png"), {"Cache-Control": "max-age=86400"})
             if u.path == "/img":
                 g = db.get(q.get("id", ""))
                 p = Path(g.get(q.get("k", "cover")) or "") if g and q.get("k", "cover") in ("cover", "hero", "logo", "header") else None
@@ -198,7 +216,16 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
                 return self.send(200, {"text": debug_info(db, q.get("id"), launcher)})
             if u.path == "/api/screens":
                 g = db.get(q.get("id", ""))
-                return self.send(200, [f"/shot?id={urllib.parse.quote(g['id'])}&n={i}" for i, _ in enumerate(screenshots(g))] if g else [])
+                return self.send(200, [shot_info(g, p) for p in screenshots(db, g)] if g else [])
+            if u.path == "/api/screens_all":
+                games = {g["id"]: g for g in db.all("hidden=0")}
+                rows = [{"id": gid, "title": games[gid]["title"], "shots": [shot_info(games[gid], p) for p in ps]}
+                        for gid, ps in all_screenshots(db, fresh=q.get("fresh") == "1").items() if gid in games]
+                rows.sort(key=lambda r: -max(s["t"] for s in r["shots"]))
+                return self.send(200, rows)
+            if u.path == "/api/achievements":
+                g = db.get(q.get("id", ""))
+                return self.send(200, (game_achievements(g) or {}) if g else {})
             if u.path == "/api/emulators/health":
                 return self.send(200, emulator_health(db))
             if u.path == "/api/tools":
@@ -277,6 +304,9 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
                 return self.fail(path, e)
 
         def fail(self, path, e):
+            if isinstance(e, urllib.error.URLError) and not isinstance(e, urllib.error.HTTPError):
+                warn("offline", f"{path}: couldn't reach the internet ({e.reason})")
+                return self.send(503, {"error": "Couldn't reach the internet - are you online?"})
             if isinstance(e, USER_ERRORS):
                 return self.send(400, {"error": str(e)})
             bug(f"{self.command} {path}", e)
@@ -464,6 +494,33 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
                 return {"ok": True}
             if path == "/api/emulators/fix":
                 return {"message": fix_emulator(b.get("kind", ""), b.get("id", ""))}
+            if path == "/api/screens/background":      # use a screenshot as the game page's background
+                g = db.get(b["id"])
+                p = shot_file(g, b.get("f", "")) if g else None
+                if not p:
+                    raise ValueError("Screenshot not found")
+                ART_DIR.mkdir(parents=True, exist_ok=True)
+                dest = ART_DIR / f"shot_{hashlib.sha1(str(p).encode()).hexdigest()[:12]}{p.suffix.lower()}"
+                shutil.copy2(p, dest)
+                locked = set(json.loads(g.get("locked") or "[]") or []) | {"hero"}
+                db.update(g["id"], hero=str(dest), locked=json.dumps(sorted(locked)))
+                return {"ok": True}
+            if path == "/api/screens/folder":
+                g = db.get(b["id"])
+                p = shot_file(g, b.get("f", "")) if g else None
+                if not p:
+                    raise ValueError("Screenshot not found")
+                subprocess.Popen(["xdg-open", str(p.parent)], start_new_session=True)
+                return {"ok": True}
+            if path == "/api/achievements/refresh":
+                return {"changed": refresh_achievements(db)}
+            if path == "/api/ra/connect":
+                update_config(ra_user=(b.get("user") or "").strip(), ra_key=(b.get("key") or "").strip())
+                if not b.get("user"):
+                    return {"message": "RetroAchievements disconnected"}
+                msg = ra_test()
+                threading.Thread(target=lambda: refresh_achievements(db), daemon=True).start()
+                return {"message": msg}
             if path == "/api/emulators/setup_all":
                 return {"message": setup_all_emulators(db)}
             if path == "/api/deck/setup":
