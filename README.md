@@ -2,6 +2,10 @@
 
 Gameshelf puts every game on your PC in one library and fills in covers and info for each one. You can play any of them with one click.
 
+| Your library | A game's page | Play stats |
+|---|---|---|
+| [![Library](screenshots/library.jpg)](screenshots/library.jpg) | [![Game page](screenshots/game-page.jpg)](screenshots/game-page.jpg) | [![Play stats](screenshots/play-stats.jpg)](screenshots/play-stats.jpg) |
+
 ## Install
 Paste this into a terminal:
 ```bash
@@ -67,3 +71,6 @@ These come from Steam's store, libretro's box-art collection (for ROMs) and Wiki
 - **Windows games and saves:** all of them share one Proton prefix by default (`~/Games/umu/umu-default`). If a game already has saves in another prefix, set that prefix in **✎ Edit → Launch**.
 - **Keyboard and controller:** use the arrows or D-pad to move, Enter or Ⓐ to open or play, Esc or Ⓑ to go back, and Ⓨ to favorite. Press `/` to search.
 - **Uninstall:** delete `~/.local/share/gameshelf`, `~/.config/gameshelf`, `~/.cache/gameshelf`, `~/.local/bin/gameshelf` and `~/.local/share/applications/gameshelf.desktop`.
+
+## License
+MIT. See [LICENSE](LICENSE).
