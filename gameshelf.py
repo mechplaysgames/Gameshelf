@@ -36,7 +36,7 @@ from datetime import date as _date, datetime, timedelta as _td
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-VERSION = "1.8.2"
+VERSION = "1.9.0"
 UPDATE_REPO = "mechplaysgames/Gameshelf"
 APP = "Gameshelf"
 HOME = Path.home()
@@ -406,6 +406,9 @@ class DB:
             if col not in cols:
                 self.c.execute(f"ALTER TABLE games ADD COLUMN {col} {typ}")
         self.c.execute("CREATE TABLE IF NOT EXISTS play_log(day TEXT, game_id TEXT, minutes INTEGER, PRIMARY KEY(day, game_id))")
+        self.c.execute("""CREATE TABLE IF NOT EXISTS profile_data(profile TEXT, game_id TEXT, favorite INTEGER DEFAULT 0, status TEXT DEFAULT '',
+            rating INTEGER DEFAULT 0, notes TEXT DEFAULT '', collections TEXT DEFAULT '[]', playtime INTEGER DEFAULT 0,
+            last_played INTEGER DEFAULT 0, PRIMARY KEY(profile, game_id))""")
         self.c.execute("""CREATE TABLE IF NOT EXISTS wishlist(id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT, steam_appid TEXT,
             cs_id TEXT, thumb TEXT, target REAL, price REAL, retail REAL, lowest REAL, store TEXT, deal TEXT,
             notified REAL, checked INTEGER, added INTEGER)""")
@@ -454,6 +457,13 @@ class DB:
                 if r and 0 < delta <= 16 * 60:
                     self.c.execute("INSERT INTO play_log(day, game_id, minutes) VALUES(?,?,?) ON CONFLICT(day, game_id) "
                                    "DO UPDATE SET minutes=minutes+excluded.minutes", (_date.today().isoformat(), gid, delta))
+                    if ACTIVE_PROFILE[0] != "main":
+                        self.c.execute("INSERT OR IGNORE INTO profile_data(profile, game_id) VALUES(?,?)", (ACTIVE_PROFILE[0], gid))
+                        self.c.execute("UPDATE profile_data SET playtime=playtime+?, last_played=? WHERE profile=? AND game_id=?",
+                                       (delta, int(time.time()), ACTIVE_PROFILE[0], gid))
+            if "last_played" in kw and "playtime" not in kw and ACTIVE_PROFILE[0] != "main" and (kw["last_played"] or 0) > time.time() - 120:
+                self.c.execute("INSERT OR IGNORE INTO profile_data(profile, game_id) VALUES(?,?)", (ACTIVE_PROFILE[0], gid))
+                self.c.execute("UPDATE profile_data SET last_played=? WHERE profile=? AND game_id=?", (kw["last_played"], ACTIVE_PROFILE[0], gid))
             sets = ", ".join(f"{k}=?" for k in kw)
             self.c.execute(f"UPDATE games SET {sets} WHERE id=?", (*kw.values(), gid))
             self.c.commit()
@@ -1024,10 +1034,40 @@ class Library:
             if not games and len(existing) > 3:
                 log(f"scan: {source} returned nothing (was {len(existing)}) - keeping the library as it was")
                 continue
+            def ident(x):
+                xe = json.loads(x.get("extra") or "{}")
+                return (xe.get("pid") or source, norm(clean_rom_title(x["title"])))
+            fresh = {ident(g): g["id"] for g in games}       # what this scan found
             for gid in gone:
                 old = existing[gid]
                 has_user_data = (old.get("favorite") or old.get("status") or (old.get("playtime") or 0) > 0
                                  or json.loads(old.get("collections") or "[]") or json.loads(old.get("locked") or "[]"))
+                op = Path(old.get("path") or "")
+                really_gone = source in ("rom", "folder") and old.get("path") and op.parent.is_dir() and not op.exists()
+                if really_gone:
+                    succ = fresh.get(ident(old))
+                    succ = succ if succ != gid and self.db.get(succ or "") else None
+                    if succ:      # the file was renamed or moved: carry play time, favorite, status etc. over
+                        new = self.db.get(succ)
+                        upd = {k: old[k] for k in ("favorite", "status", "collections", "last_played") if old.get(k) and not new.get(k)}
+                        if (old.get("playtime") or 0) > (new.get("playtime") or 0):
+                            upd["playtime"] = old["playtime"]
+                        oex, nex = json.loads(old.get("extra") or "{}"), json.loads(new.get("extra") or "{}")
+                        for k in ("rating", "notes", "fixes", "perf", "features_manual", "kids_ok", "kids_hidden"):
+                            if oex.get(k) and not nex.get(k):
+                                nex[k] = oex[k]
+                        upd["extra"] = json.dumps(nex)
+                        with self.db.lock:
+                            self.db.c.execute("UPDATE play_log SET game_id=? WHERE game_id=? AND NOT EXISTS "
+                                              "(SELECT 1 FROM play_log p2 WHERE p2.game_id=? AND p2.day=play_log.day)", (succ, gid, succ))
+                            self.db.c.execute("UPDATE OR IGNORE profile_data SET game_id=? WHERE game_id=?", (succ, gid))
+                            self.db.c.commit()
+                        self.db.update(succ, **upd)
+                        self.db.delete(gid)
+                        continue
+                    if not has_user_data:
+                        self.db.delete(gid)      # the file is gone for good (its folder is still there)
+                        continue
                 if has_user_data or source == "rom":
                     if old.get("installed"):
                         self.db.update(gid, installed=0)   # keep your status, playtime, etc. in case it comes back
@@ -1305,6 +1345,7 @@ class Metadata(threading.Thread):
                 d = self.steam_details(appid)
                 time.sleep(1.2)
                 if d:
+                    extra["steamf"] = steam_features(d)
                     info["description"] = d.get("short_description") or strip_html(d.get("about_the_game", ""))[:800]
                     info["developer"] = ", ".join(d.get("developers") or []) or None
                     info["publisher"] = ", ".join(d.get("publishers") or []) or None
@@ -1401,6 +1442,7 @@ class Metadata(threading.Thread):
         cur = self.db.get(g["id"])          # keep what other parts of Gameshelf saved while we were busy
         fresh = json.loads((cur or {}).get("extra") or "{}")
         for k in ("protondb", "hltb", "size", "news", "rating", "notes", "fixes", "perf", "proton", "proton_auto", "last_exit",
+                  "nongame_checked", "auto_hidden", "features_manual", "kids_ok", "kids_hidden", "ps2_widescreen", "dup_ok",
                   "prefix", "args", "backup", "gh_repo", "gh_tag", "status"):
             if k in fresh:
                 extra[k] = fresh[k]
@@ -2126,6 +2168,8 @@ def save_backup(g: dict, restore=False) -> str:
         if re.search(r"no info|unknown game|not found|no games", out, re.I):
             raise RuntimeError(f"Ludusavi doesn't know where '{name}' keeps its saves.")
         raise RuntimeError(out[-300:] or "Ludusavi failed")
+    if not restore and (load_config().get("cloud") or {}).get("auto", True):
+        cloud_upload(delay=90)
     return "Saves restored" if restore else "Saves backed up"
 
 
@@ -2890,6 +2934,12 @@ def public(g: dict, full=False) -> dict:
     nw = ((_ex.get("news") or {}).get("items") or [{}])[0]
     out["news_date"] = nw.get("date") or 0
     out["hltb_main"] = (_ex.get("hltb") or {}).get("main")
+    out["features"] = game_features(_ex)
+    out["features_manual"] = _ex.get("features_manual") or {}
+    out["mature"] = is_mature(g, _ex)
+    out["auto_hidden"] = bool(_ex.get("auto_hidden"))
+    out["kids_ok"], out["kids_hidden"] = bool(_ex.get("kids_ok")), bool(_ex.get("kids_hidden"))
+    out["ps2_widescreen"] = _ex.get("ps2_widescreen") or "default"
     ex0 = json.loads(g.get("extra") or "{}")
     out["update_available"] = bool(ex0.get("gh_latest") and ex0.get("gh_latest") != ex0.get("gh_tag"))
     for kind in ("cover", "hero", "logo"):
@@ -2984,7 +3034,7 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
                         pg = public(g); pg["group"] = k; pg["primary"] = i == 0; pg["versions"] = len(lst)
                         out.append(pg)
                 out += [{**public(g), "group": "hidden:" + g["id"], "primary": True, "versions": 1} for g in allg if g.get("hidden")]
-                return self.send(200, out)
+                return self.send(200, overlay_profile(db, out))
             if u.path == "/api/game":
                 g = db.get(q.get("id", ""))
                 if not g:
@@ -2994,7 +3044,10 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
                             if any(x["id"] == g["id"] for x in lst)), [g])
                 pg["versions"] = [{"id": x["id"], "label": version_label(x), "installed": x["installed"], "title": x["title"]}
                                   for x in grp]
-                return self.send(200, pg)
+                ov = overlay_profile(db, [pg])
+                if not ov:
+                    return self.send(404, {"error": "not found"})
+                return self.send(200, ov[0])
             if u.path == "/api/debug":
                 return self.send(200, {"text": debug_info(db, q.get("id"), launcher)})
             if u.path == "/api/screens":
@@ -3013,6 +3066,14 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
                                        "rev": db.c.total_changes})       # goes up whenever anything in the library changes
             if u.path == "/api/storage":
                 return self.send(200, sizes.report())
+            if u.path == "/api/duplicates":
+                return self.send(200, find_duplicates(db))
+            if u.path == "/api/emu_display":
+                return self.send(200, emu_display_state())
+            if u.path == "/api/profiles":
+                return self.send(200, {"profiles": profiles(), "active": ACTIVE_PROFILE[0], "has_pin": bool(load_config().get("profile_pin"))})
+            if u.path == "/api/cloud":
+                return self.send(200, cloud_info())
             if u.path == "/api/phone":
                 return self.send(200, phone_info())
             if u.path == "/api/recomps":
@@ -3050,12 +3111,19 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
 
         def route(self, path, b):
             if path == "/api/launch":
+                if active_profile().get("kids") and is_mature(db.get(b["id"]) or {"extra": "{}"}):
+                    raise RuntimeError("That game isn't available in this profile")
                 return {"result": launcher.launch(b["id"])}
             if path == "/api/rescan":
                 threading.Thread(target=lambda: (lib.scan(), meta.wake.set()), daemon=True).start()
                 return {"ok": True}
             if path == "/api/game/flag":
+                if "favorite" in b and ACTIVE_PROFILE[0] != "main":
+                    profile_write(db, b["id"], favorite=int(bool(b["favorite"])))
+                    b = {k: v for k, v in b.items() if k != "favorite"}
                 db.update(b["id"], **{k: int(bool(v)) for k, v in b.items() if k in ("favorite", "hidden")})
+                if b.get("hidden") is not None and not b.get("hidden"):
+                    set_extra(db, b["id"], auto_hidden=False)
                 return {"ok": True}
             if path == "/api/game/update":
                 g = db.get(b["id"])
@@ -3140,7 +3208,9 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
             if path == "/api/settings":
                 update_config(**{k: b[k] for k in ("sources", "folders", "emulators", "steamgriddb_key", "proton", "wineprefix",
                                                    "show_uninstalled", "auto_update", "perf_defaults", "backup_before_launch",
-                                                   "steam_sync", "autostart") if k in b})
+                                                   "steam_sync", "autostart", "drop", "auto_hide_nongames", "recap") if k in b})
+                if b.get("auto_hide_nongames"):
+                    threading.Thread(target=hide_non_games, args=(db,), daemon=True).start()
                 if "autostart" in b:
                     set_autostart(bool(b["autostart"]))
                 if any(k in b for k in ("sources", "folders")):
@@ -3163,17 +3233,27 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
                 (DATA_DIR / "update.json").unlink(missing_ok=True)
                 return {"ok": True}
             if path == "/api/game/meta":     # status / collections / perf / backup flags
+                if ACTIVE_PROFILE[0] != "main":
+                    pw = {}
+                    if "status" in b:
+                        pw["status"] = b.pop("status") or ""
+                    if "collections" in b:
+                        pw["collections"] = json.dumps(sorted({c.strip() for c in b.pop("collections") if c.strip()}))
+                    for k in ("rating", "notes"):
+                        if k in b:
+                            pw[k] = b.pop(k)
+                    profile_write(db, b["id"], **pw)
                 g = db.get(b["id"]); extra = json.loads(g.get("extra") or "{}"); upd = {}
                 if "status" in b:
                     upd["status"] = b["status"] or ""
                 if "collections" in b:
                     upd["collections"] = json.dumps(sorted({c.strip() for c in b["collections"] if c.strip()}))
-                for k in ("perf", "backup", "ludusavi_name", "gh_repo", "rating", "notes", "fixes"):
+                for k in ("perf", "backup", "ludusavi_name", "gh_repo", "rating", "notes", "fixes", "features_manual", "kids_ok", "kids_hidden"):
                     if k in b:
                         extra[k] = b[k]
                 upd["extra"] = json.dumps(extra)
                 db.update(b["id"], **upd)
-                return public(db.get(b["id"]), True)
+                return (overlay_profile(db, [public(db.get(b["id"]), True)]) or [{}])[0]
             if path == "/api/steam/sync":
                 return sync_steam(db)
             if path == "/api/game/project":
@@ -3203,6 +3283,29 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
                 return {"ok": True}
             if path == "/api/emulators/fix":
                 return {"message": fix_emulator(b.get("kind", ""), b.get("id", ""))}
+            if path == "/api/duplicates/act":
+                return duplicate_action(db, b.get("ids") or [], b.get("action") or "")
+            if path == "/api/emu_display":
+                return set_emu_display(b["emu"], bool(b.get("widescreen")), int(b.get("scale") or 1))
+            if path == "/api/game/ps2_widescreen":
+                return {"mode": set_ps2_game_widescreen(db.get(b["id"]), b.get("mode") or "default")}
+            if path == "/api/profiles":
+                return save_profiles(b.get("profiles") or [], b.get("pin") or None)
+            if path == "/api/profiles/switch":
+                return switch_profile(b.get("id") or "main", b.get("pin"))
+            if path == "/api/cloud/connect":
+                return cloud_connect(b.get("provider") or "")
+            if path == "/api/cloud/upload":
+                return cloud_upload()
+            if path == "/api/cloud/auto":
+                update_config(cloud={**(load_config().get("cloud") or {}), "auto": bool(b.get("on"))})
+                return cloud_info()
+            if path == "/api/recap":
+                return weekly_recap(db, force=True)
+            if path == "/api/nongames/run":
+                for g in db.all("hidden=0"):
+                    set_extra(db, g["id"], nongame_checked=False)
+                return {"hidden": hide_non_games(db)}
             if path == "/api/game/fixes":
                 g = db.get(b["id"])
                 if "fixes" in b:
@@ -4418,14 +4521,703 @@ class PhoneServer:
 PHONE = PhoneServer()
 
 
+# =========================================================================== #
+# 1.9: duplicates, non-games, drop-in folder, emulator widescreen/HD, co-op tags,
+#      profiles, cloud save copies, weekly recap
+# =========================================================================== #
+def _trash(p: Path) -> bool:
+    gio = shutil.which("gio")
+    if gio:
+        return subprocess.call([gio, "trash", str(p)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) == 0
+    try:
+        shutil.rmtree(p) if p.is_dir() else p.unlink()
+        return True
+    except OSError:
+        return False
+
+
+# ---------- duplicates ----------
+def find_duplicates(db: "DB") -> list[dict]:
+    groups: dict[str, list[dict]] = {}
+    for g in db.all("installed=1"):
+        if g["source"] not in ("rom", "folder", "manual"):
+            continue
+        ex = json.loads(g.get("extra") or "{}")
+        if ex.get("dup_ok"):
+            continue
+        if g["source"] == "rom":
+            name = (ex.get("rom_id") or {}).get("name") or g["title"]
+            key = f"rom:{ex.get('pid', '')}:{norm(clean_rom_title(name))}"
+        else:
+            key = "pc:" + norm((ex.get("original") or {}).get("title") or g["title"])
+        groups.setdefault(key, []).append(g)
+    out = []
+    for key, lst in groups.items():
+        if len(lst) < 2:
+            continue
+        items = []
+        for g in lst:
+            ex = json.loads(g.get("extra") or "{}")
+            size = (ex.get("size") or {}).get("bytes")
+            if size is None:
+                size = sum(path_bytes(p) for p in game_paths(g))
+            items.append({"id": g["id"], "title": g["title"], "path": g.get("path"), "bytes": size, "source": g["source"],
+                          "store": g["store"], "playtime": g.get("playtime") or 0, "last_played": g.get("last_played") or 0,
+                          "hidden": bool(g.get("hidden")), "cover": public(g)["cover"],
+                          "name": Path(g.get("path") or "").name, "identified": bool((ex.get("rom_id") or {}).get("name"))})
+        keep = max(items, key=lambda x: (x["playtime"], x["last_played"], x["identified"], not x["hidden"], -len(x["name"])))
+        out.append({"key": key, "title": keep["title"], "items": items, "keep": keep["id"],
+                    "extra_bytes": sum(x["bytes"] for x in items if x["id"] != keep["id"])})
+    return sorted(out, key=lambda x: -x["extra_bytes"])
+
+
+def duplicate_action(db: "DB", ids: list[str], action: str) -> dict:
+    allowed = {x["id"] for grp in find_duplicates(db) for x in grp["items"]}
+    shared = PlaytimeWatcher.shared_dirs(db.all("installed=1"))
+    done = failed = freed = 0
+    for gid in ids:
+        g = db.get(gid)
+        if not g or gid not in allowed:
+            failed += 1
+            continue
+        if action == "hide":
+            db.update(gid, hidden=1)
+            done += 1
+        elif action == "keep":
+            set_extra(db, gid, dup_ok=True)
+            done += 1
+        elif action == "trash":
+            paths = game_paths(g)
+            if not paths or any(str(p).lower().rstrip("/") + "/" in shared or Path(p) == HOME for p in paths):
+                failed += 1           # never throw away a folder that holds other games
+                continue
+            size = sum(path_bytes(p) for p in paths)
+            if all(_trash(p) for p in paths):
+                with db.lock:
+                    db.c.execute("DELETE FROM games WHERE id=?", (gid,))
+                    db.c.commit()
+                freed += size
+                done += 1
+            else:
+                failed += 1
+    return {"done": done, "failed": failed, "freed": freed, "trash": bool(shutil.which("gio"))}
+
+
+# ---------- things that aren't games ----------
+NON_GAME_RE = re.compile(
+    r"(?i)^(?:epic games(?: store| launcher)?|ea(?: app| desktop)?|origin|ubisoft connect|uplay|battle\.?net|gog galaxy(?: \d)?|"
+    r"itch(?:\.io)?(?: app)?|amazon games(?: app)?|rockstar games launcher|xbox app|steamworks common redistributables|"
+    r"steam linux runtime.*|proton(?: \d.*| experimental| easyanticheat runtime| battleye runtime)?|borderless gaming|lossless scaling|"
+    r"wallpaper engine.*|soundpad|special k|reshade|ds4windows|vortex|mod organizer.*|nexus mods app|playnite|"
+    r"heroic(?: games launcher)?|lutris|bottles|game ?jolt client|steamvr|ludusavi|protonup-qt|"
+    r"retroarch|pcsx2|dolphin(?: emulator)?|duckstation|ppsspp|rpcs3|xemu|xenia(?: canary)?|cemu|ryujinx|yuzu|"
+    r"melonds|mgba|flycast|azahar|lime3ds|shadps4|vita3k|es-de|emulationstation.*|emudeck|retrodeck)$"
+    r"|\b(?:soundtrack|original soundtrack|ost|artbook|art book|dedicated server|sdk|benchmark|mod tools|level editor|"
+    r"redistributables?|demo launcher)\b|\beditor$")
+
+
+def is_non_game(g: dict) -> bool:
+    if NON_GAME_RE.search(g["title"].strip()):
+        return True
+    if g["source"] == "steam" and g.get("steam_appid"):
+        t = (steam_store_cache().get(str(g["steam_appid"])) or {}).get("type")
+        return t not in (None, 0)
+    return False
+
+
+def hide_non_games(db: "DB") -> int:
+    if load_config().get("auto_hide_nongames") is False:
+        return 0
+    n = 0
+    for g in db.all("hidden=0"):
+        ex = json.loads(g.get("extra") or "{}")
+        if ex.get("nongame_checked"):
+            continue
+        hide = is_non_game(g)
+        set_extra(db, g["id"], nongame_checked=True, **({"auto_hidden": True} if hide else {}))
+        if hide:
+            db.update(g["id"], hidden=1)
+            n += 1
+    if n:
+        log(f"hid {n} launchers/tools that aren't games")
+    return n
+
+
+# ---------- drop-in folder ----------
+UNIQUE_EXT = {".z64": "n64", ".n64": "n64", ".v64": "n64", ".gba": "gba", ".gb": "gb", ".gbc": "gbc", ".nes": "nes",
+              ".sfc": "snes", ".smc": "snes", ".nds": "nds", ".3ds": "3ds", ".cci": "3ds", ".cia": "3ds", ".xci": "switch",
+              ".nsp": "switch", ".nsz": "switch", ".xcz": "switch", ".gen": "genesis", ".md": "genesis", ".smd": "genesis",
+              ".gdi": "dreamcast", ".cdi": "dreamcast", ".wbfs": "wii", ".gcm": "gc", ".gcz": "gc", ".wad": "wii", ".nup": "switch2"}
+DISC_EXT = {".iso", ".bin", ".img", ".cue", ".chd", ".rvz", ".cso", ".pbp", ".m3u", ".ciso"}
+
+
+def detect_console(p: Path) -> str | None:
+    ext = p.suffix.lower()
+    if ext in UNIQUE_EXT:
+        return UNIQUE_EXT[ext]
+    try:
+        if ext == ".cue":
+            m = re.search(r'FILE\s+"([^"]+)"', p.read_text(errors="ignore"), re.I)
+            return detect_console(p.parent / m.group(1)) or "ps1" if m and (p.parent / m.group(1)).exists() else "ps1"
+        if ext == ".m3u":
+            first = next((ln.strip() for ln in p.read_text(errors="ignore").splitlines() if ln.strip() and not ln.startswith("#")), "")
+            return detect_console(p.parent / first) if first and (p.parent / first).exists() else None
+        with open(p, "rb") as f:
+            head = f.read(0x80)
+            if ext == ".rvz" or head[:4] == b"RVZ\x01" or head[:4] == b"WIA\x01":
+                f.seek(0x58)
+                dh = f.read(0x40)
+                head = dh
+            if head[0x1C:0x20] == b"\xC2\x33\x9F\x3D":
+                return "gc"
+            if head[0x18:0x1C] == b"\x5D\x1C\x9E\xA3":
+                return "wii"
+            if ext == ".chd" and head[:8] == b"MComprHD":
+                f.seek(0x30)
+                meta_off = struct.unpack(">Q", f.read(8))[0]
+                f.seek(meta_off)
+                tag = f.read(4)
+                return {b"CHGD": "dreamcast", b"DVD ": "ps2", b"CHCD": "ps1", b"CHTR": "ps1", b"CHT2": "ps1"}.get(tag)
+            if ext == ".pbp":
+                return "psp"
+            if ext == ".cso":
+                return "ps2" if p.stat().st_size > 1_200_000_000 else "psp"
+            for off, kind in ((0x10000, "xiso"), (0x18310000, "xbox"), (0xFDA0000, "x360"), (0x2090000, "x360")):
+                f.seek(off)
+                if f.read(20) == b"MICROSOFT*XBOX*MEDIA":
+                    if kind != "xiso":
+                        return kind
+                    root = struct.unpack("<I", f.read(4))[0]
+                    f.seek(off - 0x10000 + root * 2048)
+                    d = f.read(65536).lower()
+                    return "x360" if b"default.xex" in d else "xbox"
+        if iso_read_file(p, "PS3_DISC.SFB", 64):
+            return "ps3"
+        if iso_read_file(p, "UMD_DATA.BIN", 64):
+            return "psp"
+        cnf = iso_read_file(p, "SYSTEM.CNF", 4096) or b""
+        if b"BOOT2" in cnf:
+            return "ps2"
+        if b"BOOT" in cnf:
+            return "ps1"
+    except (OSError, struct.error):
+        return None
+    return None
+
+
+class DropFolder:
+    def __init__(self, db: "DB", lib: "Library", launcher: "Launcher"):
+        self.db, self.lib, self.launcher, self.seen = db, lib, launcher, {}
+
+    @staticmethod
+    def folder() -> Path | None:
+        d = load_config().get("drop") or {}
+        if not d.get("enabled"):
+            return None
+        p = Path(os.path.expanduser(d.get("path") or str(HOME / "Games" / "Drop Here")))
+        p.mkdir(parents=True, exist_ok=True)
+        return p
+
+    def rom_folder(self, pid: str) -> Path | None:
+        for f in load_config().get("folders", []):
+            if f.get("type") == "roms" and f.get("platform") == pid:
+                return Path(os.path.expanduser(f["path"]))
+        return None
+
+    def tick(self):
+        root = self.folder()
+        if not root:
+            return
+        added = []
+        for p in sorted(root.iterdir()):
+            if p.name.startswith(".") or not p.is_file():
+                continue
+            ext = p.suffix.lower()
+            if ext not in UNIQUE_EXT and ext not in DISC_EXT and ext not in (".zip", ".7z"):
+                continue
+            st = p.stat()
+            sig = (st.st_size, st.st_mtime)
+            if self.seen.get(p) != sig or time.time() - st.st_mtime < 15:      # still downloading/copying
+                self.seen[p] = sig
+                continue
+            self.seen.pop(p, None)
+            try:
+                added.append(self.handle(p))
+            except Exception as e:  # noqa: BLE001
+                log("drop folder:", p.name, e)
+                self.launcher.note(f"Couldn't add {p.name}: {e}")
+        added = [a for a in added if a]
+        if added:
+            self.lib.scan()
+            self.launcher.note("Added " + ", ".join(added[:3]) + (f" and {len(added) - 3} more" if len(added) > 3 else ""))
+            notify("Gameshelf added new games", "\n".join(added[:5]))
+
+    def handle(self, p: Path) -> str | None:
+        import tempfile
+        if p.suffix.lower() in (".zip", ".7z"):
+            with tempfile.TemporaryDirectory(dir=p.parent, prefix=".gameshelf-") as tmp:
+                out = Path(tmp)
+                if p.suffix.lower() == ".zip":
+                    import zipfile
+                    with zipfile.ZipFile(p) as z:
+                        if any(n.startswith("/") or ".." in Path(n).parts for n in z.namelist()):
+                            raise RuntimeError("unsafe archive")
+                        z.extractall(out)
+                else:
+                    sz = shutil.which("7z") or shutil.which("7za")
+                    if not sz:
+                        raise RuntimeError("7z isn't installed, so .7z files can't be opened")
+                    if subprocess.call([sz, "x", "-y", f"-o{out}", str(p)], stdout=subprocess.DEVNULL) != 0:
+                        raise RuntimeError("couldn't unpack it")
+                files = [f for f in out.rglob("*") if f.is_file()]
+                main = sorted([f for f in files if f.suffix.lower() in (".cue", ".m3u", ".gdi")] or
+                              [f for f in files if f.suffix.lower() in UNIQUE_EXT or f.suffix.lower() in DISC_EXT],
+                              key=lambda f: -f.stat().st_size)
+                if not main:
+                    raise RuntimeError("no game file inside")
+                pid = detect_console(main[0])
+                dest = self.rom_folder(pid) if pid else None
+                if not dest:
+                    raise RuntimeError(f"no {PLATFORMS[pid][0] if pid else 'matching'} ROM folder is set up in Settings → Game folders"
+                                       if pid else "couldn't tell which console it's for")
+                if len(files) == 1:
+                    target = dest / files[0].name
+                    if target.exists():
+                        raise RuntimeError(f"{target.name} is already in {dest.name}")
+                    shutil.move(str(files[0]), target)
+                else:
+                    target = dest / p.stem
+                    if target.exists():
+                        raise RuntimeError(f"{p.stem} is already in {dest.name}")
+                    shutil.move(str(main[0].parent if main[0].parent != out else out), target)
+            _trash(p)
+            return f"{clean_rom_title(p.stem)} ({PLATFORMS[pid][0]})"
+        pid = detect_console(p)
+        dest = self.rom_folder(pid) if pid else None
+        if not dest:
+            raise RuntimeError(f"no {PLATFORMS[pid][0]} ROM folder is set up in Settings → Game folders" if pid
+                               else "couldn't tell which console it's for")
+        if p.suffix.lower() == ".cue":       # bring its .bin tracks along, in their own folder
+            tracks = [p.parent / m for m in re.findall(r'FILE\s+"([^"]+)"', p.read_text(errors="ignore"), re.I)]
+            target = dest / p.stem
+            target.mkdir(parents=True, exist_ok=False)
+            for t in [p, *tracks]:
+                if t.exists():
+                    shutil.move(str(t), target / t.name)
+        else:
+            target = dest / p.name
+            if target.exists():
+                raise RuntimeError(f"{p.name} is already in {dest.name}")
+            shutil.move(str(p), target)
+        return f"{clean_rom_title(p.stem)} ({PLATFORMS[pid][0]})"
+
+
+# ---------- widescreen & HD in emulators ----------
+EMU_DISPLAY = {   # emulator: (name, config files to try, flatpak id, consoles)
+    "pcsx2": ("PCSX2", [".var/app/net.pcsx2.PCSX2/config/PCSX2/inis/PCSX2.ini", ".config/PCSX2/inis/PCSX2.ini"], "net.pcsx2.PCSX2", ["ps2"]),
+    "duckstation": ("DuckStation", [".var/app/org.duckstation.DuckStation/config/duckstation/settings.ini",
+                                    ".local/share/duckstation/settings.ini"], "org.duckstation.DuckStation", ["ps1"]),
+    "dolphin": ("Dolphin", [".var/app/org.DolphinEmu.dolphin-emu/config/dolphin-emu/GFX.ini", ".config/dolphin-emu/GFX.ini"],
+                "org.DolphinEmu.dolphin-emu", ["gc", "wii"]),
+}
+
+
+def ini_get(text: str, section: str, key: str) -> str | None:
+    sec = None
+    for line in text.splitlines():
+        s = line.strip()
+        if s.startswith("[") and s.endswith("]"):
+            sec = s[1:-1]
+        elif sec == section and "=" in s and s.split("=", 1)[0].strip().lower() == key.lower():
+            return s.split("=", 1)[1].strip()
+    return None
+
+
+def ini_set(text: str, section: str, key: str, value: str) -> str:
+    lines, sec, done, last_in_sec = text.splitlines(), None, False, None
+    for i, line in enumerate(lines):
+        s = line.strip()
+        if s.startswith("[") and s.endswith("]"):
+            sec = s[1:-1]
+            if sec == section:
+                last_in_sec = i
+        elif sec == section:
+            if s:
+                last_in_sec = i
+            if "=" in s and s.split("=", 1)[0].strip().lower() == key.lower():
+                lines[i] = f"{key} = {value}"
+                done = True
+                break
+    if not done:
+        if last_in_sec is None:
+            lines += ["", f"[{section}]", f"{key} = {value}"]
+        else:
+            lines.insert(last_in_sec + 1, f"{key} = {value}")
+    return "\n".join(lines) + "\n"
+
+
+def emu_display_state() -> list[dict]:
+    out = []
+    emus = " ".join(load_config().get("emulators", {}).values()).lower()
+    for k, (name, files, fpid, consoles) in EMU_DISPLAY.items():
+        f = next((HOME / x for x in files if (HOME / x).exists()), None)
+        used = fpid.lower() in emus or k in emus
+        if not f and not used:
+            continue
+        t = f.read_text(errors="ignore") if f else ""
+        if k == "pcsx2":
+            ws, sc = ini_get(t, "EmuCore", "EnableWideScreenPatches"), ini_get(t, "EmuCore/GS", "upscale_multiplier")
+        elif k == "duckstation":
+            ws, sc = ini_get(t, "GPU", "WidescreenHack"), ini_get(t, "GPU", "ResolutionScale")
+        else:
+            ws, sc = ini_get(t, "Settings", "wideScreenHack"), ini_get(t, "Settings", "InternalResolution")
+        try:
+            scale = int(float(sc)) if sc else 1
+        except ValueError:
+            scale = 1
+        out.append({"emu": k, "name": name, "consoles": [PLATFORMS[c][0] for c in consoles], "found": bool(f),
+                    "widescreen": (ws or "").lower() == "true", "scale": scale})
+    return out
+
+
+def set_emu_display(emu: str, widescreen: bool, scale: int):
+    if emu not in EMU_DISPLAY:
+        raise RuntimeError("Unknown emulator")
+    name, files, fpid, _ = EMU_DISPLAY[emu]
+    if any(fpid.lower() in c.lower() or f"/{emu}" in c.lower() for c in running_cmdlines()):
+        raise RuntimeError(f"Close {name} first, then try again.")
+    f = next((HOME / x for x in files if (HOME / x).exists()), None)
+    if not f:
+        raise RuntimeError(f"Start {name} once so it creates its settings, then try again.")
+    scale = max(1, min(8, int(scale)))
+    t = f.read_text(errors="ignore")
+    bak = f.with_name(f.name + ".gameshelf-bak")
+    if not bak.exists():
+        bak.write_text(t)
+    if emu == "pcsx2":
+        t = ini_set(t, "EmuCore", "EnableWideScreenPatches", "true" if widescreen else "false")
+        t = ini_set(t, "EmuCore", "EnableNoInterlacingPatches", "true" if widescreen else "false")
+        t = ini_set(t, "EmuCore/GS", "upscale_multiplier", str(scale))
+    elif emu == "duckstation":
+        t = ini_set(t, "GPU", "WidescreenHack", "true" if widescreen else "false")
+        t = ini_set(t, "Display", "AspectRatio", "16:9" if widescreen else "Auto (Game Native)")
+        t = ini_set(t, "GPU", "ResolutionScale", str(scale))
+        t = ini_set(t, "GPU", "PGXPEnable", "true" if scale > 1 else ini_get(t, "GPU", "PGXPEnable") or "false")
+    else:
+        t = ini_set(t, "Settings", "wideScreenHack", "True" if widescreen else "False")
+        t = ini_set(t, "Settings", "AspectRatio", "1" if widescreen else "0")
+        t = ini_set(t, "Settings", "InternalResolution", str(scale))
+    f.write_text(t)
+    return emu_display_state()
+
+
+def ps2_game_settings_file(g: dict) -> Path | None:
+    """PCSX2 per-game settings file: gamesettings/<SERIAL>_<CRC>.ini (CRC = XOR of the boot ELF's 32-bit words)."""
+    L = json.loads(g.get("launch") or "{}")
+    rom = Path(L.get("file") or "")
+    if rom.suffix.lower() not in (".iso", ".bin", ".img") or not rom.exists():
+        return None
+    cnf = iso_read_file(rom, "SYSTEM.CNF", 4096) or b""
+    m = re.search(rb"BOOT2\s*=\s*cdrom0?:\\?\\?([A-Z0-9_.]+)", cnf, re.I)
+    if not m:
+        return None
+    elf_name = m.group(1).decode()
+    elf = iso_read_file(rom, elf_name, 64 * 1024 * 1024)
+    if not elf:
+        return None
+    n = len(elf) // 4
+    crc = 0
+    for w in struct.unpack_from(f"<{n}I", elf):
+        crc ^= w
+    serial = re.sub(r"^([A-Z]{4})_(\d{3})\.(\d{2}).*", r"\1-\2\3", elf_name.upper())
+    for base in (".var/app/net.pcsx2.PCSX2/config/PCSX2", ".config/PCSX2"):
+        if (HOME / base).is_dir():
+            return HOME / base / "gamesettings" / f"{serial}_{crc:08X}.ini"
+    return None
+
+
+def set_ps2_game_widescreen(g: dict, mode: str) -> str:
+    f = ps2_game_settings_file(g)
+    if not f:
+        raise RuntimeError("This works for PS2 games stored as .iso files, with PCSX2 set up.")
+    t = f.read_text(errors="ignore") if f.exists() else ""
+    if mode == "default":
+        lines = [ln for ln in t.splitlines() if not re.match(r"\s*(EnableWideScreenPatches|EnableNoInterlacingPatches)\s*=", ln)]
+        t = "\n".join(lines) + "\n"
+    else:
+        on = "true" if mode == "on" else "false"
+        t = ini_set(t, "EmuCore", "EnableWideScreenPatches", on)
+        t = ini_set(t, "EmuCore", "EnableNoInterlacingPatches", on)
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(t)
+    set_extra(DB_REF[0], g["id"], ps2_widescreen=mode)
+    return mode
+
+
+DB_REF: list = [None]
+
+
+# ---------- co-op & age info from Steam ----------
+def steam_features(d: dict) -> dict:
+    cats = {c.get("id") for c in d.get("categories") or []}
+    feats = []
+    if 39 in cats or (24 in cats and 9 in cats):
+        feats.append("local_coop")
+    if 37 in cats or (24 in cats and 39 not in cats and 9 not in cats):
+        feats.append("local_pvp")
+    if 38 in cats or 48 in cats:
+        feats.append("online_coop")
+    if 28 in cats:
+        feats.append("controller")
+    genres = {x.get("description", "").lower() for x in d.get("genres") or []}
+    desc = set((d.get("content_descriptors") or {}).get("ids") or [])
+    try:
+        age = int(d.get("required_age") or 0)
+    except (TypeError, ValueError):
+        age = 0
+    mature = age >= 16 or bool(desc & {1, 3, 4, 5}) or bool(genres & {"violent", "gore", "sexual content", "nudity"})
+    return {"features": feats, "age": age, "mature": mature, "t": int(time.time())}
+
+
+def game_features(ex: dict) -> list[str]:
+    f = set((ex.get("steamf") or {}).get("features") or [])
+    for k, on in (ex.get("features_manual") or {}).items():
+        f.add(k) if on else f.discard(k)
+    return sorted(f)
+
+
+def is_mature(g: dict, ex: dict | None = None) -> bool:
+    ex = ex if ex is not None else json.loads(g.get("extra") or "{}")
+    if ex.get("kids_ok"):
+        return False
+    if ex.get("kids_hidden"):
+        return True
+    return bool((ex.get("steamf") or {}).get("mature"))
+
+
+# ---------- profiles ----------
+ACTIVE_PROFILE = ["main"]
+PROFILE_FIELDS = ("favorite", "status", "rating", "notes", "collections", "playtime", "last_played")
+
+
+def profiles() -> list[dict]:
+    ps = load_config().get("profiles") or []
+    if not any(p.get("id") == "main" for p in ps):
+        ps = [{"id": "main", "name": "Me", "color": "#ff7a45", "kids": False}, *ps]
+    return ps
+
+
+def active_profile() -> dict:
+    return next((p for p in profiles() if p["id"] == ACTIVE_PROFILE[0]), profiles()[0])
+
+
+def profile_rows(db: "DB", pid: str) -> dict[str, dict]:
+    with db.lock:
+        return {r["game_id"]: dict(r) for r in db.c.execute("SELECT * FROM profile_data WHERE profile=?", (pid,))}
+
+
+def profile_write(db: "DB", gid: str, **kw):
+    pid = ACTIVE_PROFILE[0]
+    kw = {k: v for k, v in kw.items() if k in PROFILE_FIELDS}
+    if not kw or pid == "main":
+        return
+    with db.lock:
+        db.c.execute("INSERT OR IGNORE INTO profile_data(profile, game_id) VALUES(?,?)", (pid, gid))
+        db.c.execute(f"UPDATE profile_data SET {', '.join(k + '=?' for k in kw)} WHERE profile=? AND game_id=?", (*kw.values(), pid, gid))
+        db.c.commit()
+
+
+def overlay_profile(db: "DB", items: list[dict]) -> list[dict]:
+    """Show the active profile's own favorites, statuses, ratings, notes and play time; hide mature games for kids."""
+    p = active_profile()
+    if p["id"] == "main":
+        return items
+    rows = profile_rows(db, p["id"])
+    out = []
+    for it in items:
+        r = rows.get(it["id"]) or {}
+        it = {**it, "favorite": r.get("favorite") or 0, "status": r.get("status") or "", "rating": r.get("rating") or 0,
+              "notes": r.get("notes") or "", "collections": json.loads(r.get("collections") or "[]"),
+              "playtime": r.get("playtime") or 0, "last_played": r.get("last_played") or 0, "total_playtime": it.get("playtime")}
+        if p.get("kids") and it.get("mature"):
+            continue
+        out.append(it)
+    return out
+
+
+def switch_profile(pid: str, pin: str | None = None):
+    target = next((p for p in profiles() if p["id"] == pid), None)
+    if not target:
+        raise RuntimeError("No such profile")
+    cur = active_profile()
+    h = load_config().get("profile_pin")
+    if cur.get("kids") and not target.get("kids") and h and hashlib.sha256((pin or "").encode()).hexdigest() != h:
+        raise RuntimeError("That PIN isn't right")
+    ACTIVE_PROFILE[0] = pid
+    update_config(active_profile=pid)
+    return {"active": pid}
+
+
+def save_profiles(items: list[dict], pin: str | None):
+    clean = []
+    for p in items:
+        pid = p.get("id") or ("p" + secrets.token_hex(3))
+        clean.append({"id": pid, "name": (p.get("name") or "Player")[:24], "color": p.get("color") or "#7aa2ff",
+                      "kids": bool(p.get("kids")) and pid != "main"})
+    if not any(p["id"] == "main" for p in clean):
+        clean.insert(0, profiles()[0])
+    upd = {"profiles": clean}
+    if pin:
+        if not re.fullmatch(r"\d{4,8}", pin):
+            raise RuntimeError("The PIN should be 4 to 8 digits")
+        upd["profile_pin"] = hashlib.sha256(pin.encode()).hexdigest()
+    if any(p["kids"] for p in clean) and not (pin or load_config().get("profile_pin")):
+        raise RuntimeError("Set a PIN so kids can't switch out of their profile")
+    update_config(**upd)
+    if ACTIVE_PROFILE[0] not in {p["id"] for p in clean}:
+        ACTIVE_PROFILE[0] = "main"
+        update_config(active_profile="main")
+    return {"profiles": clean, "active": ACTIVE_PROFILE[0], "has_pin": bool(load_config().get("profile_pin"))}
+
+
+# ---------- cloud copies of save backups (rclone) ----------
+CLOUD_REMOTE = "gameshelf-cloud"
+CLOUD_STATE = {"state": "", "msg": "", "t": 0.0}
+
+
+def rclone_bin() -> str | None:
+    p = shutil.which("rclone")
+    if p:
+        return p
+    local = DATA_DIR / "bin" / "rclone"
+    return str(local) if local.exists() else None
+
+
+def ensure_rclone() -> str:
+    p = rclone_bin()
+    if p:
+        return p
+    import io
+    import zipfile
+    data = http_get("https://downloads.rclone.org/rclone-current-linux-amd64.zip", timeout=300, raw=True)
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        name = next(n for n in z.namelist() if n.endswith("/rclone"))
+        (DATA_DIR / "bin").mkdir(parents=True, exist_ok=True)
+        (DATA_DIR / "bin" / "rclone").write_bytes(z.read(name))
+    os.chmod(DATA_DIR / "bin" / "rclone", 0o755)
+    return str(DATA_DIR / "bin" / "rclone")
+
+
+def cloud_info() -> dict:
+    c = load_config().get("cloud") or {}
+    rc = rclone_bin()
+    connected = False
+    if rc:
+        try:
+            connected = f"{CLOUD_REMOTE}:" in subprocess.run([rc, "listremotes"], capture_output=True, text=True, timeout=10).stdout
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    return {"provider": c.get("provider"), "connected": connected, "last": c.get("last"), "auto": c.get("auto", True),
+            "job": CLOUD_STATE if time.time() - CLOUD_STATE["t"] < 900 else None, "rclone": bool(rc)}
+
+
+def cloud_connect(provider: str):
+    if provider not in ("drive", "dropbox", "onedrive"):
+        raise RuntimeError("Pick Google Drive, Dropbox or OneDrive")
+    CLOUD_STATE.update(state="connecting", msg="Opening your browser to sign in…", t=time.time())
+
+    def run():
+        try:
+            rc = ensure_rclone()
+            subprocess.call([rc, "config", "delete", CLOUD_REMOTE], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            r = subprocess.run([rc, "config", "create", CLOUD_REMOTE, provider], capture_output=True, text=True, timeout=600)
+            if r.returncode == 0 and cloud_info()["connected"]:
+                update_config(cloud={**(load_config().get("cloud") or {}), "provider": provider, "auto": True})
+                CLOUD_STATE.update(state="done", msg="Connected", t=time.time())
+                cloud_upload(wait=True)
+            else:
+                CLOUD_STATE.update(state="failed", msg=(r.stderr or r.stdout)[-300:] or "Sign-in didn't finish", t=time.time())
+        except Exception as e:  # noqa: BLE001
+            CLOUD_STATE.update(state="failed", msg=str(e), t=time.time())
+    threading.Thread(target=run, daemon=True).start()
+    return cloud_info()
+
+
+_CLOUD_TIMER: list = [None]
+
+
+def cloud_upload(wait=False, delay=0):
+    """Copy ~/Games/Save Backups to the cloud (only new/changed files move)."""
+    if not cloud_info()["connected"] or not BACKUP_DIR.exists():
+        return {"ok": False}
+
+    def run():
+        CLOUD_STATE.update(state="uploading", msg="Uploading save backups…", t=time.time())
+        r = subprocess.run([rclone_bin(), "copy", str(BACKUP_DIR), f"{CLOUD_REMOTE}:Gameshelf Save Backups", "--transfers", "4"],
+                           capture_output=True, text=True, timeout=3600)
+        if r.returncode == 0:
+            update_config(cloud={**(load_config().get("cloud") or {}), "last": int(time.time())})
+            CLOUD_STATE.update(state="done", msg="Save backups are in the cloud", t=time.time())
+        else:
+            CLOUD_STATE.update(state="failed", msg=r.stderr[-300:], t=time.time())
+            log("cloud upload failed:", r.stderr[-300:])
+    if delay:
+        if _CLOUD_TIMER[0]:
+            _CLOUD_TIMER[0].cancel()
+        _CLOUD_TIMER[0] = threading.Timer(delay, run)
+        _CLOUD_TIMER[0].daemon = True
+        _CLOUD_TIMER[0].start()
+    elif wait:
+        run()
+    else:
+        threading.Thread(target=run, daemon=True).start()
+    return {"ok": True}
+
+
+# ---------- weekly recap ----------
+def weekly_recap(db: "DB", force=False) -> dict | None:
+    now = datetime.now()
+    week = now.strftime("%G-W%V")
+    cfg = load_config()
+    if not force and (cfg.get("recap") is False or now.weekday() != 6 or now.hour < 18 or cfg.get("recap_last") == week):
+        return None
+    monday = (_date.today() - _td(days=_date.today().weekday())).isoformat()
+    with db.lock:
+        rows = db.c.execute("SELECT game_id, SUM(minutes) FROM play_log WHERE day>=? GROUP BY game_id ORDER BY 2 DESC", (monday,)).fetchall()
+    total = sum(m for _, m in rows)
+    top = db.get(rows[0][0]) if rows else None
+    sales = [w for w in db.wish_all() if w.get("price") is not None and w.get("retail") and w["price"] < w["retail"] - 0.01]
+    news = [g for g in db.all("hidden=0") if (((json.loads(g.get("extra") or "{}").get("news") or {}).get("items") or [{}])[0].get("date") or 0)
+            > time.time() - 7 * 86400]
+    lines = []
+    if total:
+        lines.append(f"You played {fmtm(total)} this week" + (f", mostly {top['title']}" if top else "") +
+                     (f" ({len(rows)} games)" if len(rows) > 1 else "") + ".")
+    else:
+        lines.append("No games played this week.")
+    if sales:
+        lines.append(f"{len(sales)} game{'s' if len(sales) > 1 else ''} on your wishlist {'are' if len(sales) > 1 else 'is'} on sale: "
+                     + ", ".join(w["title"] for w in sales[:3]) + ("…" if len(sales) > 3 else ""))
+    if news:
+        lines.append(f"News for {len(news)} of your games: " + ", ".join(g["title"] for g in news[:3]) + ("…" if len(news) > 3 else ""))
+    recap = {"title": "Your week in games", "lines": lines, "minutes": total, "week": week}
+    if not force:
+        update_config(recap_last=week)
+        notify(recap["title"], "\n".join(lines))
+    return recap
+
+
+
 class Background(threading.Thread):
     """Slow, polite jobs: ProtonDB ratings for cards, disk sizes, wishlist price checks."""
 
-    def __init__(self, db: "DB", sizes: Sizes):
+    def __init__(self, db: "DB", sizes: Sizes, lib=None, launcher=None):
         super().__init__(daemon=True)
         self.db, self.sizes = db, sizes
+        self.drop = DropFolder(db, lib, launcher) if lib and launcher else None
         now = time.time()
-        self.next = {"protondb": now + 90, "wish": now + 150, "sizes": now + 240, "hltb": now + 400, "news": now + 600}
+        self.next = {"protondb": now + 90, "wish": now + 150, "sizes": now + 240, "hltb": now + 400, "news": now + 600,
+                     "nongames": now + 60, "drop": now + 20, "features": now + 700, "recap": now + 300}
 
     def run(self):
         while True:
@@ -4433,7 +5225,9 @@ class Background(threading.Thread):
             now = time.time()
             for job, every, fn in (("protondb", 6 * 3600, self.protondb), ("wish", 12 * 3600, lambda: wishlist_check(self.db)),
                                    ("sizes", 24 * 3600, self.sizes.scan), ("hltb", 6 * 3600, self.hltb),
-                                   ("news", 12 * 3600, self.news)):
+                                   ("news", 12 * 3600, self.news), ("nongames", 1800, lambda: hide_non_games(self.db)),
+                                   ("drop", 30, lambda: self.drop and self.drop.tick()), ("features", 3 * 3600, self.features),
+                                   ("recap", 3600, lambda: weekly_recap(self.db))):
                 if now >= self.next[job]:
                     self.next[job] = now + every
                     try:
@@ -4453,6 +5247,22 @@ class Background(threading.Thread):
                 log("hltb:", g["title"], e)
             n += 1
             time.sleep(4)
+
+    def features(self):
+        n = 0
+        for g in self.db.all("hidden=0"):
+            if n >= 120 or not g.get("steam_appid") or g["source"] == "rom":
+                continue
+            if json.loads(g.get("extra") or "{}").get("steamf"):
+                continue
+            try:
+                d = http_get(f"https://store.steampowered.com/api/appdetails?appids={g['steam_appid']}&l=english", timeout=15)
+                data = (d.get(str(g["steam_appid"])) or {}).get("data")
+                set_extra(self.db, g["id"], steamf=steam_features(data) if data else {"features": [], "t": int(time.time())})
+            except Exception as e:  # noqa: BLE001
+                log("steam features:", g["title"], e)
+            n += 1
+            time.sleep(2)
 
     def news(self):
         recent = [g for g in self.db.all("hidden=0") if g.get("steam_appid") and g.get("source") == "steam"
@@ -4599,9 +5409,11 @@ def serve():
         update_config(meta_version=VERSION)
     srv = ThreadingHTTPServer(("127.0.0.1", PORT), make_handler(db, lib, meta, launcher, updater, sizes))
     updater.start()
-    Background(db, sizes).start()
+    Background(db, sizes, lib, launcher).start()
     threading.Thread(target=ensure_app_files, daemon=True).start()
     PHONE.setup(db, launcher)
+    DB_REF[0] = db
+    ACTIVE_PROFILE[0] = cfg.get("active_profile") or "main" if any(p["id"] == cfg.get("active_profile") for p in profiles()) else "main"
     if phone_cfg()["enabled"]:
         try:
             PHONE.start()

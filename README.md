@@ -44,6 +44,14 @@ Click **＋ Add game** to add anything else: an `.exe`, an AppImage, a ROM, or a
 - **📰 News:** Steam patch notes on each game's page, plus a What's new shelf.
 - **🧹 Clean up leftovers:** finds Proton prefixes and shader caches from uninstalled games and moves them to the Trash.
 - **📱 Phone access** (Settings → Phone): browse your library, check wishlist sales and start games on your PC from your phone's browser on the same Wi-Fi, after pairing with a code.
+- **🧬 Duplicates:** lists games you have more than once and lets you hide the extras or move them to the Trash. Renamed or moved ROMs keep their play time, favorite and notes.
+- **Launchers and tools are hidden automatically** (Epic Games Store, Borderless Gaming, dedicated servers, mod tools, soundtracks…). Unhide any of them from the Hidden list.
+- **Drop-in folder:** drop a ROM, disc image or .zip into it and Gameshelf works out the console, unzips it, files it into that console's ROM folder and adds it.
+- **Widescreen & HD for emulators** (Settings → Emulators): widescreen patches and higher resolution for PCSX2, DuckStation and Dolphin, plus a per-game widescreen switch for PS2 games.
+- **👥 Couch co-op, 🆚 Couch versus and 🌐 Online co-op shelves**, from Steam's store tags (and your own tags in ✎ Edit).
+- **Profiles:** separate favorites, statuses, ratings, notes and play time for each person, and kids profiles that hide mature games behind a PIN.
+- **Cloud copy of save backups** to Google Drive, Dropbox or OneDrive (Settings → Saves), using rclone.
+- **Weekly recap:** a Sunday-evening notification with your hours, top game, wishlist sales and game news.
 
 ## Covers and info
 These come from Steam's store, libretro's box-art collection (for ROMs) and Wikipedia, with no account needed. If something matches the wrong game, open it and choose **✎ Edit → Artwork → Find the right game on Steam**, or set your own image. For better art on games that aren't on Steam, add a free SteamGridDB key in **⚙ Settings → Artwork**.
