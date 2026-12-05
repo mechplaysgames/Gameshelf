@@ -14,6 +14,7 @@ from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from gs_metadata import (heal_missing_art)
 from gs_util import (
     ACTIVE_PROFILE,
     APP,
@@ -127,6 +128,8 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
                 g = db.get(q.get("id", ""))
                 p = Path(g.get(q.get("k", "cover")) or "") if g and q.get("k", "cover") in ("cover", "hero", "logo", "header") else None
                 if not p or not p.is_file():
+                    if g and str(p or "").startswith("/") and heal_missing_art(db, [g["id"]]):
+                        meta.wake.set()      # the file is gone: fetch it again
                     return self.send(404, b"", "text/plain")
                 return self.send(200, p.read_bytes(), IMAGE_TYPES.get(p.suffix.lower(), "application/octet-stream"),
                                  {"Cache-Control": "max-age=86400"})

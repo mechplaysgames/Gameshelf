@@ -1,0 +1,68 @@
+"""Artwork that goes missing (cache cleaners, renamed ROMs) is fetched again."""
+import json
+import unittest
+from unittest import mock
+
+import _env
+from gs_db import DB
+from gs_metadata import Metadata, heal_missing_art
+
+IMG = _env.HOME / ".cache/gameshelf/img"
+
+
+class MissingArt(unittest.TestCase):
+    def setUp(self):
+        self.db = DB(_env.HOME / f"art-{self._testMethodName}.db")
+        self.kept = _env.write(IMG / "kept_cover.jpg", b"\xff\xd8" + b"x" * 2000)
+
+    def add(self, gid, **kw):
+        g = {"id": gid, "source": "folder", "store": "", "title": gid, "platform": "pc", "installed": 1, "launch": "{}",
+             "extra": "{}", "locked": "[]", "meta": "done"}
+        g.update(kw)
+        self.db.insert(g)
+        return gid
+
+    def test_missing_file_is_fetched_again(self):
+        gid = self.add("folder:/g/Big Ambitions", cover=str(IMG / "gone_cover.jpg"), hero=str(self.kept))
+        self.assertEqual(heal_missing_art(self.db), 1)
+        g = self.db.get(gid)
+        self.assertIsNone(g["cover"])
+        self.assertEqual(g["hero"], str(self.kept))           # art that's still there is kept
+        self.assertEqual(g["meta"], "pending")
+        self.assertTrue(json.loads(g["extra"])["force_refresh"])
+
+    def test_art_you_picked_is_left_alone(self):
+        gid = self.add("folder:/g/Mine", cover="/home/me/Pictures/gone.png", locked=json.dumps(["cover"]))
+        self.assertEqual(heal_missing_art(self.db), 0)
+        self.assertEqual(self.db.get(gid)["cover"], "/home/me/Pictures/gone.png")
+
+    def test_web_links_and_present_files_are_fine(self):
+        self.add("heroic:epic:x", source="heroic", cover="https://cdn1.epicgames.com/x.jpg")
+        self.add("folder:/g/Ok", cover=str(self.kept))
+        self.assertEqual(heal_missing_art(self.db), 0)
+
+    def test_only_the_games_asked_about(self):
+        a = self.add("folder:/g/A", cover=str(IMG / "gone_a.jpg"))
+        b = self.add("folder:/g/B", cover=str(IMG / "gone_b.jpg"))
+        heal_missing_art(self.db, [a])
+        self.assertIsNone(self.db.get(a)["cover"])
+        self.assertIsNotNone(self.db.get(b)["cover"])
+
+    def test_damaged_extra_doesnt_stop_it(self):
+        gid = self.add("folder:/g/Broken", cover=str(IMG / "gone.jpg"), extra="{not json")
+        self.assertEqual(heal_missing_art(self.db), 1)
+        self.assertIsNone(self.db.get(gid)["cover"])
+
+
+class CacheFileNames(unittest.TestCase):
+    @mock.patch("gs_metadata.http_get", return_value=b"\xff\xd8" + b"x" * 5000)
+    def test_long_similar_paths_get_different_files(self, _):
+        m = Metadata.__new__(Metadata)
+        base = "rom:ps2:/home/me/Games/PS2 Games/Prince of Persia - The Sands of Time (USA) (En,Fr,De,Es,It)"
+        a = m.fetch_image("https://example.com/a.jpg", base + ".iso", "cover")
+        b = m.fetch_image("https://example.com/b.jpg", base + " (Rev 1).iso", "cover")
+        self.assertNotEqual(a, b)
+
+
+if __name__ == "__main__":
+    unittest.main()

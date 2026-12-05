@@ -37,7 +37,7 @@ from gs_db import (DB, set_extra)
 from gs_steam import (fill_steam_store_cache, owned_steam_appids, sync_steam)
 from gs_sources import (Library)
 from gs_online import (DB_REF, game_extras, game_news, protondb_eligible, protondb_tier, steam_features)
-from gs_metadata import (Metadata)
+from gs_metadata import (heal_missing_art, Metadata)
 from gs_migrate import migrate
 from gs_launch import (Launcher, Updater)
 from gs_installs import (check_project_update, guess_repo)
@@ -73,7 +73,11 @@ class Background(threading.Thread):
         self.drop = DropFolder(db, lib, launcher) if lib and launcher else None
         now = time.time()
         self.next = {"protondb": now + 90, "wish": now + 150, "sizes": now + 240, "hltb": now + 400, "news": now + 600,
-                     "nongames": now + 60, "drop": now + 20, "features": now + 700, "recap": now + 300}
+                     "nongames": now + 60, "drop": now + 20, "features": now + 700, "recap": now + 300,
+                     "art": now + 45}
+
+    def heal_art(self):
+        heal_missing_art(self.db)       # the art fetcher checks for work every minute
 
     def run(self):
         while True:
@@ -83,7 +87,8 @@ class Background(threading.Thread):
                                    ("sizes", 24 * 3600, self.sizes.scan), ("hltb", 6 * 3600, self.hltb),
                                    ("news", 12 * 3600, self.news), ("nongames", 1800, lambda: hide_non_games(self.db)),
                                    ("drop", 30, lambda: self.drop and self.drop.tick()), ("features", 3 * 3600, self.features),
-                                   ("recap", 3600, lambda: weekly_recap(self.db))):
+                                   ("recap", 3600, lambda: weekly_recap(self.db)),
+                                   ("art", 1800, self.heal_art)):
                 if now >= self.next[job]:
                     if job in ("protondb", "wish", "sizes", "hltb", "news", "features") and battery_saver_on() and on_battery():
                         self.next[job] = now + 600          # unplugged: try again in 10 minutes

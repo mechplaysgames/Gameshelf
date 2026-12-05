@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import difflib
+import hashlib
 import json
+import os
 import re
 import threading
 import time
@@ -18,6 +20,7 @@ from gs_util import (
     http_get,
     is_port,
     load_config,
+    log,
     norm,
     PLATFORMS,
     report,
@@ -37,6 +40,31 @@ if TYPE_CHECKING:
 # =========================================================================== #
 # Metadata: covers, artwork, descriptions
 # =========================================================================== #
+ART_FIELDS = ("cover", "hero", "logo")
+
+
+def heal_missing_art(db: DB, ids: list[str] | None = None) -> int:
+    """Artwork files can disappear (a cache cleaner, Steam clearing its own cache, a renamed ROM).
+    Forget art whose file is gone and fetch it again. Art you picked yourself (locked) is left alone."""
+    healed = 0
+    games = [g for g in (db.get(i) for i in ids) if g] if ids is not None else db.all()
+    for g in games:
+        locked = set(json.loads(g.get("locked") or "[]") or [])
+        gone = [k for k in ART_FIELDS if k not in locked and str(g.get(k) or "").startswith("/") and not os.path.exists(g[k])]
+        if not gone:
+            continue
+        try:
+            ex = json.loads(g.get("extra") or "{}")
+        except ValueError:
+            ex = {}
+        ex["force_refresh"] = True
+        db.update(g["id"], meta="pending", extra=json.dumps(ex), **{k: None for k in gone})
+        healed += 1
+    if healed:
+        log(f"{healed} game(s) had artwork files that went missing - downloading them again")
+    return healed
+
+
 class Metadata(threading.Thread):
     """Fills in missing covers / art / info in the background, politely."""
 
@@ -56,7 +84,8 @@ class Metadata(threading.Thread):
         d = CACHE_DIR / "img"
         d.mkdir(parents=True, exist_ok=True)
         ext = ".png" if url.lower().split("?")[0].endswith(".png") else ".jpg"
-        dest = d / (re.sub(r"[^A-Za-z0-9]+", "_", gid)[:80] + f"_{kind}{ext}")
+        # readable name + a short hash, so two games with long, similar paths can't share (overwrite) a file
+        dest = d / (re.sub(r"[^A-Za-z0-9]+", "_", gid)[:60] + "_" + hashlib.sha1(gid.encode()).hexdigest()[:8] + f"_{kind}{ext}")
         try:
             data = http_get(url, timeout=20, raw=True)
             if len(data) < 1000:

@@ -113,6 +113,7 @@ def clean_rom_title(stem: str) -> str:
     """'Legend of Zelda, The - Breath of the Wild (World) (En,Ja) (Rev 3)' -> 'The Legend of Zelda - Breath of the Wild'"""
     t = re.sub(r"\s*[\(\[][^\)\]]*[\)\]]", "", stem).strip()
     t = re.sub(r"\.(xiso|dec)$", "", t, flags=re.I)
+    t = re.sub(r"\s*\+\s*(update|dlc|patch|v\d)\b.*$", "", t, flags=re.I)   # 'Game + Update 3.2.0 + DLC' -> 'Game'
     m = re.match(r"^(.*?), (The|A|An)\b(.*)$", t)
     if m:
         t = f"{m.group(2)} {m.group(1)}{m.group(3)}"

@@ -121,6 +121,20 @@ class Server(unittest.TestCase):
         self.assertNotIn("unexpected error", log)
         self.assertNotIn("Traceback", log)
 
+    def test_missing_cover_file_is_fetched_again(self):
+        import sqlite3
+        db = sqlite3.connect(self.home / ".local/share/gameshelf/library.db")
+        gid = db.execute("SELECT id FROM games WHERE title='Hollow Knight'").fetchone()[0]
+        db.execute("UPDATE games SET cover=?, meta='done' WHERE id=?", (str(self.home / ".cache/gameshelf/img/gone.jpg"), gid))
+        db.commit()
+        with self.assertRaises(urllib.error.HTTPError) as e:
+            urllib.request.urlopen(self.base + "/img?k=cover&id=" + urllib.request.quote(gid))
+        self.assertEqual(e.exception.code, 404)
+        meta, cover = db.execute("SELECT meta, cover FROM games WHERE id=?", (gid,)).fetchone()
+        self.assertIsNone(cover)
+        self.assertIn(meta, ("pending", "done", "notfound"))   # queued (or already retried: offline here)
+        db.close()
+
 
 if __name__ == "__main__":
     unittest.main()

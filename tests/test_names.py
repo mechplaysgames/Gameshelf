@@ -13,6 +13,8 @@ class RomTitles(unittest.TestCase):
         self.assertEqual(clean_rom_title("Super Metroid (Japan, USA) (En,Ja)"), "Super Metroid")
         self.assertEqual(clean_rom_title("Halo 2.xiso"), "Halo 2")
         self.assertEqual(clean_rom_title("Final_Fantasy_X [SLUS-20312]"), "Final Fantasy X")
+        self.assertEqual(clean_rom_title("Donkey Kong Bananza + Update 3.2.0 + DLC"), "Donkey Kong Bananza")
+        self.assertEqual(clean_rom_title("Mario + Rabbids Kingdom Battle"), "Mario + Rabbids Kingdom Battle")
 
     def test_never_empty(self):
         self.assertEqual(clean_rom_title("(USA)"), "(USA)")
