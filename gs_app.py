@@ -253,25 +253,75 @@ def server_up() -> bool:
         return False
 
 
+FIREFOX_PREFS = """// Gameshelf's own Firefox profile: shows Gameshelf as an app window (no tabs or address bar)
+user_pref("toolkit.legacyUserProfileCustomizations.stylesheets", true);
+user_pref("browser.tabs.inTitlebar", 0);
+user_pref("browser.shell.checkDefaultBrowser", false);
+user_pref("browser.aboutwelcome.enabled", false);
+user_pref("browser.startup.homepage_override.mstone", "ignore");
+user_pref("startup.homepage_welcome_url", "");
+user_pref("startup.homepage_welcome_url.additional", "");
+user_pref("datareporting.policy.dataSubmissionEnabled", false);
+user_pref("datareporting.policy.dataSubmissionPolicyBypassNotification", true);
+user_pref("browser.startup.firstrunSkipsHomepage", true);
+user_pref("trailhead.firstrun.didSeeAboutWelcome", true);
+user_pref("toolkit.telemetry.reportingpolicy.firstRun", false);
+user_pref("browser.sessionstore.resume_from_crash", false);
+user_pref("browser.tabs.warnOnClose", false);
+user_pref("browser.warnOnQuit", false);
+user_pref("browser.link.open_newwindow.override.external", 1);
+user_pref("browser.translations.automaticallyPopup", false);
+user_pref("extensions.pocket.enabled", false);
+"""
+FIREFOX_CSS = """/* Gameshelf app window: hide everything but the page */
+#TabsToolbar, #nav-bar, #PersonalToolbar, #titlebar, #sidebar-box, #sidebar-header, .browserSidebarContainer > .sidebar-splitter,
+#tabbrowser-tabs, #toolbar-menubar, #sidebar-main { visibility: collapse !important; }
+"""
+
+
+def firefox_profile(d: Path) -> Path:
+    """A separate Firefox profile set up as an app window, so Gameshelf never opens in (or as a tab of) your own browser."""
+    (d / "chrome").mkdir(parents=True, exist_ok=True)
+    for f, text in ((d / "user.js", FIREFOX_PREFS), (d / "chrome/userChrome.css", FIREFOX_CSS)):
+        if not f.exists() or f.read_text() != text:
+            f.write_text(text)
+    return d
+
+
+def window_command(url: str, couch: bool = False) -> list[str]:
+    """How to show Gameshelf as its own window: a Chromium-family browser in app mode if there is one,
+    otherwise Firefox with Gameshelf's own app-style profile, otherwise (last resort) your default browser."""
+    size = "1280,800" if on_deck_hardware() else "1440,900"
+    flags = [f"--app={url}", "--class=Gameshelf", "--name=Gameshelf", f"--window-size={size}"] + (["--start-fullscreen"] if couch else [])
+    for exe in ("chromium-browser", "chromium", "google-chrome-stable", "google-chrome", "brave-browser", "brave", "microsoft-edge",
+                "vivaldi-stable", "vivaldi"):
+        if shutil.which(exe):
+            return [exe, *flags, f"--user-data-dir={DATA_DIR / 'browser-profile'}"]
+    fp = flatpaks()
+    for app in ("org.chromium.Chromium", "com.google.Chrome", "io.github.ungoogled_software.ungoogled_chromium",
+                "com.brave.Browser", "com.microsoft.Edge", "com.vivaldi.Vivaldi"):
+        if app in fp:     # own profile inside the app's sandbox, so it doesn't hand off to an open browser window
+            return ["flatpak", "run", app, *flags, f"--user-data-dir={HOME / '.var/app' / app / 'data/gameshelf-profile'}"]
+    # no --new-window: if Gameshelf's Firefox window is already open, the page loads there instead of a second window
+    ff = ["--name", "Gameshelf", "--class", "Gameshelf"] + (["--kiosk"] if couch else [])
+    for app in ("org.mozilla.firefox", "io.gitlab.librewolf-community", "net.waterfox.waterfox"):
+        if app in fp:     # the profile lives in the app's own folder, which its sandbox can always reach
+            prof = firefox_profile(HOME / ".var/app" / app / "data/gameshelf-profile")
+            return ["flatpak", "run", app, "--profile", str(prof), *ff, url]
+    for exe in ("firefox", "librewolf", "waterfox"):
+        if shutil.which(exe):
+            return [exe, "--profile", str(firefox_profile(DATA_DIR / "firefox-profile")), *ff, url]
+    return ["xdg-open", url]
+
+
 def open_window(couch=False):
     couch = couch or in_game_mode()
     q = [x for x in (("couch=1" if couch else ""), ("deck=1" if edition() == "deck" or on_deck_hardware() else "")) if x]
     url = f"http://127.0.0.1:{PORT}/" + ("?" + "&".join(q) if q else "")
-    prof = DATA_DIR / "browser-profile"
-    size = "1280,800" if on_deck_hardware() else "1440,900"
-    flags = [f"--app={url}", "--class=Gameshelf", "--name=Gameshelf", f"--window-size={size}"] + (["--start-fullscreen"] if couch else [])
-    for exe in ("chromium-browser", "chromium", "google-chrome-stable", "google-chrome", "brave-browser", "microsoft-edge"):
-        if shutil.which(exe):
-            return subprocess.Popen([exe, *flags, f"--user-data-dir={prof}"], start_new_session=True,
-                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    fp = flatpaks()
-    for app in ("org.chromium.Chromium", "com.google.Chrome", "io.github.ungoogled_software.ungoogled_chromium",
-                "com.brave.Browser", "com.microsoft.Edge"):
-        if app in fp:     # own profile inside the app's sandbox, so it doesn't hand off to an open browser window
-            fprof = HOME / ".var/app" / app / "data/gameshelf-profile"
-            return subprocess.Popen(["flatpak", "run", app, *flags, f"--user-data-dir={fprof}"], start_new_session=True,
-                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    return subprocess.Popen(["xdg-open", url], start_new_session=True)
+    cmd = window_command(url, couch)
+    if cmd[0] == "xdg-open":
+        log("no Chromium-family browser or Firefox found - opening Gameshelf in the default browser")
+    return subprocess.Popen(cmd, start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def main(argv=None):
