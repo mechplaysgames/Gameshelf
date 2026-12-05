@@ -70,6 +70,16 @@ class Wikipedia(unittest.TestCase):
         with mock.patch("gs_metadata.http_get", side_effect=fake), mock.patch("gs_metadata.time.sleep"):
             w = m.wikipedia(["God of War Collection"], "PlayStation 3")
         self.assertTrue(w["cover"].endswith("GoWCollection.jpg"))
+        # collections describe themselves as "video games" (plural) - regression: was skipped
+        real = fake
+
+        def plural(url, **kw):
+            if "page/summary" in url:
+                return {"extract": "A compilation of two video games.", "description": "Compilation of video games"}
+            return real(url, **kw)
+        with mock.patch("gs_metadata.http_get", side_effect=plural), mock.patch("gs_metadata.time.sleep"):
+            w = m.wikipedia(["God of War Collection"], "PlayStation 3")
+        self.assertTrue(w["cover"].endswith("GoWCollection.jpg"))
 
 
 class Recomps(unittest.TestCase):

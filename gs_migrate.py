@@ -167,6 +167,13 @@ def move_art_out_of_cache(db: DB):
         db.c.commit()
 
 
+def reidentify_coverless_folders(db: DB):
+    """1.13.1: Gameshelf knows more recomps/ports now: look again at folder games that never got a cover."""
+    for g in db.all("source IN ('folder','manual') AND (cover IS NULL OR cover='')"):
+        set_extra(db, g["id"], folder_id_done=False, force_refresh=True)
+        db.update(g["id"], meta="pending")
+
+
 # (version, step) — oldest first. A step runs when you update from a version older than its own.
 STEPS = [
     ((1, 2, 2), redo_automatic_matches),
@@ -180,6 +187,7 @@ STEPS = [
     ((1, 8, 2), reset_shared_folder_playtime),
     ((1, 9, 1), rename_recomps),
     ((1, 12, 6), move_art_out_of_cache),
+    ((1, 13, 1), reidentify_coverless_folders),
 ]
 
 

@@ -328,7 +328,7 @@ class Metadata(threading.Thread):
                         continue
                     d = http_get("https://en.wikipedia.org/api/rest_v1/page/summary/" + urllib.parse.quote(hit["title"].replace(" ", "_")))
                     ext = d.get("extract", "")
-                    if not re.search(r"\b(video )?game\b", (d.get("description", "") + " " + ext), re.I):
+                    if not re.search(r"\b(?:video )?games?\b|\bcompilation\b", (d.get("description", "") + " " + ext), re.I):
                         continue
                     img = self.wiki_image(hit["title"]) or (d.get("originalimage") or d.get("thumbnail") or {}).get("source")
                     out = {"description": ext}

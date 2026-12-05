@@ -40,7 +40,8 @@ class Migrations(unittest.TestCase):
 
     def test_only_newer_steps_run(self):
         ran = migrate(self.db, "1.8.1", "1.12.1")
-        self.assertEqual(ran, ["reset_shared_folder_playtime", "rename_recomps", "move_art_out_of_cache"])
+        self.assertEqual(ran, ["reset_shared_folder_playtime", "rename_recomps", "move_art_out_of_cache",
+                              "reidentify_coverless_folders"])
 
     def test_repeated_step_runs_once(self):
         ran = migrate(self.db, "1.0.0", "1.12.1")
@@ -88,7 +89,8 @@ class Migrations(unittest.TestCase):
     def test_recomps_get_renamed_but_normal_games_dont(self):
         port = self.add(**game("folder:/g/Sonic Unleashed Recomp", title="Sonic Unleashed Recomp",
                                extra=json.dumps({"folder_id_done": True}), meta="done"))
-        normal = self.add(**game("folder:/g/Hollow Knight", title="Hollow Knight", extra=json.dumps({"folder_id_done": True}), meta="done"))
+        normal = self.add(**game("folder:/g/Hollow Knight", title="Hollow Knight", extra=json.dumps({"folder_id_done": True}), meta="done",
+                                 cover="/x/hk.jpg"))
         migrate(self.db, "1.9.0", "1.12.1")
         self.assertFalse(json.loads(self.db.get(port)["extra"])["folder_id_done"])
         self.assertEqual(self.db.get(port)["meta"], "pending")
@@ -119,6 +121,14 @@ class Migrations(unittest.TestCase):
         self.assertEqual((ART_DIR / "x_cover.jpg").read_bytes(), b"\xff\xd8art")
         self.assertFalse((CACHE_DIR / "img").exists())
         self.assertTrue(self.db.get(keep)["cover"].startswith("/home/me/.local/share/Steam"))   # Steam's own art stays
+
+    def test_folder_games_without_a_cover_are_looked_at_again(self):
+        gid = self.add(**game("folder:/g/Pokemon Gen 1 PC Port", extra=json.dumps({"folder_id_done": True}), meta="notfound"))
+        has = self.add(**game("folder:/g/Ok", extra=json.dumps({"folder_id_done": True}), cover="/x/ok.jpg", meta="done"))
+        migrate(self.db, "1.13.0", "1.13.1")
+        self.assertFalse(json.loads(self.db.get(gid)["extra"])["folder_id_done"])
+        self.assertEqual(self.db.get(gid)["meta"], "pending")
+        self.assertTrue(json.loads(self.db.get(has)["extra"])["folder_id_done"])
 
 
 if __name__ == "__main__":
