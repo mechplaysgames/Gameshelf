@@ -305,8 +305,28 @@ NON_GAME_RE = re.compile(
     r"redistributables?|demo launcher)\b|\beditor$")
 
 
-def is_non_game(g: dict) -> bool:
+ADDON_RE = re.compile(r"(?i)\b(?:expansion(?: pass| pack)?|dlc|season pass|soundtrack|ost|part (?:one|two|three|four|[1-4])|"
+                      r"(?:weapons?|skins?|costume|character|bonus|content|map|cosmetic|starter|upgrade|expansion) pack|"
+                      r"upgrade|add-?on|deluxe upgrade|digital deluxe content)\b")
+
+
+def is_addon(title: str, base_titles: set[str]) -> bool:
+    """'DOOM Eternal: The Ancient Gods - Part One' when you own 'DOOM Eternal': an add-on Steam lists as its own app.
+    Needs both: it starts with another game's name, and the rest says it's an add-on (so sequels like
+    'Half-Life 2: Episode One' stay)."""
+    t = title.strip()
+    for base in base_titles:
+        if len(base) >= 3 and t != base and t.lower().startswith(base.lower()):
+            rest = t[len(base):]
+            if re.match(r"^\s*(?::|-|–|—)\s*", rest) and ADDON_RE.search(rest):
+                return True
+    return False
+
+
+def is_non_game(g: dict, base_titles: set[str] | None = None) -> bool:
     if NON_GAME_RE.search(g["title"].strip()):
+        return True
+    if base_titles and g["source"] == "steam" and is_addon(g["title"], base_titles):
         return True
     if g["source"] == "steam" and g.get("steam_appid"):
         t = (steam_store_cache().get(str(g["steam_appid"])) or {}).get("type")
@@ -314,21 +334,31 @@ def is_non_game(g: dict) -> bool:
     return False
 
 
+NONGAME_RULES = 2      # bump when the rules change, so every game is checked again (2: Steam add-ons)
+
+
 def hide_non_games(db: "DB") -> int:
     if load_config().get("auto_hide_nongames") is False:
         return 0
     n = 0
-    for g in db.all("hidden=0"):
-        ex = json.loads(g.get("extra") or "{}")
-        if ex.get("nongame_checked"):
+    allg = db.all()
+    bases = {g["title"].strip() for g in allg if g["source"] == "steam"}
+    for g in allg:
+        if g.get("hidden"):
             continue
-        hide = is_non_game(g)
-        set_extra(db, g["id"], nongame_checked=True, **({"auto_hidden": True} if hide else {}))
+        try:
+            ex = json.loads(g.get("extra") or "{}")
+        except ValueError:
+            ex = {}
+        if int(ex.get("nongame_checked") or 0) >= NONGAME_RULES or ex.get("auto_hidden") is False:
+            continue     # already checked, or you un-hid it yourself (your choice wins)
+        hide = is_non_game(g, bases)
+        set_extra(db, g["id"], nongame_checked=NONGAME_RULES, **({"auto_hidden": True} if hide else {}))
         if hide:
             db.update(g["id"], hidden=1)
             n += 1
     if n:
-        log(f"hid {n} launchers/tools that aren't games")
+        log(f"hid {n} launchers, tools and add-ons that aren't games")
     return n
 
 
@@ -535,8 +565,11 @@ def health_check(db: "DB") -> dict:
                        "games": brief(missing), "actions": ["locate", "hide"]})
     for e in emulator_health(db):
         if not e["ok"]:
-            issues.append({"kind": "emulator", "level": "warn" if all("BIOS" in p or "ignore" in p for p in e["problems"]) else "error",
-                           "title": f"{e['name']}: " + e["problems"][0].split(". ")[0], "detail": " · ".join(e["problems"][1:]),
+            level = "info" if e.get("info_only") else ("warn" if all("BIOS" in p or "ignore" in p for p in e["problems"]) else "error")
+            first = e["problems"][0]
+            issues.append({"kind": "emulator", "level": level,
+                           "title": f"{e['name']}: " + (first if e.get("info_only") else first.split(". ")[0]),
+                           "detail": " · ".join(e["problems"][1:]),
                            "games": [], "fixes": e["fixes"], "platform": e["platform"], "count": e["games"]})
     if exe_games and not which_any("umu-run"):
         issues.append({"kind": "umu", "level": "error", "title": "umu-run isn't installed",

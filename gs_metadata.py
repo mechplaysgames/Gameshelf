@@ -79,6 +79,29 @@ def heal_missing_art(db: DB, ids: list[str] | None = None) -> int:
     return healed
 
 
+FILLER_WORDS = {"the", "a", "an", "series", "edition", "of", "and"}
+
+
+def same_words(a: str, b: str) -> bool:
+    """The same title with its parts in another order, give or take filler words ('the', 'series'...).
+    Both normalised. Needs 3+ real words, so short names can't match by accident."""
+    wa, wb = set(a.split()), set(b.split())
+    small, big = (wa, wb) if len(wa) <= len(wb) else (wb, wa)
+    return len(small - FILLER_WORDS) >= 3 and small <= big and not (big - small - FILLER_WORDS)
+
+
+EDITION_RE = re.compile(r"(?i)\s*(?:[-:–]\s*)?\b(?:director'?s cut|ultimate edition|game of the year(?: edition)?|goty(?: edition)?|"
+                        r"definitive edition|complete edition|special edition|deluxe edition|gold edition|enhanced edition|"
+                        r"remastered|hd remaster|anniversary edition)\s*$")
+
+
+def search_variants(title: str) -> list[str]:
+    """Other ways a store or wiki might write a title: 'BloodRayne - Terminal Cut' -> 'BloodRayne: Terminal Cut', ..."""
+    out = [title, re.sub(r"\s+-\s+", ": ", title, count=1), re.sub(r"[^\w\s']", " ", title),
+           EDITION_RE.sub("", title)]
+    return [v for v in dict.fromkeys(re.sub(r"\s+", " ", v).strip() for v in out) if v]
+
+
 class Metadata(threading.Thread):
     """Fills in missing covers / art / info in the background, politely."""
 
@@ -126,10 +149,13 @@ class Metadata(threading.Thread):
             return None
         need = 1.0 if " " not in n else 0.92
         best, score = None, 0.0
-        for it in self.steam_search(title)[:10]:
-            s = similar(title, it.get("name", ""))
-            if s > score:
-                best, score = str(it.get("id")), s
+        for q in search_variants(title)[:3]:       # Steam's search is picky about ' - ' vs ':'
+            for it in self.steam_search(q)[:10]:
+                s = similar(title, it.get("name", ""))
+                if s > score:
+                    best, score = str(it.get("id")), s
+            if score >= need:
+                break
         return best if score >= need else None
 
     def steam_match_by_developer(self, name: str, company: str) -> tuple[str, str] | None:
@@ -146,6 +172,29 @@ class Metadata(threading.Thread):
             if any(x and (x == cc or x in cc or cc in x or similar(x, cc) >= 0.8) for x in devs):
                 return str(it["id"]), d.get("name") or it.get("name")
         return None
+
+    def steam_assets(self, appid: str) -> dict:
+        """Current addresses of a game's Steam artwork. Newer games' images live at hashed addresses,
+        so the classic /steam/apps/<id>/library_600x900.jpg can be a 404."""
+        q = json.dumps({"ids": [{"appid": int(appid)}], "context": {"language": "english", "country_code": "US"},
+                        "data_request": {"include_assets": True}})
+        try:
+            d = http_get("https://api.steampowered.com/IStoreBrowseService/GetItems/v1/?input_json=" + urllib.parse.quote(q), timeout=15)
+            a = (((d.get("response") or {}).get("store_items") or [{}])[0].get("assets")) or {}
+        except Exception as e:  # noqa: BLE001
+            warn("steam-assets", "Steam artwork lookup failed:", repr(e))
+            return {}
+        fmt = a.get("asset_url_format")
+        if not fmt or "${FILENAME}" not in fmt:
+            return {}
+        base = "https://shared.cloudflare.steamstatic.com/store_item_assets/"
+        out = {}
+        for kind, keys in (("cover", ("library_capsule_2x", "library_capsule")), ("hero", ("library_hero_2x", "library_hero")),
+                           ("logo", ("library_logo_2x", "library_logo")), ("header", ("header",))):
+            name = next((a[k] for k in keys if a.get(k)), None)
+            if name:
+                out[kind] = base + fmt.replace("${FILENAME}", name)
+        return out
 
     def steam_details(self, appid: str) -> dict:
         try:
@@ -206,11 +255,13 @@ class Metadata(threading.Thread):
             single = " " not in base
             for n in names:
                 nn = norm(clean_rom_title(n.replace(" _ ", " & ")))   # libretro writes '&' as '_'
-                if not nn or nn[:2] != base[:2]:
+                if not nn or (nn[:2] != base[:2] and not same_words(base, nn)):
                     continue
                 if sequel_numbers(clean_rom_title(cand)) != sequel_numbers(clean_rom_title(n)):
                     continue                      # never match a different entry in a series
                 raw = difflib.SequenceMatcher(None, base, nn).ratio()
+                if raw < 0.9 and same_words(base, nn):
+                    raw = 0.9          # 'Legacy of Kain - Blood Omen 2' -> 'Blood Omen 2 - The Legacy of Kain Series'
                 if raw < 0.9 and len(base) >= 10 and (nn.startswith(base + " ")
                                                       or (base.startswith(nn + " ") and len(nn) >= 0.75 * len(base))):
                     raw = 0.9          # 'Fatal Frame II' -> 'Fatal Frame II - Crimson Butterfly'
@@ -252,9 +303,23 @@ class Metadata(threading.Thread):
             return {}
 
     # ---------- Wikipedia (descriptions for anything) ----------
+    def wiki_image(self, page: str) -> str | None:
+        """The article's main image. Box art is fair-use, which Wikipedia's summary leaves out, so ask for any licence."""
+        try:
+            d = http_get("https://en.wikipedia.org/w/api.php?action=query&prop=pageimages&piprop=original&pilicense=any"
+                         "&format=json&formatversion=2&titles=" + urllib.parse.quote(page))
+            for p in (d.get("query") or {}).get("pages") or []:
+                src = (p.get("original") or {}).get("source")
+                if src and not src.lower().split("?")[0].endswith(".svg"):
+                    return src
+        except Exception as e:  # noqa: BLE001
+            warn("wikipedia", "Wikipedia image lookup failed:", repr(e))
+        return None
+
     def wikipedia(self, titles: list[str], platform: str) -> dict:
         """Description + box art from the game's Wikipedia article."""
-        for title in titles[:3]:
+        tries = list(dict.fromkeys(v for t in titles[:3] for v in (t, EDITION_RE.sub("", t).strip()) if v))[:4]
+        for title in tries:
             try:
                 q = urllib.parse.quote(f"{title} {platform if platform != 'PC' else ''} video game")
                 s = http_get(f"https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch={q}&format=json&srlimit=5")
@@ -265,7 +330,7 @@ class Metadata(threading.Thread):
                     ext = d.get("extract", "")
                     if not re.search(r"\b(video )?game\b", (d.get("description", "") + " " + ext), re.I):
                         continue
-                    img = (d.get("originalimage") or d.get("thumbnail") or {}).get("source")
+                    img = self.wiki_image(hit["title"]) or (d.get("originalimage") or d.get("thumbnail") or {}).get("source")
                     out = {"description": ext}
                     if img and not img.lower().split("?")[0].endswith(".svg"):
                         out["cover"] = img
@@ -425,6 +490,7 @@ class Metadata(threading.Thread):
                 upd[k] = info[k]
         if info.get("title") and info["title"] != orig_title:
             upd["title"] = info["title"]
+        steam_new = None
         for kind in ("cover", "hero", "logo"):
             if kind in locked or (g.get(kind) and not force and (not str(g[kind]).startswith("http"))):
                 continue
@@ -433,6 +499,11 @@ class Metadata(threading.Thread):
                 p = self.fetch_image(art["cover"], g["id"], kind) or self.fetch_image(art["cover"].replace("_2x", ""), g["id"], kind)
             else:
                 p = self.fetch_image(src, g["id"], kind) if src else None
+            if not p and appid and kind in ("cover", "hero", "logo") and str(src or "").startswith("https://cdn.cloudflare.steamstatic.com"):
+                if steam_new is None:
+                    steam_new = self.steam_assets(appid)
+                if steam_new.get(kind):
+                    p = self.fetch_image(steam_new[kind], g["id"], kind)
             if kind == "cover" and not p and not wiki_tried:
                 w = self.wikipedia(titles, g.get("platform") or "PC")
                 wiki_tried = True

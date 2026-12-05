@@ -229,6 +229,9 @@ KNOWN_PORTS = {   # well-known projects whose files don't name the game
     "unleashedrecomp": ("Sonic Unleashed", "Microsoft - Xbox 360"), "sotn": ("Castlevania: Symphony of the Night", "Sony - PlayStation"),
     "ctrnative": ("Crash Team Racing", "Sony - PlayStation"), "darkwatch": ("Darkwatch", "Sony - PlayStation 2"),
     "dragonageorigins": ("Dragon Age: Origins", "Microsoft - Xbox 360"), "daorecomp": ("Dragon Age: Origins", "Microsoft - Xbox 360"), "earthbound": ("EarthBound", "Nintendo - Super Nintendo Entertainment System"),
+    "pokemongen1": ("Pokemon - Red Version", "Nintendo - Game Boy"), "gen1recomp": ("Pokemon - Red Version", "Nintendo - Game Boy"),
+    "pokered": ("Pokemon - Red Version", "Nintendo - Game Boy"), "pokemongen2": ("Pokemon - Crystal Version", "Nintendo - Game Boy Color"),
+    "gen2recomp": ("Pokemon - Crystal Version", "Nintendo - Game Boy Color"), "pokecrystal": ("Pokemon - Crystal Version", "Nintendo - Game Boy Color"),
 }
 _T = r"[*_]*(?P<t>[A-Z0-9][^*_,(\n]{2,70}?)[*_]*"
 _E = r"(?=\s*(?:\(|,|\.\s|\.$| for | version| disc| rom|: [a-z]|\n|$))"

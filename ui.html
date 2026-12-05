@@ -1058,6 +1058,8 @@ body.kids .kidshide {
     width: auto;
   }
 }
+.biosdrop{margin-top:12px;padding:16px;border:2px dashed var(--line,#444);border-radius:12px;text-align:center;color:var(--mute);cursor:pointer;font-size:13px}
+.biosdrop.over,.biosdrop:hover{border-color:var(--acc,#7c5cff);color:inherit}
 </style></head>
 <body>
 <div class="app">
@@ -1143,7 +1145,14 @@ const ago = (t) => {
 /* ---------- data ---------- */
 async function load() {
   S.tools = S.tools || (await api("/api/tools").catch(() => ({})));
-  S.games = await api("/api/games");
+  // the browser asks "changed since last time?" (ETag): when it hasn't, keep the list we have
+  const r = await fetch("/api/games", { headers: { "X-Token": TOKEN } });
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || "Error " + r.status);
+  const tag = r.headers.get("ETag");
+  if (!S.games || !tag || tag !== S._gamesTag) {
+    S.games = await r.json();
+    S._gamesTag = tag;
+  }
   S.settings = S.settings || (await api("/api/settings"));
   S.showOff = !!S.settings.show_uninstalled;
   renderSide();
@@ -1358,7 +1367,7 @@ function fitCover(img) {
 }
 function poster(g, cls = "") {
   return g.cover
-    ? `<img loading="lazy" src="${esc(g.cover)}" alt="" onload="fitCover(this)" onerror="this.replaceWith(phEl(this.dataset.t))" data-t="${esc(g.title)}">`
+    ? `<img loading="lazy" decoding="async" src="${esc(g.cover)}" alt="" onload="fitCover(this)" onerror="this.replaceWith(phEl(this.dataset.t))" data-t="${esc(g.title)}">`
     : `<div class="ph" style="--h:${hue(g.title)}">${esc(g.title)}</div>`;
 }
 function logoFail(img) {
@@ -1753,28 +1762,76 @@ async function healthPanel() {
       box.innerHTML = "";
       return;
     }
-    box.innerHTML = `<div class="sec"><h5>Emulator check</h5>${h
+    const needs = h.some((x) => !x.ok && !x.info_only);
+    box.innerHTML = `<div class="sec"><h5>Emulator check</h5>${needs ? `<p><button class="btn sm primary" onclick="setupAllEmus(this)">Set up all emulators</button> <small style="color:var(--mute)">installs what's missing and sets it up</small></p>` : ""}${h
       .map(
         (
           x,
         ) => `<div class="ver" style="align-items:flex-start"><span><b>${x.ok ? "✅" : "⚠"} ${esc(x.name)}</b> <small style="color:var(--mute)">· ${x.games} game${x.games > 1 ? "s" : ""}</small>${x.problems.map((p) => `<br><small style="color:#ffb3a1">${esc(p)}</small>`).join("")}</span>
     <span class="row" style="flex-wrap:wrap;justify-content:flex-end">${x.fixes.map((f) => `<button class="btn sm ${f.kind === "folder" ? "" : "primary"}" onclick="fixEmu(${jsq(f.kind)},${jsq(f.id)},this)">${esc(f.label)}</button>`).join("")}</span></div>`,
       )
-      .join("")}</div>`;
+      .join("")}${biosDropZone()}</div>`;
   } catch (e) {
     box.innerHTML = `<p class="hint">${esc(e.message)}</p>`;
   }
 }
 async function fixEmu(kind, id, btn) {
+  if (kind === "link") return window.open(id, "_blank");
+  if (kind === "bios_add") return pickBios();
   btn.disabled = true;
   try {
     const r = await api("/api/emulators/fix", { kind, id });
     toast(r.message);
-    setTimeout(healthPanel, kind === "flatpak" ? 60000 : 1500);
+    setTimeout(refreshEmuViews, kind === "flatpak" ? 90000 : 1500);
   } catch (e) {
     toast(e.message, 1);
     btn.disabled = false;
   }
+}
+function refreshEmuViews() {
+  healthPanel();
+  if (S.view && S.view.kind === "page" && S.view.val === "health") renderPage(2);
+}
+async function setupAllEmus(btn) {
+  btn.disabled = true;
+  try {
+    toast((await api("/api/emulators/setup_all", {})).message);
+    setTimeout(refreshEmuViews, 90000);
+  } catch (e) {
+    toast(e.message, 1);
+  }
+  btn.disabled = false;
+}
+// BIOS files, keys and PS3 firmware: pick or drop them, Gameshelf works out where each goes
+function pickBios() {
+  const inp = document.createElement("input");
+  inp.type = "file";
+  inp.multiple = true;
+  inp.onchange = () => uploadBios([...inp.files]);
+  inp.click();
+}
+async function uploadBios(files) {
+  for (const f of files) {
+    toast(`Adding ${f.name}…`);
+    try {
+      const r = await fetch("/api/bios/add", {
+        method: "POST",
+        headers: { "X-Token": TOKEN, "X-Filename": encodeURIComponent(f.name) },
+        body: f,
+      });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error || r.statusText);
+      toast(j.message);
+    } catch (e) {
+      toast(`${f.name}: ${e.message}`, 1);
+    }
+  }
+  setTimeout(refreshEmuViews, 1500);
+}
+function biosDropZone() {
+  return `<div class="biosdrop" ondragover="event.preventDefault();this.classList.add('over')" ondragleave="this.classList.remove('over')"
+     ondrop="event.preventDefault();this.classList.remove('over');uploadBios([...event.dataTransfer.files])" onclick="pickBios()">
+     Drop BIOS files, Switch keys or PS3UPDAT.PUP here (or click) - Gameshelf puts each where its emulator looks</div>`;
 }
 /* ---------- modals ---------- */
 function modal(html) {
@@ -3255,7 +3312,9 @@ async function planDone(id) {
 async function pageHealth() {
   const r = await api("/api/health_check");
   const ic = { error: "⛔", warn: "⚠️", info: "ℹ️" };
+  const emu = r.issues.some((i) => i.kind === "emulator" && i.level !== "info");
   return `<p class="csub" style="margin:0 0 14px;white-space:normal">Checked ${r.checked} installed games for anything that would stop them from starting. ${r.issues.some((i) => i.level === "error") ? "" : "Nothing serious found."}</p>
+   ${emu ? `<div class="sec"><button class="btn primary" onclick="setupAllEmus(this)">Set up all emulators</button> <small style="color:var(--mute)">installs the missing ones and sets them up</small>${biosDropZone()}</div>` : ""}
    ${
      r.issues
        .map(

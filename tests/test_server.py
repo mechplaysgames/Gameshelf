@@ -135,6 +135,37 @@ class Server(unittest.TestCase):
         self.assertIn(meta, ("pending", "done", "notfound"))   # queued (or already retried: offline here)
         db.close()
 
+    def test_dropping_a_file_that_isnt_a_bios(self):
+        req = urllib.request.Request(self.base + "/api/bios/add", data=b"just a picture",
+                                     headers={"X-Token": self.token, "X-Filename": "holiday.jpg"})
+        with self.assertRaises(urllib.error.HTTPError) as e:
+            urllib.request.urlopen(req, timeout=10)
+        self.assertEqual(e.exception.code, 400)
+        self.assertIn("doesn't look like a BIOS", json.loads(e.exception.read())["error"])
+
+    def test_dropping_a_ps1_bios(self):
+        req = urllib.request.Request(self.base + "/api/bios/add", data=b"\0" * 524288,
+                                     headers={"X-Token": self.token, "X-Filename": "scph5501.bin"})
+        r = json.loads(urllib.request.urlopen(req, timeout=10).read())
+        self.assertEqual(r["kind"], "ps1")
+
+    def test_game_list_is_compressed_and_not_resent_when_unchanged(self):
+        import gzip
+        req = urllib.request.Request(self.base + "/api/games", headers={"X-Token": self.token, "Accept-Encoding": "gzip"})
+        r = urllib.request.urlopen(req, timeout=10)
+        self.assertEqual(r.headers.get("Content-Encoding"), "gzip")
+        games = json.loads(gzip.decompress(r.read()))
+        tag = r.headers.get("ETag")
+        self.assertTrue(tag and games)
+        same = urllib.request.Request(self.base + "/api/games", headers={"X-Token": self.token, "If-None-Match": tag})
+        with self.assertRaises(urllib.error.HTTPError) as e:            # urllib reports 304 as an error
+            urllib.request.urlopen(same, timeout=10)
+        self.assertEqual(e.exception.code, 304)
+        gid = (games["games"] if isinstance(games, dict) else games)[0]["id"]
+        self.get("/api/game/flag", body={"id": gid, "favorite": True})
+        r2 = urllib.request.urlopen(same, timeout=10)                   # changed: the new list comes back
+        self.assertNotEqual(r2.headers.get("ETag"), tag)
+
 
 if __name__ == "__main__":
     unittest.main()

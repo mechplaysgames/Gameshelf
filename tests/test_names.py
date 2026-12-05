@@ -58,5 +58,51 @@ class NonGames(unittest.TestCase):
             self.assertFalse(NON_GAME_RE.search(t), t)
 
 
+class AddOns(unittest.TestCase):
+    def test_steam_add_ons_of_games_you_own(self):
+        from gs_cleanup import is_addon
+        owned = {"DOOM Eternal", "Serious Sam HD: The First Encounter", "Half-Life 2", "Cyberpunk 2077"}
+        for t in ("DOOM Eternal: The Ancient Gods - Part One", "DOOM Eternal: The Ancient Gods Expansion Pack",
+                  "Cyberpunk 2077: Phantom Liberty Upgrade", "DOOM Eternal - Original Game Soundtrack"):
+            self.assertTrue(is_addon(t, owned), t)
+        for t in ("Half-Life 2: Episode One", "Serious Sam HD: The Second Encounter", "DOOM Eternal",
+                  "Cyberpunk 2077: Phantom Liberty", "Packmaster: Expansion Pack"):     # last: base not owned
+            self.assertFalse(is_addon(t, owned), t)
+
+
+class HidingNonGames(unittest.TestCase):
+    def setUp(self):
+        from gs_db import DB
+        self.db = DB(_env.HOME / f"nongames-{self._testMethodName}.db")
+
+    def add(self, gid, title, **kw):
+        g = {"id": gid, "source": "steam", "store": "Steam", "title": title, "platform": "pc", "installed": 0,
+             "launch": "{}", "extra": "{}"}
+        g.update(kw)
+        self.db.insert(g)
+        return gid
+
+    def test_add_on_is_hidden_and_you_can_bring_it_back(self):
+        import json
+        from gs_cleanup import hide_non_games
+        from gs_db import set_extra
+        self.add("steam:782330", "DOOM Eternal")
+        dlc = self.add("steam:1", "DOOM Eternal: The Ancient Gods - Part One", extra=json.dumps({"nongame_checked": True}))
+        self.assertEqual(hide_non_games(self.db), 1)        # checked again with the new rules
+        self.assertEqual(self.db.get(dlc)["hidden"], 1)
+        self.db.update(dlc, hidden=0)
+        set_extra(self.db, dlc, auto_hidden=False)          # what un-hiding in the app does
+        self.assertEqual(hide_non_games(self.db), 0)
+        self.assertEqual(self.db.get(dlc)["hidden"], 0)
+
+    def test_something_you_unhid_before_stays(self):
+        import json
+        from gs_cleanup import hide_non_games
+        self.add("steam:782330", "DOOM Eternal")
+        kept = self.add("steam:2", "Lossless Scaling", extra=json.dumps({"nongame_checked": True, "auto_hidden": False}))
+        hide_non_games(self.db)
+        self.assertEqual(self.db.get(kept)["hidden"], 0)
+
+
 if __name__ == "__main__":
     unittest.main()

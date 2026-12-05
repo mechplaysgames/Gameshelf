@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import gzip
+import hashlib
 import json
 import os
 import secrets
@@ -39,7 +41,15 @@ from gs_steam import (steam_roots, steam_running, sync_steam)
 from gs_sources import (_jload, G, heroic_roots)
 from gs_online import (cover_choices, game_extras, game_news, is_mature)
 from gs_tuning import (FIXES, fixes_state, install_runtimes, installed_protons, perf_tools, troubleshoot)
-from gs_emulators import (emu_display_state, emulator_health, fix_emulator, set_emu_display, set_ps2_game_widescreen)
+from gs_emulators import (
+    add_bios_file,
+    emu_display_state,
+    emulator_health,
+    fix_emulator,
+    set_emu_display,
+    set_ps2_game_widescreen,
+    setup_all_emulators,
+)
 from gs_saves import (BACKUP_DIR, cloud_connect, cloud_info, cloud_upload, ludusavi_cmd, save_backup)
 from gs_launch import (vtuple)
 from gs_installs import (check_project_update, find_recomps, heroic_install, install_project_update, install_recomp)
@@ -72,6 +82,7 @@ if TYPE_CHECKING:
 # =========================================================================== #
 # Web server
 # =========================================================================== #
+GAMES_CACHE: dict = {}     # the last /api/games answer, by library version
 TOKEN = secrets.token_urlsafe(24)
 def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updater: "Updater", sizes: "Sizes | None" = None):
     sizes = sizes or Sizes(db)
@@ -87,10 +98,16 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
 
         def send(self, code, body, ctype="application/json", extra_headers=None):
             b = body if isinstance(body, bytes) else (body if isinstance(body, str) else json.dumps(body)).encode()
+            extra_headers = dict(extra_headers or {})
+            if (len(b) > 1024 and ctype.startswith(("application/json", "text/")) and "Content-Encoding" not in extra_headers
+                    and "gzip" in (self.headers.get("Accept-Encoding") or "")):
+                b = gzip.compress(b, compresslevel=5)     # the game list: ~1.2 MB -> ~150 KB (phones, the Deck)
+                extra_headers["Content-Encoding"] = "gzip"
+                extra_headers["Vary"] = "Accept-Encoding"
             self.send_response(code)
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(b)))
-            for k, v in (extra_headers or {}).items():
+            for k, v in extra_headers.items():
                 self.send_header(k, v)
             self.end_headers()
             self.wfile.write(b)
@@ -137,6 +154,18 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
             if self.headers.get("X-Token") != TOKEN:
                 return self.send(403, {"error": "bad token"})
             if u.path == "/api/games":
+                # the list only changes when the library does: build it once per change (and re-check every few minutes)
+                key = (db.rev(), ACTIVE_PROFILE[0], int(time.time() // 300))
+                tag = '"' + hashlib.sha1(repr(key).encode()).hexdigest()[:16] + '"'
+                hdrs = {"ETag": tag, "Cache-Control": "no-cache"}
+                if self.headers.get("If-None-Match") == tag:
+                    self.send_response(304)
+                    for k, v in hdrs.items():
+                        self.send_header(k, v)
+                    self.end_headers()
+                    return None
+                if GAMES_CACHE.get("key") == key:
+                    return self.send(200, GAMES_CACHE["body"], extra_headers=hdrs)
                 allg = db.all()
                 out = []
                 for k, lst in grouped([g for g in allg if not g.get("hidden")]).items():
@@ -144,7 +173,9 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
                         pg = public(g); pg["group"] = k; pg["primary"] = i == 0; pg["versions"] = len(lst)
                         out.append(pg)
                 out += [{**public(g), "group": "hidden:" + g["id"], "primary": True, "versions": 1} for g in allg if g.get("hidden")]
-                return self.send(200, overlay_profile(db, out))
+                body = json.dumps(overlay_profile(db, out)).encode()
+                GAMES_CACHE.update(key=key, body=body)
+                return self.send(200, body, extra_headers=hdrs)
             if u.path == "/api/game":
                 g = db.get(q.get("id", ""))
                 if not g:
@@ -215,6 +246,14 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
             if not self._ok_host() or self.headers.get("X-Token") != TOKEN:
                 return self.send(403, {"error": "forbidden"})
             n = int(self.headers.get("Content-Length") or 0)
+            path = urllib.parse.urlparse(self.path).path
+            if path == "/api/bios/add":          # a dropped file: raw bytes, name in a header
+                if n > 600_000_000:
+                    return self.send(400, {"error": "That file is too big for a BIOS or firmware file"})
+                try:
+                    return self.send(200, add_bios_file(urllib.parse.unquote(self.headers.get("X-Filename") or ""), self.rfile.read(n)))
+                except Exception as e:  # noqa: BLE001
+                    return self.fail(path, e)
             try:
                 body = json.loads(self.rfile.read(n) or b"{}")
             except json.JSONDecodeError:
@@ -413,6 +452,8 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
                 return {"ok": True}
             if path == "/api/emulators/fix":
                 return {"message": fix_emulator(b.get("kind", ""), b.get("id", ""))}
+            if path == "/api/emulators/setup_all":
+                return {"message": setup_all_emulators(db)}
             if path == "/api/deck/setup":
                 return {"done": deck_setup(), **deck_status()}
             if path == "/api/deck/shortcut":
