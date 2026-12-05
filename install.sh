@@ -12,7 +12,12 @@ fi
 pkill -f "gameshelf/app/gameshelf.py serve" 2>/dev/null || true
 
 mkdir -p "$app" ~/.local/bin ~/.local/share/applications ~/.local/share/icons/hicolor/scalable/apps
-install -m 755 "$here/gameshelf.py" "$app/gameshelf.py"
+# the app is gameshelf.py plus its gs_*.py modules (and any .js/.css next to ui.html)
+for f in "$here"/*.py "$here"/*.js "$here"/*.css; do
+  [ -f "$f" ] && install -m 644 "$f" "$app/$(basename "$f")"
+done
+chmod 755 "$app/gameshelf.py"
+rm -rf "$app/__pycache__"
 install -m 644 "$here/ui.html" "$app/ui.html"
 install -m 644 "$here/phone.html" "$app/phone.html"
 install -m 644 "$here/gameshelf.svg" ~/.local/share/icons/hicolor/scalable/apps/gameshelf.svg

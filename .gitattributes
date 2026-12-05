@@ -1,0 +1,5 @@
+# Leave these out of the release zips (they aren't needed to run Gameshelf)
+tests export-ignore
+screenshots export-ignore
+.github export-ignore
+.gitattributes export-ignore

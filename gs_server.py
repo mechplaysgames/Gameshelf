@@ -1,0 +1,568 @@
+"""Gameshelf: The local web server (UI + JSON API)."""
+
+from __future__ import annotations
+
+from http.server import BaseHTTPRequestHandler
+from pathlib import Path
+import json
+import os
+import secrets
+import shutil
+import subprocess
+import threading
+import time
+import urllib.request
+from typing import TYPE_CHECKING
+
+from gs_util import (
+    ACTIVE_PROFILE,
+    APP,
+    clean_rom_title,
+    DATA_DIR,
+    default_emulators,
+    detect_folders,
+    HERE,
+    HOME,
+    load_config,
+    PLATFORMS,
+    pretty_folder,
+    reset_flatpaks,
+    update_config,
+    VERSION,
+    which_any,
+)
+from gs_sources import (_jload, G, heroic_roots, steam_roots)
+from gs_metadata import (installed_protons)
+from gs_launch import (vtuple)
+from gs_tools import (
+    BACKUP_DIR,
+    check_project_update,
+    install_project_update,
+    ludusavi_cmd,
+    perf_tools,
+    save_backup,
+    steam_running,
+    sync_steam,
+)
+from gs_system import (debug_info, emulator_health, fix_emulator, pick_path, screenshots, set_autostart)
+from gs_view import (grouped, IMAGE_TYPES, public, running_games, version_label)
+from gs_insights import (
+    cover_choices,
+    cs_search,
+    game_extras,
+    game_paths,
+    import_steam_wishlist,
+    play_stats,
+    set_extra,
+    Sizes,
+    wishlist_check,
+)
+from gs_features import (
+    find_leftovers,
+    find_recomps,
+    FIXES,
+    fixes_state,
+    game_news,
+    heroic_install,
+    install_recomp,
+    install_runtimes,
+    PAIRING,
+    PHONE,
+    phone_cfg,
+    phone_info,
+    remove_leftovers,
+    suggest,
+    troubleshoot,
+)
+from gs_extras import (
+    active_profile,
+    build_share_page,
+    cloud_connect,
+    cloud_info,
+    cloud_upload,
+    duplicate_action,
+    emu_display_state,
+    find_duplicates,
+    health_check,
+    hide_non_games,
+    is_mature,
+    overlay_profile,
+    plan_get,
+    plan_ids,
+    plan_save,
+    profile_write,
+    profiles,
+    save_profiles,
+    set_emu_display,
+    set_ps2_game_widescreen,
+    switch_profile,
+    weekly_recap,
+)
+from gs_deck import (add_gameshelf_to_steam, deck_setup, deck_status)
+
+if TYPE_CHECKING:
+    from gs_db import DB
+    from gs_launch import Launcher
+    from gs_launch import Updater
+    from gs_metadata import Metadata
+    from gs_sources import Library
+
+
+# =========================================================================== #
+# Web server
+# =========================================================================== #
+TOKEN = secrets.token_urlsafe(24)
+def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updater: "Updater", sizes: "Sizes | None" = None):
+    sizes = sizes or Sizes(db)
+    ui_path = HERE / "ui.html"
+
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def _ok_host(self):
+            h = (self.headers.get("Host") or "").split(":")[0]
+            return h in ("127.0.0.1", "localhost")
+
+        def send(self, code, body, ctype="application/json", extra_headers=None):
+            b = body if isinstance(body, bytes) else (body if isinstance(body, str) else json.dumps(body)).encode()
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(b)))
+            for k, v in (extra_headers or {}).items():
+                self.send_header(k, v)
+            self.end_headers()
+            self.wfile.write(b)
+
+        def do_GET(self):
+            if not self._ok_host():
+                return self.send(403, {"error": "forbidden"})
+            u = urllib.parse.urlparse(self.path)
+            q = dict(urllib.parse.parse_qsl(u.query))
+            if u.path == "/":
+                page = ui_path.read_text().replace("__TOKEN__", TOKEN).replace("__VERSION__", VERSION)
+                return self.send(200, page, "text/html; charset=utf-8", {"Cache-Control": "no-store"})
+            if u.path == "/api/ping":
+                return self.send(200, {"ok": True, "app": APP})
+            if u.path == "/shot":         # only serves files that are in that game's own screenshot list
+                g = db.get(q.get("id", ""))
+                shots = screenshots(g) if g else []
+                try:
+                    p = Path(shots[int(q.get("n", -1))])
+                except (ValueError, IndexError):
+                    return self.send(404, b"", "text/plain")
+                return self.send(200, p.read_bytes(), IMAGE_TYPES.get(p.suffix.lower(), "image/png"), {"Cache-Control": "max-age=3600"})
+            if u.path == "/img":
+                g = db.get(q.get("id", ""))
+                p = Path(g.get(q.get("k", "cover")) or "") if g and q.get("k", "cover") in ("cover", "hero", "logo", "header") else None
+                if not p or not p.is_file():
+                    return self.send(404, b"", "text/plain")
+                return self.send(200, p.read_bytes(), IMAGE_TYPES.get(p.suffix.lower(), "application/octet-stream"),
+                                 {"Cache-Control": "max-age=86400"})
+            # everything below needs the token (sent as header by the UI)
+            if self.headers.get("X-Token") != TOKEN:
+                return self.send(403, {"error": "bad token"})
+            if u.path == "/api/games":
+                allg = db.all()
+                out = []
+                for k, lst in grouped([g for g in allg if not g.get("hidden")]).items():
+                    for i, g in enumerate(lst):
+                        pg = public(g); pg["group"] = k; pg["primary"] = i == 0; pg["versions"] = len(lst)
+                        out.append(pg)
+                out += [{**public(g), "group": "hidden:" + g["id"], "primary": True, "versions": 1} for g in allg if g.get("hidden")]
+                return self.send(200, overlay_profile(db, out))
+            if u.path == "/api/game":
+                g = db.get(q.get("id", ""))
+                if not g:
+                    return self.send(404, {"error": "not found"})
+                pg = public(g, True)
+                grp = next((lst for k, lst in grouped([x for x in db.all() if not x.get("hidden")]).items()
+                            if any(x["id"] == g["id"] for x in lst)), [g])
+                pg["versions"] = [{"id": x["id"], "label": version_label(x), "installed": x["installed"], "title": x["title"]}
+                                  for x in grp]
+                ov = overlay_profile(db, [pg])
+                if not ov:
+                    return self.send(404, {"error": "not found"})
+                return self.send(200, ov[0])
+            if u.path == "/api/debug":
+                return self.send(200, {"text": debug_info(db, q.get("id"), launcher)})
+            if u.path == "/api/screens":
+                g = db.get(q.get("id", ""))
+                return self.send(200, [f"/shot?id={urllib.parse.quote(g['id'])}&n={i}" for i, _ in enumerate(screenshots(g))] if g else [])
+            if u.path == "/api/emulators/health":
+                return self.send(200, emulator_health(db))
+            if u.path == "/api/tools":
+                return self.send(200, {**perf_tools(), "ludusavi": bool(ludusavi_cmd()), "steam_running": steam_running()})
+            if u.path == "/api/status":
+                pend = len(db.all("meta='pending'"))
+                note = _jload(DATA_DIR / "update.json", None)
+                return self.send(200, {**lib.status, "meta_pending": pend, "meta_current": meta.current, "version": VERSION,
+                                       "update": {**updater.state, "just_updated": note}, "events": launcher.events[-5:],
+                                       "running": [{"id": i, "title": (db.get(i) or {}).get("title", "")} for i in running_games(launcher)],
+                                       "rev": db.c.total_changes})       # goes up whenever anything in the library changes
+            if u.path == "/api/storage":
+                return self.send(200, sizes.report())
+            if u.path == "/api/deck":
+                return self.send(200, deck_status())
+            if u.path == "/api/plan":
+                return self.send(200, plan_get(db))
+            if u.path == "/api/health_check":
+                return self.send(200, health_check(db))
+            if u.path == "/api/duplicates":
+                return self.send(200, find_duplicates(db))
+            if u.path == "/api/emu_display":
+                return self.send(200, emu_display_state())
+            if u.path == "/api/profiles":
+                return self.send(200, {"profiles": profiles(), "active": ACTIVE_PROFILE[0], "has_pin": bool(load_config().get("profile_pin"))})
+            if u.path == "/api/cloud":
+                return self.send(200, cloud_info())
+            if u.path == "/api/phone":
+                return self.send(200, phone_info())
+            if u.path == "/api/recomps":
+                return self.send(200, find_recomps(db))
+            if u.path == "/api/stats":
+                return self.send(200, play_stats(db))
+            if u.path == "/api/wishlist":
+                owned = {str(g.get("steam_appid")) for g in db.all() if g.get("steam_appid")}
+                return self.send(200, [{**w, "owned": str(w.get("steam_appid")) in owned} for w in db.wish_all()])
+            if u.path == "/api/protons":
+                return self.send(200, [{"name": n, "value": p} for n, p in installed_protons()])
+            if u.path == "/api/settings":
+                cfg = load_config()
+                return self.send(200, {**cfg, "platforms": {k: v[0] for k, v in PLATFORMS.items()},
+                                       "detected": {"steam": [str(r) for r in steam_roots()],
+                                                    "heroic": [str(r) for r, _ in heroic_roots()],
+                                                    "lutris": [str(p) for p in (HOME / ".local/share/lutris/pga.db",
+                                                               HOME / ".var/app/net.lutris.Lutris/data/lutris/pga.db") if p.exists()],
+                                                    "umu": which_any("umu-run")}})
+            self.send(404, {"error": "unknown"})
+
+        def do_POST(self):
+            if not self._ok_host() or self.headers.get("X-Token") != TOKEN:
+                return self.send(403, {"error": "forbidden"})
+            n = int(self.headers.get("Content-Length") or 0)
+            try:
+                body = json.loads(self.rfile.read(n) or b"{}")
+            except json.JSONDecodeError:
+                return self.send(400, {"error": "bad json"})
+            path = urllib.parse.urlparse(self.path).path
+            try:
+                return self.send(200, self.route(path, body))
+            except Exception as e:  # noqa: BLE001
+                return self.send(400, {"error": str(e)})
+
+        def route(self, path, b):
+            if path == "/api/launch":
+                if active_profile().get("kids") and is_mature(db.get(b["id"]) or {"extra": "{}"}):
+                    raise RuntimeError("That game isn't available in this profile")
+                return {"result": launcher.launch(b["id"])}
+            if path == "/api/rescan":
+                threading.Thread(target=lambda: (lib.scan(), meta.wake.set()), daemon=True).start()
+                return {"ok": True}
+            if path == "/api/game/flag":
+                if "favorite" in b and ACTIVE_PROFILE[0] != "main":
+                    profile_write(db, b["id"], favorite=int(bool(b["favorite"])))
+                    b = {k: v for k, v in b.items() if k != "favorite"}
+                db.update(b["id"], **{k: int(bool(v)) for k, v in b.items() if k in ("favorite", "hidden")})
+                if b.get("hidden") is not None and not b.get("hidden"):
+                    set_extra(db, b["id"], auto_hidden=False)
+                return {"ok": True}
+            if path == "/api/game/update":
+                g = db.get(b["id"])
+                if not g:
+                    raise RuntimeError("not found")
+                locked = set(json.loads(g.get("locked") or "[]"))
+                extra = json.loads(g.get("extra") or "{}")
+                upd = {}
+                for k in ("title", "description", "developer", "publisher", "release", "genres", "platform"):
+                    if k in b and b[k] != g.get(k):
+                        upd[k] = b[k]; locked.add(k)
+                for kind in ("cover", "hero", "logo"):
+                    if b.get(kind):
+                        src = b[kind]
+                        p = meta.fetch_image(src, g["id"] + "_user", kind) if src.startswith("http") else (
+                            src if Path(os.path.expanduser(src)).exists() else None)
+                        if not p:
+                            raise RuntimeError(f"Couldn't load that {kind} image")
+                        upd[kind] = os.path.expanduser(p); locked.add(kind)
+                if b.get("launch_file"):
+                    nf = os.path.expanduser(b["launch_file"])
+                    curL = json.loads(g.get("launch") or "{}")
+                    if curL.get("type") == "rom":      # keep emulated games in their emulator
+                        upd["launch"] = json.dumps({"type": "rom", "platform": curL.get("platform"), "file": nf})
+                        upd["path"] = nf
+                    else:
+                        upd["launch"] = json.dumps({"type": "file", "file": nf})
+                    locked.add("launch")
+                if "launch_command" in b and b["launch_command"]:
+                    upd["launch"] = json.dumps({"type": "command", "command": b["launch_command"]}); locked.add("launch")
+                for k in ("args", "prefix", "proton"):
+                    if k in b:
+                        extra[k] = b[k]
+                if b.get("reset_proton"):
+                    extra.pop("proton_auto", None)
+                upd["extra"] = json.dumps(extra)
+                upd["locked"] = json.dumps(sorted(locked))
+                db.update(g["id"], **upd)
+                return public(db.get(g["id"]), True)
+            if path == "/api/game/refresh":
+                g = db.get(b["id"])
+                ex = json.loads(g.get("extra") or "{}"); ex["force_refresh"] = True
+                locked = [x for x in json.loads(g.get("locked") or "[]") if x not in ("cover", "hero", "logo")] \
+                    if b.get("reset_art") else json.loads(g.get("locked") or "[]")
+                if b.get("steam_appid"):
+                    db.update(g["id"], steam_appid=str(b["steam_appid"]))
+                db.update(g["id"], meta="pending", extra=json.dumps(ex), locked=json.dumps(locked))
+                meta.wake.set()
+                return {"ok": True}
+            if path == "/api/game/matches":
+                items = meta.steam_search(b.get("query") or db.get(b["id"])["title"])[:12]
+                return [{"appid": i["id"], "name": i["name"],
+                         "cover": f"https://cdn.cloudflare.steamstatic.com/steam/apps/{i['id']}/library_600x900.jpg",
+                         "header": i.get("tiny_image")} for i in items]
+            if path == "/api/game/add":
+                title = (b.get("title") or "").strip()
+                f = os.path.expanduser((b.get("file") or "").strip())
+                cmd = (b.get("command") or "").strip()
+                if not f and not cmd:
+                    raise RuntimeError("Pick a game file or type a command")
+                if f and not Path(f).exists():
+                    raise RuntimeError("That file doesn't exist")
+                title = title or (pretty_folder(Path(f).parent.name) if Path(f).stem.lower() in ("apprun", "start", "run", "play", "game")
+                                  else clean_rom_title(Path(f).stem) if f else cmd.split()[0])
+                key = secrets.token_hex(6)
+                ext = Path(f).suffix.lower() if f else ""
+                pid = next((p for p, d in PLATFORMS.items() if ext in d[2] and ext not in (".bin", ".iso")), None) \
+                    or (b.get("platform") if b.get("platform") in PLATFORMS else None)
+                if f and pid:
+                    launch = {"type": "rom", "platform": pid, "file": f}
+                    plat = PLATFORMS[pid][0]
+                    extra = {"rom_name": Path(f).stem, "pid": pid}
+                else:
+                    launch = {"type": "file", "file": f} if f else {"type": "command", "command": cmd}
+                    plat = "PC"; extra = {}
+                g = G("manual", key, title, store="Added by you", platform=plat, launch=launch, path=f or None,
+                      added_at=int(time.time()), extra=json.dumps(extra), locked=json.dumps(["title"] if b.get("title") else []))
+                db.insert(g); meta.wake.set()
+                return public(db.get(g["id"]), True)
+            if path == "/api/game/delete":
+                g = db.get(b["id"])
+                if g and g["source"] == "manual":
+                    db.delete(b["id"])
+                elif g:
+                    db.update(b["id"], hidden=1)
+                return {"ok": True}
+            if path == "/api/pick":
+                return {"path": pick_path(b.get("kind", "file"), b.get("start", ""))}
+            if path == "/api/settings":
+                update_config(**{k: b[k] for k in ("sources", "folders", "emulators", "steamgriddb_key", "proton", "wineprefix",
+                                                   "show_uninstalled", "auto_update", "perf_defaults", "backup_before_launch",
+                                                   "steam_sync", "autostart", "drop", "auto_hide_nongames", "recap", "battery_saver") if k in b})
+                if b.get("auto_hide_nongames"):
+                    threading.Thread(target=hide_non_games, args=(db,), daemon=True).start()
+                if "autostart" in b:
+                    set_autostart(bool(b["autostart"]))
+                if any(k in b for k in ("sources", "folders")):
+                    threading.Thread(target=lambda: (lib.scan(), meta.wake.set()), daemon=True).start()
+                if b.get("steamgriddb_key"):
+                    meta.wake.set()
+                return {"ok": True}
+            if path == "/api/update/check":
+                st = updater.check(install=False)
+                if st.get("latest") and vtuple(st["latest"]) > vtuple(VERSION):
+                    threading.Thread(target=updater.check, daemon=True).start()
+                    return {**st, "installing": True}
+                return st
+            if path == "/api/update/auto":     # the window was opened: check if we haven't recently
+                if load_config().get("auto_update", True) and time.time() - updater.state.get("checked", 0) > 1800 \
+                        and not updater.state.get("busy") and os.access(HERE, os.W_OK):
+                    threading.Thread(target=updater.check, daemon=True).start()
+                return {"ok": True}
+            if path == "/api/update/seen":
+                (DATA_DIR / "update.json").unlink(missing_ok=True)
+                return {"ok": True}
+            if path == "/api/game/meta":     # status / collections / perf / backup flags
+                if ACTIVE_PROFILE[0] != "main":
+                    pw = {}
+                    if "status" in b:
+                        pw["status"] = b.pop("status") or ""
+                    if "collections" in b:
+                        pw["collections"] = json.dumps(sorted({c.strip() for c in b.pop("collections") if c.strip()}))
+                    for k in ("rating", "notes"):
+                        if k in b:
+                            pw[k] = b.pop(k)
+                    profile_write(db, b["id"], **pw)
+                g = db.get(b["id"]); extra = json.loads(g.get("extra") or "{}"); upd = {}
+                if "status" in b:
+                    upd["status"] = b["status"] or ""
+                if "collections" in b:
+                    upd["collections"] = json.dumps(sorted({c.strip() for c in b["collections"] if c.strip()}))
+                for k in ("perf", "backup", "ludusavi_name", "gh_repo", "rating", "notes", "fixes", "features_manual", "kids_ok", "kids_hidden", "plan_hours", "share_hide"):
+                    if k in b:
+                        extra[k] = b[k]
+                upd["extra"] = json.dumps(extra)
+                db.update(b["id"], **upd)
+                return (overlay_profile(db, [public(db.get(b["id"]), True)]) or [{}])[0]
+            if path == "/api/steam/sync":
+                return sync_steam(db)
+            if path == "/api/game/project":
+                g = db.get(b["id"])
+                if b.get("install"):
+                    return {"message": install_project_update(db, g)}
+                info = check_project_update(g)
+                if info.get("latest"):
+                    ex = json.loads(g.get("extra") or "{}"); ex["gh_latest"] = info["latest"]
+                    if info.get("repo"):
+                        ex["gh_repo"] = info["repo"]
+                    db.update(g["id"], extra=json.dumps(ex))
+                return info
+            if path == "/api/game/backup":
+                return {"message": save_backup(db.get(b["id"]), restore=bool(b.get("restore")))}
+            if path == "/api/ludusavi/install":
+                if not shutil.which("flatpak"):
+                    raise RuntimeError("Flatpak isn't available on this system")
+                subprocess.Popen(["flatpak", "install", "--user", "-y", "--noninteractive", "flathub", "com.github.mtkennerly.ludusavi"],
+                                 stdout=open(DATA_DIR / "ludusavi-install.log", "w"), stderr=subprocess.STDOUT, start_new_session=True)
+                reset_flatpaks()
+
+                return {"ok": True}
+            if path == "/api/backups/open":
+                BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+                subprocess.Popen(["xdg-open", str(BACKUP_DIR)])
+                return {"ok": True}
+            if path == "/api/emulators/fix":
+                return {"message": fix_emulator(b.get("kind", ""), b.get("id", ""))}
+            if path == "/api/deck/setup":
+                return {"done": deck_setup(), **deck_status()}
+            if path == "/api/deck/shortcut":
+                if steam_running() and b.get("close_steam"):
+                    subprocess.Popen(["steam", "-shutdown"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    for _ in range(60):
+                        time.sleep(1)
+                        if not steam_running():
+                            break
+                    r = add_gameshelf_to_steam()
+                    subprocess.Popen(["steam"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+                    return r
+                return add_gameshelf_to_steam()
+            if path == "/api/plan":
+                plan_save([i for i in b.get("ids") or [] if db.get(i)])
+                return plan_get(db)
+            if path == "/api/plan/add":
+                plan_save(plan_ids() + [b["id"]])
+                return plan_get(db)
+            if path == "/api/plan/remove":
+                plan_save([i for i in plan_ids() if i != b["id"]])
+                return plan_get(db)
+            if path == "/api/share":
+                return build_share_page(db, b)
+            if path == "/api/open_path":
+                pth = Path(os.path.expanduser(b.get("path") or ""))
+                if pth.name != "My Gameshelf.html" and not str(pth).endswith(".html"):
+                    raise RuntimeError("Can only open the shared page")
+                subprocess.Popen(["xdg-open", str(pth.parent if b.get("folder") else pth)])
+                return {"ok": True}
+            if path == "/api/duplicates/act":
+                return duplicate_action(db, b.get("ids") or [], b.get("action") or "")
+            if path == "/api/emu_display":
+                return set_emu_display(b["emu"], bool(b.get("widescreen")), int(b.get("scale") or 1))
+            if path == "/api/game/ps2_widescreen":
+                return {"mode": set_ps2_game_widescreen(db.get(b["id"]), b.get("mode") or "default")}
+            if path == "/api/profiles":
+                return save_profiles(b.get("profiles") or [], b.get("pin") or None)
+            if path == "/api/profiles/switch":
+                return switch_profile(b.get("id") or "main", b.get("pin"))
+            if path == "/api/cloud/connect":
+                return cloud_connect(b.get("provider") or "")
+            if path == "/api/cloud/upload":
+                return cloud_upload()
+            if path == "/api/cloud/auto":
+                update_config(cloud={**(load_config().get("cloud") or {}), "auto": bool(b.get("on"))})
+                return cloud_info()
+            if path == "/api/recap":
+                return weekly_recap(db, force=True)
+            if path == "/api/nongames/run":
+                for g in db.all("hidden=0"):
+                    set_extra(db, g["id"], nongame_checked=False)
+                return {"hidden": hide_non_games(db)}
+            if path == "/api/game/fixes":
+                g = db.get(b["id"])
+                if "fixes" in b:
+                    set_extra(db, g["id"], fixes={k: bool(v) for k, v in b["fixes"].items() if k in FIXES})
+                    g = db.get(b["id"])
+                return fixes_state(g)
+            if path == "/api/game/runtimes":
+                return install_runtimes(db, launcher, b["id"], b.get("verbs") or [])
+            if path == "/api/game/troubleshoot":
+                return troubleshoot(db, db.get(b["id"]))
+            if path == "/api/game/proton_next":
+                g = db.get(b["id"]); ex = json.loads(g.get("extra") or "{}")
+                auto = ex.setdefault("proton_auto", {"failed": []})
+                cur = launcher.pick_proton(g, ex, load_config())
+                auto.setdefault("failed", []).append(cur[1]); auto.pop("good", None)
+                ex.pop("proton", None)
+                set_extra(db, g["id"], proton_auto=auto, proton=None)
+                return {"next": launcher.pick_proton(db.get(g["id"]), {**ex, "proton_auto": auto}, load_config())[0]}
+            if path == "/api/game/news":
+                g = db.get(b["id"])
+                return game_news(db, g) if g else []
+            if path == "/api/heroic/install":
+                return heroic_install(lib, db.get(b["id"]))
+            if path == "/api/recomps/install":
+                return install_recomp(db, lib, launcher, b["repo"])
+            if path == "/api/suggest":
+                return suggest(db, float(b.get("hours") or 2))
+            if path == "/api/leftovers":
+                return find_leftovers(db)
+            if path == "/api/leftovers/remove":
+                return remove_leftovers(db, b.get("paths") or [])
+            if path == "/api/phone/enable":
+                p = phone_cfg(); p["enabled"] = bool(b.get("on")); update_config(phone=p)
+                PHONE.start() if p["enabled"] else PHONE.stop()
+                return phone_info()
+            if path == "/api/phone/pair":
+                if not PHONE.running():
+                    raise RuntimeError("Turn on phone access first")
+                PAIRING.update(code=f"{secrets.randbelow(10 ** 6):06d}", until=time.time() + 300, fails=[])
+                return phone_info()
+            if path == "/api/phone/remove":
+                p = phone_cfg()
+                p["devices"] = {k: v for k, v in p["devices"].items() if not k.startswith(b.get("id") or "-")}
+                update_config(phone=p)
+                return phone_info()
+            if path == "/api/game/extras":
+                g = db.get(b["id"])
+                return game_extras(db, g) if g else {}
+            if path == "/api/game/covers":
+                return cover_choices(meta, db.get(b["id"]), (b.get("query") or "").strip())
+            if path == "/api/storage/scan":
+                threading.Thread(target=sizes.scan, kwargs={"force": True}, daemon=True).start()
+                return {"ok": True}
+            if path == "/api/open":
+                g = db.get(b["id"])
+                ps = game_paths(g) if g else []
+                if not ps:
+                    raise RuntimeError("That game's folder wasn't found")
+                subprocess.Popen(["xdg-open", str(ps[0] if ps[0].is_dir() else ps[0].parent)])
+                return {"ok": True}
+            if path == "/api/wishlist/search":
+                return cs_search(b.get("q") or "")
+            if path == "/api/wishlist/add":
+                db.wish_add(b)
+                threading.Thread(target=wishlist_check, args=(db, False), daemon=True).start()
+                return {"ok": True}
+            if path == "/api/wishlist/remove":
+                db.wish_del(int(b["id"]))
+                return {"ok": True}
+            if path == "/api/wishlist/target":
+                t = b.get("target")
+                db.wish_update(int(b["id"]), target=float(t) if t not in (None, "") else None, notified=None)
+                return {"ok": True}
+            if path == "/api/wishlist/refresh":
+                return wishlist_check(db, alert=True)
+            if path == "/api/wishlist/import":
+                return import_steam_wishlist(db)
+            if path == "/api/settings/detect":
+                return {"folders": detect_folders(), "emulators": default_emulators()}
+            raise RuntimeError("unknown action")
+    return H

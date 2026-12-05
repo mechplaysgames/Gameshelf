@@ -1,0 +1,18 @@
+# Runs the test suite on every push and pull request, so problems show up before a release.
+name: Tests
+on:
+  push:
+  pull_request:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ["3.10", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python3 -m py_compile gameshelf.py gs_*.py
+      - run: python3 -m unittest discover -s tests -v

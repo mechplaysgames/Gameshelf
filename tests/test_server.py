@@ -1,0 +1,103 @@
+"""The app as a whole: start the real server on a fake home and use the API like the UI does."""
+import json
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+import _env
+
+
+class Server(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.home = _env.build_home(Path(tempfile.mkdtemp(prefix="gameshelf-test-server-")))
+        # pretend this is an old install so every upgrade step runs
+        _env.write(cls.home / ".config/gameshelf/config.json", json.dumps({"meta_version": "1.0.0"}))
+        cls.env = _env.env_for(cls.home)
+        cls.base = f"http://127.0.0.1:{cls.env['GAMESHELF_PORT']}"
+        cls.proc = subprocess.Popen([sys.executable, str(_env.REPO / "gameshelf.py"), "serve"], env=cls.env,
+                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        page = None
+        for _ in range(100):
+            time.sleep(0.2)
+            try:
+                page = urllib.request.urlopen(cls.base + "/", timeout=2).read().decode()
+                break
+            except OSError:
+                if cls.proc.poll() is not None:
+                    break
+        if page is None:
+            cls.proc.kill()
+            raise RuntimeError("server didn't start:\n" + cls.proc.stdout.read())
+        cls.page = page
+        cls.token = re.search(r'TOKEN\s*=\s*"([^"]+)"', page).group(1)
+        for _ in range(100):     # wait for the first scan
+            if cls.get("/api/status").get("last_scan"):
+                break
+            time.sleep(0.2)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.proc.terminate()
+        out = cls.proc.communicate(timeout=10)[0]
+        shutil.rmtree(cls.home, ignore_errors=True)
+        cls.log = out
+
+    @classmethod
+    def get(cls, path, token=True, body=None):
+        req = urllib.request.Request(cls.base + path, data=json.dumps(body).encode() if body is not None else None,
+                                     headers={"X-Token": cls.token if token else "nope", "Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=30) as r:
+            return json.loads(r.read())
+
+    def test_ui_page_has_version_and_token(self):
+        self.assertNotIn("__TOKEN__", self.page)
+        self.assertNotIn("__VERSION__", self.page)
+
+    def test_api_needs_the_token(self):
+        with self.assertRaises(urllib.error.HTTPError) as e:
+            self.get("/api/games", token=False)
+        self.assertEqual(e.exception.code, 403)
+
+    def test_library(self):
+        r = self.get("/api/games")
+        games = r["games"] if isinstance(r, dict) else r
+        titles = {g["title"] for g in games}
+        self.assertIn("Celeste", titles)
+        self.assertIn("Hollow Knight", titles)
+        self.assertNotIn("Steamworks Common Redistributables", titles)
+
+    def test_upgrades_ran(self):
+        from gs_util import VERSION
+        cfg = json.loads((self.home / ".config/gameshelf/config.json").read_text())
+        self.assertEqual(cfg.get("meta_version"), VERSION)
+
+    def test_every_screen_loads(self):
+        games = self.get("/api/games")
+        gid = (games["games"] if isinstance(games, dict) else games)[0]["id"]
+        for path in ["/api/status", "/api/settings", "/api/stats", "/api/storage", "/api/wishlist", "/api/duplicates",
+                     "/api/protons", "/api/tools", "/api/profiles", "/api/plan", "/api/health_check", "/api/deck",
+                     "/api/emulators/health", "/api/emu_display", "/api/cloud", "/api/phone", "/api/screens",
+                     "/api/recomps", "/api/game?id=" + urllib.request.quote(gid)]:
+            with self.subTest(path=path):
+                self.assertIsInstance(self.get(path), (dict, list))
+
+    def test_saving_settings_round_trips(self):
+        s = self.get("/api/settings")
+        self.get("/api/settings", body={**s, "battery_saver": False})
+        self.assertIs(self.get("/api/settings").get("battery_saver"), False)
+
+    def test_search_and_planner(self):
+        self.assertIsInstance(self.get("/api/suggest", body={"hours": 2}), (dict, list))
+        self.assertIsInstance(self.get("/api/recap", body={}), (dict, list))
+
+
+if __name__ == "__main__":
+    unittest.main()

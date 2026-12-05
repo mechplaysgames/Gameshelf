@@ -16,8 +16,13 @@ jobs:
       - name: Read version
         id: v
         run: echo "version=$(grep -m1 -oP '^VERSION = "\K[^"]+' gameshelf.py)" >> "$GITHUB_OUTPUT"
-      - name: Check gameshelf.py compiles
-        run: python3 -m py_compile gameshelf.py
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Check every file compiles
+        run: python3 -m py_compile gameshelf.py gs_*.py
+      - name: Run the tests (a failing test stops the release)
+        run: python3 -m unittest discover -s tests -v
       - name: Publish release if this version is new
         env:
           GH_TOKEN: ${{ github.token }}

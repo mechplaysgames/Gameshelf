@@ -1,0 +1,336 @@
+"""Gameshelf: Launching games and the self-updater."""
+
+from __future__ import annotations
+
+from pathlib import Path
+import json
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import threading
+import time
+import urllib.request
+from typing import TYPE_CHECKING
+
+from gs_util import (
+    DATA_DIR,
+    edition,
+    HERE,
+    HOME,
+    http_get,
+    load_config,
+    log,
+    PLATFORMS,
+    retroarch_core,
+    UPDATE_REPO,
+    VERSION,
+    which_any,
+)
+from gs_sources import (_kind)
+from gs_metadata import (installed_protons, umu_gameid)
+
+if TYPE_CHECKING:
+    from gs_db import DB
+
+
+# =========================================================================== #
+# Launching
+# =========================================================================== #
+class Launcher:
+    FAIL_SECONDS = 25      # a Windows game that dies faster than this (with an error) "didn't start"
+    GOOD_SECONDS = 90      # ...and one that runs this long "works" with that Proton
+
+    def __init__(self, db: DB):
+        self.db = db
+        self.running: dict[str, subprocess.Popen] = {}
+        self.events: list[dict] = []
+
+    def note(self, msg: str):
+        self.events.append({"t": time.time(), "msg": msg})
+        self.events = self.events[-20:]
+        log(msg)
+
+    def pick_proton(self, g: dict, extra: dict, cfg: dict) -> tuple[str, str]:
+        """(name, PROTONPATH) for this launch: your choice > what worked before > next one to try."""
+        protons = installed_protons()
+        if extra.get("proton"):
+            val = extra["proton"]
+            return next(((n, p) for n, p in protons if p == val or n == val), (val, val))
+        auto = extra.get("proton_auto") or {}
+        if auto.get("good"):
+            hit = next(((n, p) for n, p in protons if p == auto["good"]), None)
+            if hit:
+                return hit
+        default = cfg.get("proton") or "GE-Proton"
+        order = sorted(protons, key=lambda x: x[1] != default)
+        for n, p in order:
+            if p not in auto.get("failed", []):
+                return n, p
+        return order[0]
+
+    def build(self, g: dict, dry=False) -> tuple[list[str], dict, str | None]:
+        from gs_features import apply_fixes  # noqa: PLC0415 (avoid import cycle)
+        cfg = load_config()
+        L = json.loads(g.get("launch") or "{}")
+        extra = json.loads(g.get("extra") or "{}")
+        args = shlex.split(extra.get("args", "")) if extra.get("args") else []
+        env = dict(os.environ)
+        t = L.get("type")
+        if t == "url":
+            return ["xdg-open", L["url"]], env, None
+        if t == "cmd":
+            return list(L["cmd"]), env, None
+        if t == "rom":
+            tmpl = cfg["emulators"].get(L["platform"], "")
+            if not tmpl:
+                raise RuntimeError(f"No emulator set for {PLATFORMS[L['platform']][0]}. Add one in Settings → Emulators.")
+            rom = L["file"]
+            dirs = {str(Path(rom).parent)}
+            if L.get("discs") and len(L["discs"]) > 1:
+                # multi-disc game: an .m3u playlist lets the emulator swap discs
+                m3u_dir = DATA_DIR / "m3u"
+                m3u_dir.mkdir(parents=True, exist_ok=True)
+                m3u = m3u_dir / (re.sub(r"[^A-Za-z0-9 ._-]+", "_", g["title"])[:80] + ".m3u")
+                m3u.write_text("\n".join(L["discs"]) + "\n")
+                rom = str(m3u)
+                dirs |= {str(Path(d).parent) for d in L["discs"]} | {str(m3u_dir)}
+            parts = []
+            for tok in shlex.split(tmpl):
+                tok = re.sub(r"\{core:([^}]+)\}", lambda m: retroarch_core(m.group(1)), tok)
+                parts.append(tok.replace("{rom}", rom))
+            if parts[:2] == ["flatpak", "run"]:
+                # sandboxed emulators can't always see ~/Games: give this one access to the game's folder(s)
+                for d in sorted(dirs):
+                    parts.insert(2, f"--filesystem={d}")
+            return parts + args, env, str(Path(L["file"]).parent)
+        if t == "file":
+            f = Path(L["file"])
+            if not f.exists():
+                raise RuntimeError(f"Can't find {f}")
+            cwd = str(f.parent)
+            kind = _kind(f) or ("exe" if f.suffix.lower() in (".exe", ".msi", ".bat") else None)
+            if kind == "exe" or f.suffix.lower() in (".msi", ".bat"):
+                umu = which_any("umu-run")
+                env["WINEPREFIX"] = os.path.expanduser(extra.get("prefix") or cfg.get("wineprefix") or str(HOME / "Games/umu/umu-default"))
+                Path(env["WINEPREFIX"]).mkdir(parents=True, exist_ok=True)
+                apply_fixes(g, extra, env, f, dry)
+                if umu:
+                    env["GAMEID"] = umu_gameid(g, str(f))
+                    pname, ppath = self.pick_proton(g, extra, cfg)
+                    env["PROTONPATH"] = ppath
+                    env["GAMESHELF_PROTON_NAME"] = pname
+                    if env["GAMEID"] != "umu-default":
+                        env.setdefault("STORE", {"Epic": "egs", "GOG": "gog", "Amazon": "amazon"}.get(g.get("store", ""), "none"))
+                    return [umu, str(f)] + args, env, cwd
+                if shutil.which("wine"):
+                    return ["wine", str(f)] + args, env, cwd
+                raise RuntimeError("Windows games need umu-run (Bazzite includes it) or wine.")
+            if kind == "sh":
+                return ["bash", str(f)] + args, env, cwd
+            if not os.access(f, os.X_OK):
+                os.chmod(f, f.stat().st_mode | 0o111)
+            return [str(f)] + args, env, cwd
+        if t == "command":
+            return shlex.split(L["command"]) + args, env, L.get("cwd")
+        raise RuntimeError("This game has no launch method - edit it to pick one.")
+
+    def learn(self, g: dict, proton: str, pname: str, rc: int, secs: int):
+        """Remember which Proton works for this game; move on to the next one if it crashed at startup."""
+        extra = json.loads(g.get("extra") or "{}")
+        auto = extra.setdefault("proton_auto", {"failed": []})
+        auto.setdefault("failed", [])
+        if secs >= self.GOOD_SECONDS:
+            if auto.get("good") != proton:
+                auto["good"] = proton
+                self.note(f"{g['title']} works with {pname} — it'll use that from now on.")
+        elif secs < self.FAIL_SECONDS and rc not in (0, None) and auto.get("good") != proton:
+            if proton not in auto["failed"]:
+                auto["failed"].append(proton)
+            nxt = self.pick_proton(g, extra, load_config())[0]
+            if len(auto["failed"]) >= len(installed_protons()):
+                auto["failed"] = []
+                self.note(f"{g['title']} didn't start with any Proton version. Check ✎ Edit → Launch.")
+            else:
+                self.note(f"{g['title']} closed right away on {pname}. Next launch will try {nxt}.")
+        auto["last"] = pname
+        extra["proton_auto"] = auto
+        self.db.update(g["id"], extra=json.dumps(extra))
+
+    def launch(self, gid: str) -> str:
+        from gs_features import FIXES  # noqa: PLC0415 (avoid import cycle)
+        from gs_tools import apply_perf, ludusavi_cmd, save_backup  # noqa: PLC0415 (avoid import cycle)
+        g = self.db.get(gid)
+        if not g:
+            raise RuntimeError("Game not found")
+        if gid in self.running and self.running[gid].poll() is None:
+            return "already running"
+        cmd, env, cwd = self.build(g)
+        L0 = json.loads(g.get("launch") or "{}")
+        cfg = load_config()
+        extra0 = json.loads(g.get("extra") or "{}")
+        if L0.get("type") in ("file", "rom", "command"):
+            perf = {**(cfg.get("perf_defaults") or {}), **(extra0.get("perf") or {})}
+            cmd = apply_perf(cmd, env, perf)
+        if cfg.get("backup_before_launch") and extra0.get("backup", True) and g["source"] != "rom" and ludusavi_cmd():
+            try:
+                save_backup(g)        # finish the backup before the game can touch its saves
+            except Exception as e:  # noqa: BLE001
+                log("backup skipped:", e)
+        log("launch:", g["title"], "→", " ".join(shlex.quote(c) for c in cmd),
+            f"[GAMEID={env.get('GAMEID')} PROTON={env.get('GAMESHELF_PROTON_NAME')}]" if "PROTONPATH" in env else "")
+        (DATA_DIR / "logs").mkdir(parents=True, exist_ok=True)
+        logpath = DATA_DIR / "logs" / (re.sub(r"[^A-Za-z0-9]+", "_", gid)[-80:] + ".log")
+        logf = open(logpath, "w")
+        logf.write(f"# {g['title']} - {time.strftime('%Y-%m-%d %H:%M:%S')}\n# {' '.join(shlex.quote(c) for c in cmd)}\n")
+        for k in ("GAMEID", "PROTONPATH", "WINEPREFIX", "MANGOHUD", "DXVK_HDR", *{e for v in FIXES.values() for e in v[2]}):
+            if k in env:
+                logf.write(f"# {k}={env[k]}\n")
+        logf.flush()
+        shutil.copy2(logpath, DATA_DIR / "last-launch.log") if logpath.exists() else None
+        p = subprocess.Popen(cmd, env=env, cwd=cwd, stdout=logf, stderr=subprocess.STDOUT, start_new_session=True)
+        self.last_proc = p
+        self.last_launch, self.last_launch_id = time.time(), gid
+        start = int(time.time())
+        if g.get("installed"):
+            self.db.update(gid, last_played=start)
+        L = json.loads(g.get("launch") or "{}")
+        if L.get("type") in ("file", "rom", "command"):  # we own the process -> track playtime
+            self.running[gid] = p
+
+            proton = env.get("PROTONPATH")
+            pname = env.get("GAMESHELF_PROTON_NAME")
+            pinned = bool(json.loads(g.get("extra") or "{}").get("proton"))
+
+            def wait():
+                rc = p.wait()
+                secs = int(time.time()) - start
+                cur = self.db.get(gid)
+                if cur:
+                    ex = json.loads(cur.get("extra") or "{}")
+                    ex["last_exit"] = {"code": rc, "seconds": secs, "time": int(time.time()), "log": str(logpath)}
+                    self.db.update(gid, extra=json.dumps(ex))
+                    cur = self.db.get(gid)
+                if cur and secs >= 60:
+                    self.db.update(gid, playtime=(cur.get("playtime") or 0) + secs // 60)
+                if cur and proton and not pinned:
+                    self.learn(cur, proton, pname, rc, secs)
+                self.running.pop(gid, None)
+            threading.Thread(target=wait, daemon=True).start()
+        return "launched"
+
+
+# =========================================================================== #
+# Self-updater: checks GitHub for a newer version and installs it
+# =========================================================================== #
+def vtuple(v: str) -> tuple:
+    return tuple(int(x) for x in re.findall(r"\d+", v or "")[:3]) or (0,)
+
+
+class Updater(threading.Thread):
+    FILES = ("gameshelf.py", "ui.html", "phone.html", "gameshelf.svg", "install.sh", "README.md")
+
+    def __init__(self, launcher: "Launcher"):
+        super().__init__(daemon=True)
+        self.launcher = launcher
+        self.state = {"checked": 0, "latest": None, "error": None, "busy": False}
+        self.wake = threading.Event()
+
+    def latest(self, repo: str) -> tuple[str, str] | None:
+        """(version, zip url) of the newest release or version tag."""
+        api = f"https://api.github.com/repos/{repo}"
+        hdr = {"Accept": "application/vnd.github+json"}
+        rel = None
+        try:
+            rel = http_get(f"{api}/releases/latest", headers=hdr)
+        except urllib.error.HTTPError as e:
+            if e.code != 404:
+                raise
+        tags = [t["name"] for t in http_get(f"{api}/tags?per_page=100", headers=hdr) if re.match(r"^v?\d+\.\d+", t["name"])]
+        best = max(tags, key=vtuple) if tags else None
+        if rel and (not best or vtuple(rel["tag_name"]) >= vtuple(best)):
+            want = "gameshelf-steamdeck.zip" if edition() == "deck" else "gameshelf.zip"
+            assets = rel.get("assets", [])
+            asset = next((a["browser_download_url"] for a in assets if a["name"] == want), None) or \
+                next((a["browser_download_url"] for a in assets if a["name"].endswith(".zip") and "steamdeck" not in a["name"]), None)
+            return rel["tag_name"], asset or rel["zipball_url"]
+        if not best:
+            return None
+        return best, f"https://codeload.github.com/{repo}/zip/refs/tags/{best}"
+
+    def check(self, install=True) -> dict:
+        cfg = load_config()
+        repo = cfg.get("update_repo") or UPDATE_REPO
+        self.state.update(busy=True, error=None)
+        try:
+            found = self.latest(repo)
+            self.state["checked"] = int(time.time())
+            if not found:
+                self.state["latest"] = None
+                return self.state
+            tag, url = found
+            self.state["latest"] = tag.lstrip("v")
+            if vtuple(tag) > vtuple(VERSION) and install:
+                self.install(tag, url)
+        except Exception as e:  # noqa: BLE001
+            self.state["error"] = str(e)
+            log("update check failed:", e)
+        finally:
+            self.state["busy"] = False
+        return self.state
+
+    def install(self, tag: str, url: str):
+        import tempfile
+        import zipfile
+        log(f"updating {VERSION} -> {tag}")
+        data = http_get(url, timeout=120, raw=True)
+        with tempfile.TemporaryDirectory(prefix="gameshelf-update-") as tmp:
+            zpath = Path(tmp) / "update.zip"
+            zpath.write_bytes(data)
+            with zipfile.ZipFile(zpath) as z:
+                for n in z.namelist():  # refuse anything that would escape the temp folder
+                    if n.startswith("/") or ".." in Path(n).parts:
+                        raise RuntimeError("unsafe file in update")
+                z.extractall(Path(tmp) / "x")
+            src = next((p.parent for p in (Path(tmp) / "x").rglob("gameshelf.py")), None)
+            if not src or not (src / "ui.html").exists():
+                raise RuntimeError("update is missing files")
+            new_ver = re.search(r'^VERSION = "([^"]+)"', (src / "gameshelf.py").read_text(), re.M)
+            if not new_ver or vtuple(new_ver.group(1)) <= vtuple(VERSION):
+                raise RuntimeError("update isn't newer than this version")
+            chk = subprocess.run([sys.executable, "-m", "py_compile", *(str(p) for p in sorted(src.glob("*.py")))],
+                                 capture_output=True, text=True)
+            if chk.returncode != 0:
+                raise RuntimeError("update failed a safety check: " + chk.stderr[-300:])
+            backup = HERE.parent / "app.previous"
+            shutil.rmtree(backup, ignore_errors=True)
+            shutil.copytree(HERE, backup, ignore=shutil.ignore_patterns("__pycache__"))
+            for f in {*self.FILES, *(p.name for p in src.iterdir() if p.is_file() and p.suffix in (".py", ".html", ".js", ".css", ".svg", ".sh", ".md"))}:
+                if (src / f).exists():
+                    shutil.copy2(src / f, HERE / f)
+            if (src / "deck").is_dir():
+                shutil.copytree(src / "deck", HERE / "deck", dirs_exist_ok=True)
+            shutil.rmtree(HERE / "__pycache__", ignore_errors=True)
+            icon = HOME / ".local/share/icons/hicolor/scalable/apps/gameshelf.svg"
+            if (src / "gameshelf.svg").exists() and icon.parent.exists():
+                shutil.copy2(src / "gameshelf.svg", icon)
+        (DATA_DIR / "update.json").write_text(json.dumps({"from": VERSION, "to": new_ver.group(1), "time": int(time.time())}))
+        log(f"updated to {new_ver.group(1)} - restarting")
+        self.restart()
+
+    def restart(self):
+        # wait for games we're tracking playtime for to finish first
+        while any(p.poll() is None for p in self.launcher.running.values()):
+            time.sleep(30)
+        time.sleep(1)
+        os.execv(sys.executable, [sys.executable, str(HERE / "gameshelf.py"), "serve"])
+
+    def run(self):
+        time.sleep(20)
+        while True:
+            if load_config().get("auto_update", True) and os.access(HERE, os.W_OK):
+                self.check()
+            self.wake.wait(6 * 3600)
+            self.wake.clear()

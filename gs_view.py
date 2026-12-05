@@ -1,0 +1,149 @@
+"""Gameshelf: How games are grouped (versions) and shaped for the UI."""
+
+from __future__ import annotations
+
+from pathlib import Path
+import json
+import re
+import time
+import urllib.request
+from typing import TYPE_CHECKING
+
+from gs_util import (alt_titles, is_port, norm)
+from gs_tools import (guess_repo)
+
+if TYPE_CHECKING:
+    from gs_launch import Launcher
+
+
+IMAGE_TYPES = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp",
+               ".ico": "image/x-icon", ".svg": "image/svg+xml"}
+
+
+def group_keys(g: dict) -> set[str]:
+    ex = json.loads(g.get("extra") or "{}")
+    keys = set()
+    if g.get("steam_appid") and g["source"] in ("steam", "heroic", "lutris") or (g.get("steam_appid") and not is_port(g)):
+        keys.add("steam:" + str(g["steam_appid"]))
+    if ex.get("lr_match"):
+        keys.add("t:" + norm(ex["lr_match"].split("|", 1)[1]))
+    if (ex.get("original") or {}).get("title") and len(norm(ex["original"]["title"])) >= 6:
+        keys.add("t:" + norm(ex["original"]["title"]))
+    titles = [g["title"]] + (alt_titles(g) if g["source"] in ("folder", "manual") else [])
+    for t in titles:
+        n = norm(t)
+        if len(n) >= 6:
+            keys.add("t:" + n)
+        m = re.match(r"^\s*([A-Za-z0-9]{2,5})\s+-\s+(.+)$", t)       # 'CTR - Crash Team Racing'
+        if m and m.group(1).isupper() and len(norm(m.group(2))) >= 10:
+            keys.add("t:" + norm(m.group(2)))
+    return keys or {"id:" + g["id"]}
+
+
+def group_key(g: dict) -> str:
+    return sorted(group_keys(g))[0]
+
+
+def version_rank(g: dict) -> tuple:
+    """Which copy of a game gets the card: installed first, then recomp/port > PC store > emulated ROM."""
+    pref = {"folder": 0, "manual": 1, "steam": 2, "heroic": 3, "lutris": 4, "rom": 5}.get(g["source"], 6)
+    return (0 if g.get("installed") else 1, pref, -(g.get("last_played") or 0))
+
+
+def grouped(games: list[dict]) -> dict[str, list[dict]]:
+    """Union games that share any key (Steam id, box-art match, cleaned-up title)."""
+    parent = list(range(len(games)))
+
+    def find(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+    owner: dict[str, int] = {}
+    for i, g in enumerate(games):
+        for k in group_keys(g):
+            if k in owner:
+                parent[find(i)] = find(owner[k])
+            else:
+                owner[k] = i
+    groups: dict[int, list[dict]] = {}
+    for i, g in enumerate(games):
+        groups.setdefault(find(i), []).append(g)
+    out = {}
+    for lst in groups.values():
+        lst.sort(key=version_rank)
+        out["g:" + lst[0]["id"]] = lst
+    return out
+
+
+def version_label(g: dict) -> str:
+    if g["source"] == "rom":
+        return f"{g.get('platform')} (original, emulated)"
+    if g["source"] == "folder":
+        return f"{g.get('store')} (PC version)"
+    return g.get("store") or g["source"]
+
+
+def public(g: dict, full=False) -> dict:
+    from gs_extras import game_features, is_mature  # noqa: PLC0415 (avoid import cycle)
+    v = int(time.time()) // 3600
+    out = {k: g.get(k) for k in ("id", "source", "store", "title", "platform", "installed", "favorite", "hidden",
+                                 "playtime", "last_played", "added_at", "genres", "release", "meta", "status")}
+    out["collections"] = json.loads(g.get("collections") or "[]")
+    ym = re.search(r"(19[5-9]\d|20\d\d)", g.get("release") or "")
+    out["year"] = int(ym.group(1)) if ym else None
+    _ex = json.loads(g.get("extra") or "{}")
+    out["discs"] = _ex.get("discs")
+    out["serial"] = (_ex.get("rom_id") or {}).get("serial")
+    out["original"] = _ex.get("original")
+    out["project"] = (_ex.get("folder_id") or {}).get("project")
+    out["protondb"] = (_ex.get("protondb") or {}).get("tier")
+    out["size"] = (_ex.get("size") or {}).get("bytes")
+    out["rating"] = _ex.get("rating") or 0
+    out["notes"] = _ex.get("notes") or ""
+    out["fixes"] = {k: v for k, v in (_ex.get("fixes") or {}).items() if v}
+    nw = ((_ex.get("news") or {}).get("items") or [{}])[0]
+    out["news_date"] = nw.get("date") or 0
+    out["hltb_main"] = (_ex.get("hltb") or {}).get("main")
+    out["features"] = game_features(_ex)
+    out["features_manual"] = _ex.get("features_manual") or {}
+    out["mature"] = is_mature(g, _ex)
+    out["auto_hidden"] = bool(_ex.get("auto_hidden"))
+    out["kids_ok"], out["kids_hidden"] = bool(_ex.get("kids_ok")), bool(_ex.get("kids_hidden"))
+    out["ps2_widescreen"] = _ex.get("ps2_widescreen") or "default"
+    out["share_hide"] = bool(_ex.get("share_hide"))
+    out["protondb_tier"] = (_ex.get("protondb") or {}).get("tier")
+    ex0 = json.loads(g.get("extra") or "{}")
+    out["update_available"] = bool(ex0.get("gh_latest") and ex0.get("gh_latest") != ex0.get("gh_tag"))
+    for kind in ("cover", "hero", "logo"):
+        val = g.get(kind)
+        out[kind] = (f"/img?id={urllib.parse.quote(g['id'])}&k={kind}&v={v}" if val and not str(val).startswith("http")
+                     else val)
+    if full:
+        extra = json.loads(g.get("extra") or "{}")
+        out.update({k: g.get(k) for k in ("description", "developer", "publisher", "path", "steam_appid", "locked")})
+        out["launch"] = json.loads(g.get("launch") or "{}")
+        out["candidates"] = extra.get("candidates", [])
+        out["args"] = extra.get("args", "")
+        out["prefix"] = extra.get("prefix", "")
+        out["proton"] = extra.get("proton", "")
+        out["proton_auto"] = extra.get("proton_auto") or {}
+        out["perf"] = extra.get("perf") or {}
+        out["backup"] = extra.get("backup", True)
+        out["gh_repo"] = extra.get("gh_repo") or (guess_repo(Path(g.get("path") or "").name) if g["source"] == "folder" else None)
+        out["gh_tag"] = extra.get("gh_tag")
+        out["gh_latest"] = extra.get("gh_latest")
+        out["ludusavi_name"] = extra.get("ludusavi_name", "")
+        out["last_exit"] = extra.get("last_exit")
+        out["header"] = extra.get("header")
+    return out
+
+
+def running_games(launcher: "Launcher") -> list[str]:
+    ids = [gid for gid, p in launcher.running.items() if p.poll() is None]
+    w = getattr(launcher, "watcher", None)
+    if w:
+        ids += [gid for gid, t in w.active.items() if time.time() - t < 60 and gid not in ids]
+    if time.time() - getattr(launcher, "last_launch", 0) < 8:      # just launched: game window may not be up yet
+        ids.append(getattr(launcher, "last_launch_id", ""))
+    return list(dict.fromkeys(i for i in ids if i))

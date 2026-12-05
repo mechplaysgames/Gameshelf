@@ -1,0 +1,111 @@
+"""Gameshelf: The SQLite library database."""
+
+from __future__ import annotations
+
+from datetime import date as _date
+import sqlite3
+import threading
+import time
+
+from gs_util import (ACTIVE_PROFILE, DB_FILE)
+
+
+# =========================================================================== #
+# Database
+# =========================================================================== #
+FIELDS = ["id", "source", "store", "title", "platform", "installed", "launch", "cover", "hero", "logo",
+          "description", "developer", "publisher", "release", "genres", "favorite", "hidden", "playtime",
+          "last_played", "added_at", "meta", "locked", "path", "steam_appid", "extra", "status", "collections"]
+
+
+class DB:
+    def __init__(self, path=DB_FILE):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self.lock = threading.RLock()
+        self.c = sqlite3.connect(path, check_same_thread=False, timeout=15)
+        self.c.row_factory = sqlite3.Row
+        self.c.execute("PRAGMA journal_mode=WAL")
+        self.c.execute("""CREATE TABLE IF NOT EXISTS games(
+            id TEXT PRIMARY KEY, source TEXT, store TEXT, title TEXT, platform TEXT, installed INTEGER,
+            launch TEXT, cover TEXT, hero TEXT, logo TEXT, description TEXT, developer TEXT, publisher TEXT,
+            release TEXT, genres TEXT, favorite INTEGER DEFAULT 0, hidden INTEGER DEFAULT 0,
+            playtime INTEGER DEFAULT 0, last_played INTEGER DEFAULT 0, added_at INTEGER, meta TEXT DEFAULT 'pending',
+            locked TEXT DEFAULT '[]', path TEXT, steam_appid TEXT, extra TEXT DEFAULT '{}')""")
+        cols = {r[1] for r in self.c.execute("PRAGMA table_info(games)")}
+        for col, typ in (("status", "TEXT DEFAULT ''"), ("collections", "TEXT DEFAULT '[]'")):
+            if col not in cols:
+                self.c.execute(f"ALTER TABLE games ADD COLUMN {col} {typ}")
+        self.c.execute("CREATE TABLE IF NOT EXISTS play_log(day TEXT, game_id TEXT, minutes INTEGER, PRIMARY KEY(day, game_id))")
+        self.c.execute("""CREATE TABLE IF NOT EXISTS profile_data(profile TEXT, game_id TEXT, favorite INTEGER DEFAULT 0, status TEXT DEFAULT '',
+            rating INTEGER DEFAULT 0, notes TEXT DEFAULT '', collections TEXT DEFAULT '[]', playtime INTEGER DEFAULT 0,
+            last_played INTEGER DEFAULT 0, PRIMARY KEY(profile, game_id))""")
+        self.c.execute("""CREATE TABLE IF NOT EXISTS wishlist(id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT, steam_appid TEXT,
+            cs_id TEXT, thumb TEXT, target REAL, price REAL, retail REAL, lowest REAL, store TEXT, deal TEXT,
+            notified REAL, checked INTEGER, added INTEGER)""")
+        self.c.commit()
+
+    # ---- wishlist
+    def wish_all(self):
+        with self.lock:
+            return [dict(r) for r in self.c.execute("SELECT * FROM wishlist ORDER BY added DESC")]
+
+    def wish_add(self, w: dict):
+        with self.lock:
+            self.c.execute("INSERT INTO wishlist(title, steam_appid, cs_id, thumb, target, added) VALUES(?,?,?,?,?,?)",
+                           (w.get("title"), w.get("steam_appid") or None, w.get("cs_id") or None, w.get("thumb"),
+                            w.get("target"), int(time.time())))
+            self.c.commit()
+
+    def wish_update(self, wid, **kw):
+        kw = {k: v for k, v in kw.items() if k in ("title", "target", "price", "retail", "lowest", "store", "deal", "notified", "checked")}
+        if kw:
+            with self.lock:
+                self.c.execute(f"UPDATE wishlist SET {', '.join(k + '=?' for k in kw)} WHERE id=?", (*kw.values(), wid))
+                self.c.commit()
+
+    def wish_del(self, wid):
+        with self.lock:
+            self.c.execute("DELETE FROM wishlist WHERE id=?", (wid,))
+            self.c.commit()
+
+    def all(self, where="1", args=()):
+        with self.lock:
+            return [dict(r) for r in self.c.execute(f"SELECT * FROM games WHERE {where}", args)]
+
+    def get(self, gid):
+        with self.lock:
+            r = self.c.execute("SELECT * FROM games WHERE id=?", (gid,)).fetchone()
+            return dict(r) if r else None
+
+    def update(self, gid, **kw):
+        if not kw:
+            return
+        with self.lock:
+            if "playtime" in kw:     # log new play time by day for the stats page
+                r = self.c.execute("SELECT playtime FROM games WHERE id=?", (gid,)).fetchone()
+                delta = int(kw["playtime"] or 0) - int((r[0] if r else 0) or 0)
+                if r and 0 < delta <= 16 * 60:
+                    self.c.execute("INSERT INTO play_log(day, game_id, minutes) VALUES(?,?,?) ON CONFLICT(day, game_id) "
+                                   "DO UPDATE SET minutes=minutes+excluded.minutes", (_date.today().isoformat(), gid, delta))
+                    if ACTIVE_PROFILE[0] != "main":
+                        self.c.execute("INSERT OR IGNORE INTO profile_data(profile, game_id) VALUES(?,?)", (ACTIVE_PROFILE[0], gid))
+                        self.c.execute("UPDATE profile_data SET playtime=playtime+?, last_played=? WHERE profile=? AND game_id=?",
+                                       (delta, int(time.time()), ACTIVE_PROFILE[0], gid))
+            if "last_played" in kw and "playtime" not in kw and ACTIVE_PROFILE[0] != "main" and (kw["last_played"] or 0) > time.time() - 120:
+                self.c.execute("INSERT OR IGNORE INTO profile_data(profile, game_id) VALUES(?,?)", (ACTIVE_PROFILE[0], gid))
+                self.c.execute("UPDATE profile_data SET last_played=? WHERE profile=? AND game_id=?", (kw["last_played"], ACTIVE_PROFILE[0], gid))
+            sets = ", ".join(f"{k}=?" for k in kw)
+            self.c.execute(f"UPDATE games SET {sets} WHERE id=?", (*kw.values(), gid))
+            self.c.commit()
+
+    def insert(self, g: dict):
+        with self.lock:
+            cols = [f for f in FIELDS if f in g]
+            self.c.execute(f"INSERT OR IGNORE INTO games ({','.join(cols)}) VALUES ({','.join('?' * len(cols))})",
+                           [g[c] for c in cols])
+            self.c.commit()
+
+    def delete(self, gid):
+        with self.lock:
+            self.c.execute("DELETE FROM games WHERE id=?", (gid,))
+            self.c.commit()
