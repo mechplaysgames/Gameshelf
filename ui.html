@@ -112,6 +112,11 @@ body.couch .cname{font-size:16px}body.couch #size,body.couch #sort{display:none}
 .poster img.fit,.hcover img.fit{object-fit:contain;position:relative;z-index:1;filter:drop-shadow(0 6px 14px #000a)}
 .hcover.fitbg::before{content:"";position:absolute;inset:-24px;background:var(--bg) center/cover no-repeat;filter:blur(18px) brightness(.5)}
 a.btn{color:inherit;text-decoration:none}
+.padfocus{outline:3px solid var(--accent)!important;outline-offset:3px;border-radius:10px}
+.card.padfocus{outline-offset:4px}
+body.deck{font-size:15.5px}body.deck .btn{min-height:36px}body.deck .toggle input{transform:scale(1.25);margin-right:6px}
+@media (max-width:1300px){body.deck .app{grid-template-columns:196px 1fr}body.deck .detail{left:196px}body.deck.couch .detail{left:0}body.deck.couch .app{grid-template-columns:1fr}body.deck .bar h2{font-size:21px}body.deck .top input#q{min-width:0}}
+body.deck ::-webkit-scrollbar{width:6px}
 .modal .tabs{flex-wrap:wrap;row-gap:2px}
 body.kids .kidshide{display:none!important}
 .stars{display:inline-flex;gap:2px;align-items:center;margin-left:4px}.stars b{cursor:pointer;color:#ffffff30;font-size:19px;line-height:1;transition:.1s}.stars b.on{color:#ffcf6b}.stars b:hover{transform:scale(1.15)}
@@ -292,6 +297,7 @@ function randomPick(){const pool=S.games.filter(g=>g.primary&&g.installed&&!g.hi
 function perfBlock(g){const p=g.perf||{},t=S.tools||{},d=(S.settings&&S.settings.perf_defaults)||{};const on=k=>(p[k]!==undefined?p[k]:d[k])?"checked":"";
   const cb=(k,l,ok)=>`<label class="toggle" style="padding:4px 0;${ok?"":"opacity:.45"}"><input type="checkbox" id="pf_${k}" ${on(k)} ${ok?"":"disabled"}> ${l}</label>`;
   return `<div class="sec"><h5>Performance</h5><div class="grid2">${cb("mangohud","MangoHud (FPS overlay)",t.mangohud)}${cb("gamemode","GameMode (CPU boost)",t.gamemode)}${cb("gamescope","Gamescope (fullscreen wrapper)",t.gamescope)}${cb("fsr","FSR upscaling (needs Gamescope)",t.gamescope)}${cb("hdr","HDR",true)}</div>
+   ${S.deck?`<div class="row" style="margin-top:8px;flex-wrap:wrap"><span class="csub">Frame-rate limit (saves battery):</span>${[["","Off"],[30,"30"],[40,"40"],[45,"45"],[60,"60"]].map(([v,l])=>`<button type="button" class="btn sm" onclick="$('#pf_fps').value='${v}';toast('${v?v+" FPS":"No limit"} — click Save')">${l}</button>`).join("")}</div>`:""}
    <div class="row" style="margin-top:8px"><label class="f" style="flex:1;margin:0"><span>FPS limit</span><input class="in" id="pf_fps" type="number" min="0" placeholder="Off" value="${p.fps_cap||""}"></label>
    <label class="f" style="flex:1;margin:0"><span>Output size (Gamescope)</span><input class="in" id="pf_res" placeholder="e.g. 2560x1440" value="${p.width?p.width+"x"+p.height:""}"></label>
    <label class="f" style="flex:1;margin:0"><span>Render size (for FSR)</span><input class="in" id="pf_rres" placeholder="e.g. 1920x1080" value="${p.render_width?p.render_width+"x"+p.render_height:""}"></label></div></div>`}
@@ -365,7 +371,7 @@ async function openEdit(){if(!S.protons)S.protons=await api("/api/protons").catc
   <p class="hint">${g.proton_auto&&g.proton_auto.good?`Automatic has found that <b>${esc(((S.protons||[]).find(p=>p.value===g.proton_auto.good)||{name:g.proton_auto.good}).name)}</b> works for this game. <a href="#" style="color:var(--accent2)" onclick="event.preventDefault();resetProton()">Start over</a>`:"Automatic applies this game's known fixes and, if it crashes at startup, tries the next Proton version on the next launch."}</p>`:""}
   ${isFile&&/\.exe$/i.test(L.file||"")?`<label class="f"><span>Wine/Proton prefix for this game (where its saves live)</span><div class="row"><input class="in" id="e_prefix" value="${esc(g.prefix||"")}" placeholder="${esc(S.settings.wineprefix)}"><button class="btn" onclick="pick('dir','#e_prefix')">Browse…</button></div></label>`:""}
  </div><div class="etab" style="display:none" id="fixtab"><p class="hint">Loading…</p></div></div><footer><button class="btn" onclick="closeModal()">Cancel</button><button class="btn primary" onclick="saveEdit()">Save</button></footer>`);loadFixes()}
-function etab(i){document.querySelectorAll(".tab").forEach((t,j)=>t.classList.toggle("on",i===j));if(document.querySelectorAll(".tab")[i]&&document.querySelectorAll(".tab")[i].textContent==="Emulators"){healthPanel();emuDisplayPanel()}if(document.querySelectorAll(".tab")[i]&&document.querySelectorAll(".tab")[i].textContent==="Saves")cloudPanel();if(document.querySelectorAll(".tab")[i]&&document.querySelectorAll(".tab")[i].textContent==="Phone")phonePanel();document.querySelectorAll(".etab").forEach((t,j)=>t.style.display=i===j?"":"none")}
+function etab(i){document.querySelectorAll(".tab").forEach((t,j)=>t.classList.toggle("on",i===j));if(document.querySelectorAll(".tab")[i]&&document.querySelectorAll(".tab")[i].textContent==="Emulators"){healthPanel();emuDisplayPanel()}if(document.querySelectorAll(".tab")[i]&&document.querySelectorAll(".tab")[i].textContent==="Saves")cloudPanel();if(document.querySelectorAll(".tab")[i]&&document.querySelectorAll(".tab")[i].textContent==="Phone")phonePanel();if(document.querySelectorAll(".tab")[i]&&document.querySelectorAll(".tab")[i].textContent==="Steam Deck")deckPanel();document.querySelectorAll(".etab").forEach((t,j)=>t.style.display=i===j?"":"none")}
 async function findMatches(){const box=$("#e_matches");box.innerHTML='<p class="hint">Searching…</p>';
  try{const m=await api("/api/game/matches",{id:S.cur.id,query:$("#e_q").value});box.innerHTML=m.length?m.map(x=>`<div onclick="useMatch(${x.appid})" title="${esc(x.name)}"><img src="${esc(x.cover)}" onerror="this.src=${jsq(x.header||"")}"><small>${esc(x.name)}</small></div>`).join(""):'<p class="hint">No matches. Try a shorter name.</p>'}catch(e){box.innerHTML=`<p class="hint">${esc(e.message)}</p>`}}
 async function useMatch(appid){await api("/api/game/refresh",{id:S.cur.id,steam_appid:appid,reset_art:true});closeModal();toast("Updating artwork and info…");pollCur()}
@@ -389,7 +395,7 @@ const frows=()=>S.settings.folders.map((f,i)=>`<div class="frow"><input class="i
 async function openSettings(){S.settings=await api("/api/settings");const s=S.settings;const P=s.platforms;
  const det=s.detected;
  modal(`<header><h3>Settings</h3><button class="btn ghost" onclick="closeModal()">✕</button></header><div class="body">
- <div class="tabs">${["Sources","Game folders","Emulators","Windows games","Artwork","Game Mode","Saves","Phone","Updates"].map((t,i)=>`<div class="tab ${i?"":"on"}" onclick="etab(${i})">${t}</div>`).join("")}</div>
+ <div class="tabs">${["Sources","Game folders","Emulators","Windows games","Artwork","Game Mode","Saves","Phone",...(S.deck?["Steam Deck"]:[]),"Updates"].map((t,i)=>`<div class="tab ${i?"":"on"}" onclick="etab(${i})">${t}</div>`).join("")}</div>
  <div class="etab">${[["steam","Steam",det.steam],["heroic","Heroic (Epic, GOG, Amazon)",det.heroic],["lutris","Lutris",det.lutris],["folders","Game & ROM folders",s.folders.map(f=>f.path)]].map(([k,n,d])=>
    `<label class="toggle" style="padding-left:0"><input type="checkbox" id="src_${k}" ${s.sources[k]?"checked":""}> <b>${n}</b> <span style="color:var(--mute)">— ${d&&d.length?"found":"not found"}</span></label>`).join("")}
    <p class="hint" style="margin-top:10px">Gameshelf checks for new games every 15 minutes and whenever you click Rescan.</p><button class="btn" onclick="rescan()">↻ Rescan now</button>
@@ -423,6 +429,7 @@ async function openSettings(){S.settings=await api("/api/settings");const s=S.se
    <label class="toggle" style="padding-left:0"><input type="checkbox" id="pd_mh" ${s.perf_defaults&&s.perf_defaults.mangohud?"checked":""}> MangoHud on for every game</label>
    <label class="toggle" style="padding-left:0"><input type="checkbox" id="pd_gm" ${!s.perf_defaults||s.perf_defaults.gamemode!==false?"checked":""}> GameMode on for every game</label><div id="cloud"></div></div>
  <div class="etab" style="display:none" id="phone"></div>
+ ${S.deck?'<div class="etab" style="display:none" id="deckp"></div>':""}
  <div class="etab" style="display:none"><p style="margin-top:0">You're on <b>Gameshelf ${esc(S.version||"")}</b>.</p>
    <label class="toggle" style="padding-left:0"><input type="checkbox" id="s_auto" ${s.auto_update!==false?"checked":""}> Install updates automatically</label>
    <label class="toggle" style="padding-left:0"><input type="checkbox" id="s_autostart" ${s.autostart!==false?"checked":""}> Start Gameshelf in the background when I log in <span style="color:var(--mute)">(instant window, playtime tracking, updates)</span></label>
@@ -752,6 +759,23 @@ async function buildShare(){const b=$("#sh_go");b.disabled=true;b.textContent="M
     <p class="hint" style="margin:10px 0 0">Send the file to friends, or upload it to any web host (for example Netlify Drop or GitHub Pages) to get a link. Covers from Steam load from the internet; the rest are inside the file.</p></div>`}
   catch(e){toast(e.message,1)}b.disabled=false;b.textContent="Make it again"}
 
+/* ---------- Steam Deck ---------- */
+async function deckPanel(){const box=$("#deckp");if(!box)return;try{const d=await api("/api/deck");const ok=x=>x?'<b style="color:var(--ok)">✓</b>':'<b style="color:#ffb3a1">✗</b>';
+  box.innerHTML=`<p class="hint" style="margin:0 0 12px">${d.edition==="deck"?"You're on the Steam Deck build of Gameshelf.":"These settings are for using Gameshelf on a Steam Deck."} ${d.game_mode?"Running in Game Mode.":"Running in Desktop Mode."}</p>
+   <div class="sec"><h5>Game Mode</h5><p class="csub" style="white-space:normal;margin:0 0 8px">Adds Gameshelf to your Steam library (under Non-Steam) with its own artwork, so you can open it from Game Mode like a game. It opens fullscreen in controller mode.</p>
+    ${d.shortcut?'<p style="margin:0 0 8px">✓ Gameshelf is in your Steam library.</p>':""}
+    <div class="row"><button class="btn ${d.shortcut?"":"primary"}" onclick="deckShortcut(this,false)">${d.shortcut?"Add it again":"Add Gameshelf to Steam"}</button>${d.steam_running?'<button class="btn" onclick="deckShortcut(this,true)">Close Steam, add it and reopen Steam</button>':""}</div>
+    ${d.steam_running?'<p class="hint" style="margin:6px 0 0">Steam has to be closed for a moment to add it, otherwise it overwrites the change.</p>':""}
+    <div class="ver" style="margin-top:8px"><span>A Chromium-based browser for the Gameshelf window</span>${d.chromium?ok(true):'<span class="csub">Install Chromium from Discover</span>'}</div></div>
+   <div class="sec"><h5>EmuDeck & SD card</h5>${d.emulation_roots.length?`<p class="csub" style="margin:0 0 6px">Found: ${d.emulation_roots.map(esc).join(", ")}</p>`:'<p class="csub" style="margin:0">No EmuDeck or RetroDECK folders found.</p>'}
+    ${d.emudeck_folders.map(f=>`<div class="ver"><span>${esc(f.path)}</span><small class="csub">${esc(f.platform)}</small></div>`).join("")}
+    ${Object.keys(d.appimage_emulators).length?`<p class="csub" style="margin:8px 0 4px">Emulator AppImages: ${Object.keys(d.appimage_emulators).map(esc).join(", ")}</p>`:""}
+    <button class="btn" style="margin-top:8px" onclick="api('/api/deck/setup',{}).then(r=>{toast(Object.keys(r.done).length?'Added '+Object.entries(r.done).map(([k,v])=>v+' '+k.replace('_',' ')).join(', '):'Nothing new found');load();deckPanel()})">Look for ROMs and emulators again</button></div>
+   <div class="sec"><h5>Battery</h5><label class="toggle" style="padding-left:0"><input type="checkbox" id="s_bat" ${d.battery_saver?"checked":""} onchange="api('/api/settings',{battery_saver:this.checked}).then(()=>toast('Saved'))"> Battery saver: only look things up online (covers, ratings, prices, sizes) while plugged in</label>
+    <p class="csub" style="margin:4px 0 0">${d.on_battery?"On battery right now.":"Plugged in right now."} For per-game frame-rate limits, use ✎ Edit → Launch → FPS limit. Steam's own Performance menu (…) applies to everything you start from Gameshelf.</p></div>`}
+  catch(e){box.innerHTML=`<p class="hint">${esc(e.message)}</p>`}}
+async function deckShortcut(btn,close){btn.disabled=true;if(close)toast("Closing Steam for a moment…");
+  try{await api("/api/deck/shortcut",{close_steam:close});toast("Added! Find Gameshelf in Steam under Library → Non-Steam");deckPanel()}catch(e){toast(e.message==="steam-running"?"Steam is open — use “Close Steam, add it and reopen Steam”":e.message,1);btn.disabled=false}}
 /* ---------- status ---------- */
 async function poll(){try{const s=await api("/api/status");
   S.running=s.running||[];const rb=$("#runbar");if(rb){rb.style.display=S.running.length&&S.padOverride!==runKey()?"flex":"none";rb.querySelector("span").textContent=S.running.length?`Playing ${S.running.map(r=>r.title).join(", ")} — controller paused in Gameshelf until you quit`:""}
@@ -776,22 +800,61 @@ document.addEventListener("keydown",e=>{if(e.key==="/"&&document.activeElement.t
 let padPrev={},padWasActive=false;
 const runKey=()=>(S.running||[]).map(r=>r.id).sort().join("|");
 function padActive(){return document.hasFocus()&&!document.hidden&&(!(S.running&&S.running.length)||S.padOverride===runKey())}
-function pad(){const p=[...(navigator.getGamepads?navigator.getGamepads():[])].find(Boolean);
-  const active=padActive();
+/* ---------- controller: D-pad / stick navigation on every page, dialog and setting ---------- */
+const PADSEL='button:not([disabled]),a[href],input:not([type=hidden]):not([disabled]),select:not([disabled]),textarea,.card,.nav,.tab,[onclick]';
+function padRoot(){return $("#modal").classList.contains("show")?$("#modal"):$("#detail").classList.contains("show")?$("#detail"):document.body}
+function padTargets(){const root=padRoot();return[...root.querySelectorAll(PADSEL)].filter(el=>{if(root===document.body&&el.closest("#detail,#modal"))return false;
+  if(el.matches("[onclick]")&&el.querySelector(PADSEL)&&!el.matches(".card,.nav,.tab,.chip,button"))return false;   // a clickable row with buttons inside: use the buttons
+  const r=el.getBoundingClientRect();return r.width>3&&r.height>3&&el.offsetParent!==null&&getComputedStyle(el).visibility!=="hidden"})}
+function padFocus(el){if(!el)return;document.querySelectorAll(".padfocus").forEach(x=>x.classList.remove("padfocus"));el.classList.add("padfocus");
+  if(!el.matches("button,a,input,select,textarea")&&!el.hasAttribute("tabindex"))el.tabIndex=-1;el.focus({preventScroll:true});el.scrollIntoView({block:"nearest",inline:"nearest",behavior:"smooth"})}
+function padMove(dir){const all=padTargets();let cur=document.activeElement;
+  if(!cur||!all.includes(cur)){const first=padRoot()===document.body?(document.querySelector(".card")||all.find(e=>e.closest("#grid"))||all[0]):(padRoot().querySelector(".btn.primary:not([disabled])")||all[0]);return padFocus(first)}
+  const c=cur.getBoundingClientRect(),cx=c.left+c.width/2,cy=c.top+c.height/2;let best=null,bs=1e9;
+  for(const el of all){if(el===cur||el.contains(cur)||cur.contains(el))continue;const r=el.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2,dx=x-cx,dy=y-cy;let main,cross;
+    if(dir==="right"){if(r.left<c.right-6)continue;main=r.left-c.right;cross=Math.abs(dy)}else if(dir==="left"){if(r.right>c.left+6)continue;main=c.left-r.right;cross=Math.abs(dy)}
+    else if(dir==="down"){if(r.top<c.bottom-6)continue;main=r.top-c.bottom;cross=Math.abs(dx)}else{if(r.bottom>c.top+6)continue;main=c.top-r.bottom;cross=Math.abs(dx)}
+    const s=Math.max(0,main)+cross*2.5;if(s<bs){bs=s;best=el}}
+  if(best)padFocus(best);else if(dir==="up"&&padRoot()===document.body){$("#main").scrollTop=0}}
+function padPress(){const el=document.activeElement;if(!el||el===document.body)return padMove("down");
+  if(el.classList.contains("card"))return openGame(el.dataset.id);
+  if(el.tagName==="SELECT"){el.selectedIndex=(el.selectedIndex+1)%el.options.length;el.dispatchEvent(new Event("change",{bubbles:true}));toast(el.options[el.selectedIndex].text);return}
+  if(el.tagName==="INPUT"&&/checkbox|radio/.test(el.type))return el.click();
+  if(el.tagName==="INPUT"&&el.type==="range"){const v=+el.value+(+el.step||1)*5;el.value=v>+el.max?el.min:v;el.dispatchEvent(new Event("input",{bubbles:true}));return}
+  if(/^(INPUT|TEXTAREA)$/.test(el.tagName)){el.focus();if(S.deck)toast("Press STEAM + X for the keyboard");return}
+  el.click()}
+function padBack(){if($("#modal").classList.contains("show"))return closeModal();if($("#detail").classList.contains("show"))return closeDetail();
+  if(document.activeElement&&/^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName))return document.activeElement.blur();
+  if(S.view.kind!=="all")return setView({kind:"all",label:"All games"})}
+function padScroll(dy){const box=$("#modal").classList.contains("show")?($("#modal .body")||$("#modal")):$("#detail").classList.contains("show")?$("#detail"):$("#main");if(box)box.scrollTop+=dy}
+let padHeld={},padRep={};
+function pad(){const p=[...(navigator.getGamepads?navigator.getGamepads():[])].find(Boolean);const active=padActive();
   if(p&&!active){padWasActive=false}
-  if(p&&active&&!padWasActive){ // just got control back: remember what's already held so it doesn't fire
-    const b=i=>p.buttons[i]&&p.buttons[i].pressed, ax=p.axes||[];
-    padPrev={a:b(0),b:b(1),x:b(2),y:b(3),lb:b(4),rb:b(5),start:b(9),up:b(12)||ax[1]<-.6,down:b(13)||ax[1]>.6,left:b(14)||ax[0]<-.6,right:b(15)||ax[0]>.6};
-    padWasActive=true;return requestAnimationFrame(pad)}
-  if(p&&active){const b=i=>p.buttons[i]&&p.buttons[i].pressed, ax=p.axes||[];const st={a:b(0),b:b(1),x:b(2),y:b(3),lb:b(4),rb:b(5),start:b(9),up:b(12)||ax[1]<-.6,down:b(13)||ax[1]>.6,left:b(14)||ax[0]<-.6,right:b(15)||ax[0]>.6};
-   const hit=k=>st[k]&&!padPrev[k];const cur=document.activeElement&&document.activeElement.classList.contains("card")?+document.activeElement.dataset.i:-1;
-   const det=$("#detail").classList.contains("show");
-   if(hit("lb"))couchStep(-1);if(hit("rb"))couchStep(1);if(hit("start"))toggleCouch();if(hit("x")&&!det)randomPick();
-   if($("#modal").classList.contains("show")){if(hit("b"))closeModal();padPrev=st;return requestAnimationFrame(pad)}
-   if(!det){if(hit("right"))focusCard(cur+1);if(hit("left"))focusCard(cur-1);if(hit("down"))focusCard(cur<0?0:cur+cols());if(hit("up"))focusCard(cur-cols());if(hit("a")&&cur>=0)openGame(document.activeElement.dataset.id)}
-   else{if(hit("a")&&S.cur)play(S.cur.id);if(hit("b"))closeDetail();if(hit("y")&&S.cur)flag("favorite",S.cur.favorite?0:1)}padPrev=st}
+  const read=()=>{const b=i=>p.buttons[i]&&p.buttons[i].pressed,ax=p.axes||[];return{a:b(0),b:b(1),x:b(2),y:b(3),lb:b(4),rb:b(5),select:b(8),start:b(9),
+    up:b(12)||ax[1]<-.6,down:b(13)||ax[1]>.6,left:b(14)||ax[0]<-.6,right:b(15)||ax[0]>.6,ry:Math.abs(ax[3]||0)>.25?ax[3]:0}};
+  if(p&&active&&!padWasActive){padPrev=read();padWasActive=true;return requestAnimationFrame(pad)}
+  if(p&&active){const st=read(),now=performance.now();const hit=k=>st[k]&&!padPrev[k];
+    const rep=k=>{if(!st[k]){padRep[k]=0;return false}if(!padPrev[k]){padRep[k]=now+380;return true}if(now>=padRep[k]){padRep[k]=now+110;return true}return false};
+    const couch=document.body.classList.contains("couch"),det=$("#detail").classList.contains("show"),mod=$("#modal").classList.contains("show");
+    for(const d of["up","down","left","right"])if(rep(d)){if(couch&&!det&&!mod){const cur=document.activeElement&&document.activeElement.classList.contains("card")?+document.activeElement.dataset.i:-1;
+        ({right:()=>focusCard(cur+1),left:()=>focusCard(cur-1),down:()=>focusCard(cur<0?0:cur+cols()),up:()=>focusCard(cur-cols())})[d]()}else padMove(d)}
+    if(hit("a"))(det&&!document.activeElement.closest("#detail")&&S.cur)?play(S.cur.id):padPress();
+    if(hit("b"))padBack();
+    if(hit("y")){if(det&&S.cur)flag("favorite",S.cur.favorite?0:1);else if(!mod){$("#q").focus();toast(S.deck?"Search — STEAM + X opens the keyboard":"Search")}}
+    if(hit("x")&&!det&&!mod)randomPick();
+    if(hit("lb")&&!mod)couchStep(-1);if(hit("rb")&&!mod)couchStep(1);
+    if(hit("start"))toggleCouch();if(hit("select")&&!mod)openSettings();
+    if(st.ry)padScroll(st.ry*22);
+    padPrev=st}
   requestAnimationFrame(pad)}
 window.addEventListener("gamepadconnected",()=>{toast("Controller connected");pad()});
+document.addEventListener("keydown",e=>{   // arrow keys / Enter / Esc work the same way (Steam's keyboard templates, or a keyboard)
+  const t=e.target;if((/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)&&e.key!=="Escape")||t.classList.contains("card"))return;
+  const k={ArrowUp:"up",ArrowDown:"down",ArrowLeft:"left",ArrowRight:"right"}[e.key];
+  if(k&&!document.body.classList.contains("couch")&&(document.querySelector(".padfocus")||e.target===document.body)){e.preventDefault();padMove(k)}
+  else if(e.key==="Enter"&&document.querySelector(".padfocus")===t&&!t.matches("button,a,input")){e.preventDefault();padPress()}});
+document.addEventListener("mousedown",()=>document.querySelectorAll(".padfocus").forEach(x=>x.classList.remove("padfocus")));
+
 
 /* ---------- boot ---------- */
 $("#q").addEventListener("input",e=>{S.q=e.target.value;if(S.view.kind==="page")setView({kind:"all"});else renderGrid()});
@@ -799,5 +862,6 @@ $("#sort").value=S.sort;$("#sort").onchange=e=>{S.sort=e.target.value;localStora
 const sz=localStorage.getItem("gs_size");if(sz){$("#size").value=sz;document.documentElement.style.setProperty("--card",sz+"px")}
 $("#size").oninput=e=>{document.documentElement.style.setProperty("--card",e.target.value+"px");localStorage.setItem("gs_size",e.target.value)};
 if(new URLSearchParams(location.search).get("couch"))document.body.classList.add("couch");
+S.deck=!!new URLSearchParams(location.search).get("deck")||/Valve|SteamOS|Steam Deck/i.test(navigator.userAgent);if(S.deck)document.body.classList.add("deck");
 load().then(()=>{api("/api/settings").then(x=>S.settings=x);api("/api/update/auto",{}).catch(()=>{});poll();document.addEventListener("visibilitychange",()=>{if(!document.hidden)api("/api/update/auto",{}).catch(()=>{})});api("/api/wishlist").then(w=>{S.wishN=w.length;renderSide()}).catch(()=>{});loadProfiles();if(document.body.classList.contains("couch"))setTimeout(()=>focusCard(0),300)});setInterval(poll,3000);
 </script></body></html>

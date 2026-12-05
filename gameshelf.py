@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import difflib
 import hashlib
+import itertools
 import html as htmlmod
 import json
 import os
@@ -36,7 +37,7 @@ from datetime import date as _date, datetime, timedelta as _td
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-VERSION = "1.10.1"
+VERSION = "1.11.0"
 UPDATE_REPO = "mechplaysgames/Gameshelf"
 APP = "Gameshelf"
 HOME = Path.home()
@@ -1788,7 +1789,10 @@ class Updater(threading.Thread):
         tags = [t["name"] for t in http_get(f"{api}/tags?per_page=100", headers=hdr) if re.match(r"^v?\d+\.\d+", t["name"])]
         best = max(tags, key=vtuple) if tags else None
         if rel and (not best or vtuple(rel["tag_name"]) >= vtuple(best)):
-            asset = next((a["browser_download_url"] for a in rel.get("assets", []) if a["name"].endswith(".zip")), None)
+            want = "gameshelf-steamdeck.zip" if edition() == "deck" else "gameshelf.zip"
+            assets = rel.get("assets", [])
+            asset = next((a["browser_download_url"] for a in assets if a["name"] == want), None) or \
+                next((a["browser_download_url"] for a in assets if a["name"].endswith(".zip") and "steamdeck" not in a["name"]), None)
             return rel["tag_name"], asset or rel["zipball_url"]
         if not best:
             return None
@@ -1843,6 +1847,8 @@ class Updater(threading.Thread):
             for f in {*self.FILES, *(p.name for p in src.iterdir() if p.is_file() and p.suffix in (".py", ".html", ".svg", ".sh", ".md"))}:
                 if (src / f).exists():
                     shutil.copy2(src / f, HERE / f)
+            if (src / "deck").is_dir():
+                shutil.copytree(src / "deck", HERE / "deck", dirs_exist_ok=True)
             icon = HOME / ".local/share/icons/hicolor/scalable/apps/gameshelf.svg"
             if (src / "gameshelf.svg").exists() and icon.parent.exists():
                 shutil.copy2(src / "gameshelf.svg", icon)
@@ -1967,7 +1973,7 @@ def sync_steam(db: "DB", dry=False, auto=False) -> dict:
     if sc.get("add_gameshelf", True):
         e = {"appid": 0, "AppName": "Gameshelf", "Exe": f'"{exe}"', "StartDir": f'"{HOME}"',
              "icon": str(HOME / ".local/share/icons/hicolor/scalable/apps/gameshelf.svg"), "ShortcutPath": "",
-             "LaunchOptions": "open --couch", "IsHidden": 0, "AllowDesktopConfig": 1, "AllowOverlay": 1, "OpenVR": 0,
+             "LaunchOptions": "open --couch --wait", "IsHidden": 0, "AllowDesktopConfig": 1, "AllowOverlay": 1, "OpenVR": 0,
              "Devkit": 0, "DevkitGameID": "", "DevkitOverrideAppID": 0, "LastPlayTime": 0, "FlatpakAppID": "",
              "tags": {"0": "Gameshelf"}}
         uid = shortcut_appid(f'"{exe}"', "Gameshelf")
@@ -2017,10 +2023,12 @@ def apply_perf(cmd: list[str], env: dict, perf: dict) -> list[str]:
     tools = perf_tools()
     if perf.get("mangohud") and tools["mangohud"]:
         env["MANGOHUD"] = "1"
-    if perf.get("fps_cap") and tools["mangohud"] and not perf.get("gamescope"):
+    nested = in_game_mode()                     # already inside gamescope (Steam Game Mode): don't nest another
+    if perf.get("fps_cap") and tools["mangohud"] and (not perf.get("gamescope") or nested):
         env["MANGOHUD"] = "1"
-        env["MANGOHUD_CONFIG"] = (env.get("MANGOHUD_CONFIG", "") + f",fps_limit={int(perf['fps_cap'])}").strip(",")
-    if perf.get("gamescope") and tools["gamescope"]:
+        extra = "" if perf.get("mangohud") else ",no_display"     # cap the frame rate without showing the overlay
+        env["MANGOHUD_CONFIG"] = (env.get("MANGOHUD_CONFIG", "") + f",fps_limit={int(perf['fps_cap'])}{extra}").strip(",")
+    if perf.get("gamescope") and tools["gamescope"] and not nested:
         gs_cmd = ["gamescope", "-f"]
         if perf.get("width") and perf.get("height"):
             gs_cmd += ["-W", str(perf["width"]), "-H", str(perf["height"])]
@@ -3070,6 +3078,8 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
                                        "rev": db.c.total_changes})       # goes up whenever anything in the library changes
             if u.path == "/api/storage":
                 return self.send(200, sizes.report())
+            if u.path == "/api/deck":
+                return self.send(200, deck_status())
             if u.path == "/api/plan":
                 return self.send(200, plan_get(db))
             if u.path == "/api/health_check":
@@ -3223,7 +3233,7 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
             if path == "/api/settings":
                 update_config(**{k: b[k] for k in ("sources", "folders", "emulators", "steamgriddb_key", "proton", "wineprefix",
                                                    "show_uninstalled", "auto_update", "perf_defaults", "backup_before_launch",
-                                                   "steam_sync", "autostart", "drop", "auto_hide_nongames", "recap") if k in b})
+                                                   "steam_sync", "autostart", "drop", "auto_hide_nongames", "recap", "battery_saver") if k in b})
                 if b.get("auto_hide_nongames"):
                     threading.Thread(target=hide_non_games, args=(db,), daemon=True).start()
                 if "autostart" in b:
@@ -3298,6 +3308,19 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
                 return {"ok": True}
             if path == "/api/emulators/fix":
                 return {"message": fix_emulator(b.get("kind", ""), b.get("id", ""))}
+            if path == "/api/deck/setup":
+                return {"done": deck_setup(), **deck_status()}
+            if path == "/api/deck/shortcut":
+                if steam_running() and b.get("close_steam"):
+                    subprocess.Popen(["steam", "-shutdown"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    for _ in range(60):
+                        time.sleep(1)
+                        if not steam_running():
+                            break
+                    r = add_gameshelf_to_steam()
+                    subprocess.Popen(["steam"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+                    return r
+                return add_gameshelf_to_steam()
             if path == "/api/plan":
                 plan_save([i for i in b.get("ids") or [] if db.get(i)])
                 return plan_get(db)
@@ -5457,6 +5480,194 @@ $("#q").oninput=draw;chips();draw();$("#ft").textContent=`Made with Gameshelf ·
 </script></body></html>"""
 
 
+# =========================================================================== #
+# Steam Deck edition: Game Mode app, EmuDeck/SteamOS paths, battery saver
+# =========================================================================== #
+def edition() -> str:
+    try:
+        return (HERE / "EDITION").read_text().strip().lower() or "desktop"
+    except OSError:
+        return "desktop"
+
+
+def on_deck_hardware() -> bool:
+    try:
+        vendor = Path("/sys/devices/virtual/dmi/id/board_vendor").read_text().strip().lower()
+        product = Path("/sys/devices/virtual/dmi/id/product_name").read_text().strip().lower()
+        return vendor == "valve" and product in ("jupiter", "galileo")
+    except OSError:
+        return False
+
+
+def in_game_mode() -> bool:
+    """Running inside Steam's Game Mode (gamescope session)."""
+    e = os.environ
+    return (e.get("XDG_CURRENT_DESKTOP", "").lower() == "gamescope" or e.get("XDG_SESSION_DESKTOP", "").lower() == "gamescope"
+            or bool(e.get("SteamGamepadUI")) or (bool(e.get("GAMESCOPE_WAYLAND_DISPLAY")) and bool(e.get("SteamDeck"))))
+
+
+def on_battery() -> bool:
+    root = Path("/sys/class/power_supply")
+    try:
+        mains = [d for d in root.iterdir() if (d / "type").exists() and (d / "type").read_text().strip() == "Mains"]
+        bats = [d for d in root.iterdir() if (d / "type").exists() and (d / "type").read_text().strip() == "Battery"]
+        if not bats:
+            return False
+        if mains:
+            return not any((d / "online").exists() and (d / "online").read_text().strip() == "1" for d in mains)
+        return any((d / "status").exists() and (d / "status").read_text().strip() == "Discharging" for d in bats)
+    except OSError:
+        return False
+
+
+def battery_saver_on() -> bool:
+    v = load_config().get("battery_saver")
+    return (edition() == "deck" or on_deck_hardware()) if v is None else bool(v)
+
+
+# ---------- EmuDeck / SteamOS ----------
+EMUDECK_DIRS = {"psx": "ps1", "ps1": "ps1", "ps2": "ps2", "ps3": "ps3", "psp": "psp", "nes": "nes", "snes": "snes", "sfc": "snes",
+                "n64": "n64", "gb": "gb", "gbc": "gbc", "gba": "gba", "nds": "nds", "n3ds": "3ds", "3ds": "3ds", "gc": "gc",
+                "gamecube": "gc", "wii": "wii", "switch": "switch", "genesis": "genesis", "megadrive": "genesis",
+                "dreamcast": "dreamcast", "xbox": "xbox", "xbox360": "x360"}
+
+
+def emulation_roots() -> list[Path]:
+    """EmuDeck/RetroDECK folders on the internal drive and on SD cards / external drives."""
+    roots = [HOME / "Emulation", HOME / "retrodeck"]
+    media = Path("/run/media")
+    if media.is_dir():
+        roots += list(media.glob("*/Emulation")) + list(media.glob("*/*/Emulation")) + list(media.glob("*/retrodeck")) + list(media.glob("*/*/retrodeck"))
+    return [r for r in dict.fromkeys(roots) if r.is_dir()]
+
+
+def emudeck_rom_folders() -> list[dict]:
+    out = []
+    for root in emulation_roots():
+        for d in sorted((root / "roms").glob("*")) if (root / "roms").is_dir() else []:
+            pid = EMUDECK_DIRS.get(d.name.lower())
+            if not pid or pid not in PLATFORMS or not d.is_dir():
+                continue
+            exts = set(PLATFORMS[pid][2]) | {".zip", ".7z", ".chd", ".m3u"}
+            has = any(f.is_file() and f.suffix.lower() in exts for f in itertools.islice(d.rglob("*"), 4000))
+            if has:
+                out.append({"path": str(d), "type": "roms", "platform": pid})
+    return out
+
+
+APPIMAGE_EMUS = [   # (console, file-name pattern in ~/Applications, command)
+    ("ps2", r"pcsx2", '"{app}" -batch -fullscreen -- {rom}'), ("ps3", r"rpcs3", '"{app}" --no-gui {rom}'),
+    ("ps1", r"duckstation", '"{app}" -batch -fullscreen {rom}'), ("switch", r"ryujinx|ryubing", '"{app}" {rom}'),
+    ("3ds", r"azahar|lime3ds|citra", '"{app}" {rom}'), ("xbox", r"xemu", '"{app}" -full-screen -dvd_path {rom}'),
+    ("x360", r"xenia", '"{app}" {rom}'), ("psp", r"ppsspp", '"{app}" {rom}'), ("nds", r"melonds", '"{app}" -f {rom}'),
+    ("gc", r"dolphin", '"{app}" -b -e {rom}'), ("wii", r"dolphin", '"{app}" -b -e {rom}'),
+]
+
+
+def appimage_emulators() -> dict[str, str]:
+    found = {}
+    for d in (HOME / "Applications", HOME / "AppImages", HOME / "Emulation/tools"):
+        for f in sorted(d.glob("*.AppImage")) if d.is_dir() else []:
+            for pid, pat, tmpl in APPIMAGE_EMUS:
+                if pid not in found and re.search(pat, f.name, re.I):
+                    found[pid] = tmpl.replace("{app}", str(f))
+    return found
+
+
+def chromium_available() -> bool:
+    if any(shutil.which(x) for x in ("chromium-browser", "chromium", "google-chrome-stable", "google-chrome", "brave-browser", "microsoft-edge")):
+        return True
+    return bool({"org.chromium.Chromium", "com.google.Chrome", "io.github.ungoogled_software.ungoogled_chromium",
+                 "com.brave.Browser", "com.microsoft.Edge"} & flatpaks())
+
+
+# ---------- Game Mode app (a Steam shortcut for Gameshelf itself) ----------
+def deck_art_dir() -> Path:
+    for d in (HERE / "deck", DATA_DIR / "deck-art"):
+        if d.is_dir():
+            return d
+    return HERE / "deck"
+
+
+def add_gameshelf_to_steam() -> dict:
+    """Adds 'Gameshelf' to Steam (Library → Non-Steam) with artwork, so it opens fullscreen from Game Mode."""
+    if steam_running():
+        raise RuntimeError("steam-running")
+    users = []
+    for root in steam_roots():
+        users += [d for d in (root / "userdata").glob("*") if d.name.isdigit() and d.name != "0" and (d / "config").is_dir()]
+    if not users:
+        raise RuntimeError("Couldn't find your Steam user folder. Open Steam once, then try again.")
+    w = HOME / ".local/bin/gameshelf"
+    exe, launch = (f'"{w}"', "open --couch --wait") if w.exists() else \
+        (f'"{sys.executable}"', f'"{HERE / "gameshelf.py"}" open --couch --wait')
+    uid = shortcut_appid(exe, "Gameshelf")
+    art = deck_art_dir()
+    entry = {"appid": uid, "AppName": "Gameshelf", "Exe": exe, "StartDir": f'"{HOME}"',
+             "icon": str(art / "icon.png") if (art / "icon.png").exists() else "", "ShortcutPath": "",
+             "LaunchOptions": launch, "IsHidden": 0, "AllowDesktopConfig": 1, "AllowOverlay": 1, "OpenVR": 0,
+             "Devkit": 0, "DevkitGameID": "", "DevkitOverrideAppID": 0, "LastPlayTime": 0, "FlatpakAppID": "",
+             "tags": {"0": "Gameshelf app"}}
+    for u in users:
+        cfgdir = u / "config"
+        f = cfgdir / "shortcuts.vdf"
+        existing = {}
+        if f.exists():
+            try:
+                existing = read_kv(f.read_bytes())[0].get("shortcuts", {})
+            except Exception:  # noqa: BLE001
+                raise RuntimeError("Couldn't read Steam's shortcut list, so nothing was changed") from None
+            bak = cfgdir / "shortcuts.vdf.gameshelf-backup"
+            if not bak.exists():
+                shutil.copy2(f, bak)
+        keep = [v for v in existing.values() if isinstance(v, dict) and not (v.get("AppName") == "Gameshelf" and "gameshelf" in str(v.get("Exe", "")).lower())]
+        f.write_bytes(write_kv({"shortcuts": {str(i): v for i, v in enumerate(keep + [entry])}}))
+        grid = cfgdir / "grid"
+        grid.mkdir(exist_ok=True)
+        for src, name in (("capsule.png", f"{uid}p.png"), ("wide.png", f"{uid}.png"), ("hero.png", f"{uid}_hero.png"), ("logo.png", f"{uid}_logo.png")):
+            if (art / src).exists():
+                shutil.copy2(art / src, grid / name)
+    update_config(deck_shortcut=True)
+    return {"users": len(users), "appid": uid}
+
+
+def deck_setup(apply_folders=True) -> dict:
+    """First-run defaults for the Steam Deck edition (also used by the installer)."""
+    cfg = load_config()
+    done = {}
+    if apply_folders:
+        have = {os.path.realpath(os.path.expanduser(f.get("path", ""))) for f in cfg.get("folders", [])}
+        new = [f for f in emudeck_rom_folders() if os.path.realpath(f["path"]) not in have]
+        if new:
+            update_config(folders=cfg.get("folders", []) + new)
+            done["rom_folders"] = len(new)
+    emus = dict(cfg.get("emulators") or {})
+    added = 0
+    for pid, tmpl in appimage_emulators().items():
+        if not emus.get(pid):
+            emus[pid] = tmpl
+            added += 1
+    if added:
+        update_config(emulators=emus)
+        done["emulators"] = added
+    if cfg.get("battery_saver") is None:
+        update_config(battery_saver=True)
+    pd = dict(cfg.get("perf_defaults") or {})
+    if pd.get("gamescope"):          # Game Mode already runs inside gamescope
+        pd["gamescope"] = False
+        update_config(perf_defaults=pd)
+    update_config(deck_init=VERSION)
+    return done
+
+
+def deck_status() -> dict:
+    cfg = load_config()
+    return {"edition": edition(), "deck_hardware": on_deck_hardware(), "game_mode": in_game_mode(), "on_battery": on_battery(),
+            "battery_saver": battery_saver_on(), "shortcut": bool(cfg.get("deck_shortcut")), "chromium": chromium_available(),
+            "emulation_roots": [str(r) for r in emulation_roots()], "emudeck_folders": emudeck_rom_folders(),
+            "appimage_emulators": appimage_emulators(), "steam_running": steam_running()}
+
+
 class Background(threading.Thread):
     """Slow, polite jobs: ProtonDB ratings for cards, disk sizes, wishlist price checks."""
 
@@ -5478,6 +5689,9 @@ class Background(threading.Thread):
                                    ("drop", 30, lambda: self.drop and self.drop.tick()), ("features", 3 * 3600, self.features),
                                    ("recap", 3600, lambda: weekly_recap(self.db))):
                 if now >= self.next[job]:
+                    if job in ("protondb", "wish", "sizes", "hltb", "news", "features") and battery_saver_on() and on_battery():
+                        self.next[job] = now + 600          # unplugged: try again in 10 minutes
+                        continue
                     self.next[job] = now + every
                     try:
                         fn()
@@ -5667,6 +5881,11 @@ def serve():
     threading.Thread(target=ensure_app_files, daemon=True).start()
     PHONE.setup(db, launcher)
     DB_REF[0] = db
+    if (edition() == "deck" or on_deck_hardware()) and not cfg.get("deck_init"):
+        try:
+            log("Steam Deck setup:", deck_setup())
+        except Exception as e:  # noqa: BLE001
+            log("deck setup:", e)
     ACTIVE_PROFILE[0] = cfg.get("active_profile") or "main" if any(p["id"] == cfg.get("active_profile") for p in profiles()) else "main"
     if phone_cfg()["enabled"]:
         try:
@@ -5730,9 +5949,12 @@ def server_up() -> bool:
 
 
 def open_window(couch=False):
-    url = f"http://127.0.0.1:{PORT}/" + ("?couch=1" if couch else "")
+    couch = couch or in_game_mode()
+    q = [x for x in (("couch=1" if couch else ""), ("deck=1" if edition() == "deck" or on_deck_hardware() else "")) if x]
+    url = f"http://127.0.0.1:{PORT}/" + ("?" + "&".join(q) if q else "")
     prof = DATA_DIR / "browser-profile"
-    flags = [f"--app={url}", "--class=Gameshelf", "--name=Gameshelf", "--window-size=1440,900"] + (["--start-fullscreen"] if couch else [])
+    size = "1280,800" if on_deck_hardware() else "1440,900"
+    flags = [f"--app={url}", "--class=Gameshelf", "--name=Gameshelf", f"--window-size={size}"] + (["--start-fullscreen"] if couch else [])
     for exe in ("chromium-browser", "chromium", "google-chrome-stable", "google-chrome", "brave-browser", "microsoft-edge"):
         if shutil.which(exe):
             return subprocess.Popen([exe, *flags, f"--user-data-dir={prof}"], start_new_session=True,
@@ -5740,10 +5962,11 @@ def open_window(couch=False):
     fp = flatpaks()
     for app in ("org.chromium.Chromium", "com.google.Chrome", "io.github.ungoogled_software.ungoogled_chromium",
                 "com.brave.Browser", "com.microsoft.Edge"):
-        if app in fp:
-            return subprocess.Popen(["flatpak", "run", app, *flags], start_new_session=True,
+        if app in fp:     # own profile inside the app's sandbox, so it doesn't hand off to an open browser window
+            fprof = HOME / ".var/app" / app / "data/gameshelf-profile"
+            return subprocess.Popen(["flatpak", "run", app, *flags, f"--user-data-dir={fprof}"], start_new_session=True,
                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    subprocess.Popen(["xdg-open", url], start_new_session=True)
+    return subprocess.Popen(["xdg-open", url], start_new_session=True)
 
 
 def main(argv=None):
@@ -5789,7 +6012,17 @@ def main(argv=None):
                 time.sleep(0.1)
                 if server_up():
                     break
-        open_window(couch)
+        p = open_window(couch)
+        if "--wait" in argv and p:      # Steam/Game Mode keeps showing Gameshelf while this runs
+            p.wait()
+        return 0
+    if cmd == "deck-setup":
+        print(json.dumps(deck_setup(), indent=2))
+        try:
+            print(json.dumps(add_gameshelf_to_steam(), indent=2))
+        except RuntimeError as e:
+            print("steam-running" if str(e) == "steam-running" else e)
+            return 2 if str(e) == "steam-running" else 1
         return 0
     if cmd in ("-h", "--help", "help"):
         print(__doc__)

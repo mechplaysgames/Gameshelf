@@ -16,6 +16,9 @@ install -m 755 "$here/gameshelf.py" "$app/gameshelf.py"
 install -m 644 "$here/ui.html" "$app/ui.html"
 install -m 644 "$here/phone.html" "$app/phone.html"
 install -m 644 "$here/gameshelf.svg" ~/.local/share/icons/hicolor/scalable/apps/gameshelf.svg
+[ -d "$here/deck" ] && mkdir -p "$app/deck" && cp -r "$here/deck/." "$app/deck/"
+[ -f "$here/EDITION" ] && install -m 644 "$here/EDITION" "$app/EDITION"
+edition="$(cat "$app/EDITION" 2>/dev/null || echo desktop)"
 
 cat > ~/.local/bin/gameshelf <<EOF
 #!/usr/bin/env bash
@@ -41,6 +44,31 @@ Name=Rescan games
 Exec=$HOME/.local/bin/gameshelf scan
 EOF
 update-desktop-database ~/.local/share/applications 2>/dev/null || true
+
+if [ "$edition" = "deck" ]; then
+  echo
+  echo "Setting up Gameshelf for Steam Deck…"
+  # the Gameshelf window needs a Chromium-based browser
+  if ! command -v chromium >/dev/null 2>&1 && ! flatpak info org.chromium.Chromium >/dev/null 2>&1 && ! flatpak info com.google.Chrome >/dev/null 2>&1; then
+    a=n; [ -t 0 ] && read -r -p "Gameshelf opens in a Chromium window. Install Chromium from Flathub now? [Y/n] " a
+    if [ "${a:-y}" != "n" ] && [ "${a:-y}" != "N" ]; then flatpak install --user -y flathub org.chromium.Chromium || true; fi
+  fi
+  set +e
+  "$HOME/.local/bin/gameshelf" deck-setup; rc=$?
+  if [ $rc -eq 2 ] && [ ! -t 0 ]; then
+    echo "Steam is open, so Gameshelf wasn't added to Game Mode yet — do it in Gameshelf → Settings → Steam Deck."
+  elif [ $rc -eq 2 ]; then
+    read -r -p "Steam needs to close for a moment to add Gameshelf to Game Mode. Close Steam now? [Y/n] " a || a=y
+    if [ "${a:-y}" != "n" ] && [ "${a:-y}" != "N" ]; then
+      steam -shutdown >/dev/null 2>&1; for i in $(seq 1 60); do pgrep -x steam >/dev/null || break; sleep 1; done
+      "$HOME/.local/bin/gameshelf" deck-setup && (steam >/dev/null 2>&1 &)
+    else
+      echo "OK — you can add it later in Gameshelf → Settings → Steam Deck."
+    fi
+  fi
+  set -e
+  echo "In Game Mode you'll find Gameshelf under Library → Non-Steam."
+fi
 
 echo "Installed! Opening Gameshelf…"
 echo "(It's also in your app menu. First launch finds your games right away; covers fill in over a few minutes.)"

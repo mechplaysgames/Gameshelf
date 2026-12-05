@@ -27,5 +27,9 @@ jobs:
             echo "v$VERSION already released"; exit 0
           fi
           notes="$(git log -1 --pretty=%B | sed '/^Co-Authored-By:/d;/^Claude-Session:/d')"
-          mkdir -p dist && git archive --format=zip --prefix=gameshelf/ -o dist/gameshelf.zip HEAD
-          gh release create "v$VERSION" dist/gameshelf.zip --title "Gameshelf $VERSION" --notes "$notes" --target "$GITHUB_SHA"
+          mkdir -p dist/deck && git archive --format=zip --prefix=gameshelf/ -o dist/gameshelf.zip HEAD
+          # Steam Deck build: same app, plus an EDITION file that switches on the Deck setup and updates
+          git archive --format=tar --prefix=gameshelf/ HEAD | tar -x -C dist/deck
+          echo deck > dist/deck/gameshelf/EDITION
+          (cd dist/deck && zip -qr ../gameshelf-steamdeck.zip gameshelf)
+          gh release create "v$VERSION" dist/gameshelf.zip dist/gameshelf-steamdeck.zip --title "Gameshelf $VERSION" --notes "$notes" --target "$GITHUB_SHA"

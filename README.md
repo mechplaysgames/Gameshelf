@@ -6,6 +6,16 @@ Gameshelf puts every game on your PC in one library and fills in covers and info
 |---|---|---|
 | [![Library](screenshots/library.jpg)](screenshots/library.jpg) | [![Game page](screenshots/game-page.jpg)](screenshots/game-page.jpg) | [![Play stats](screenshots/play-stats.jpg)](screenshots/play-stats.jpg) |
 
+## Steam Deck
+
+There's a Steam Deck build with controller-first navigation, a Game Mode tile, EmuDeck/SD card support and a battery saver. In Desktop Mode, open Konsole and run:
+
+```
+cd /tmp && curl -LO https://github.com/mechplaysgames/Gameshelf/releases/latest/download/gameshelf-steamdeck.zip && python3 -m zipfile -e gameshelf-steamdeck.zip gs && bash gs/gameshelf/install.sh
+```
+
+The installer adds Gameshelf to Steam (Library → Non-Steam) so it opens fullscreen in Game Mode, finds your EmuDeck ROM folders (including on the SD card) and emulator AppImages, and offers to install Chromium if no Chromium-based browser is installed. In Game Mode: D-pad/stick to move, A to select, B to go back, X for a random game, Y to search (STEAM + X opens the keyboard), L1/R1 to switch shelves, Start for controller mode, Select for settings, right stick to scroll.
+
 ## Install
 Paste this into a terminal:
 ```bash
