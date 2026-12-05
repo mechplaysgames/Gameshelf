@@ -36,6 +36,14 @@ class MissingArt(unittest.TestCase):
         self.assertEqual(heal_missing_art(self.db), 0)
         self.assertEqual(self.db.get(gid)["cover"], "/home/me/Pictures/gone.png")
 
+    def test_lost_copy_of_a_picked_cover_falls_back_to_the_normal_one(self):
+        from gs_util import ART_DIR
+        gid = self.add("folder:/g/Ocarina", cover=str(ART_DIR / "x_user_cover.jpg"), locked=json.dumps(["cover", "title"]))
+        self.assertEqual(heal_missing_art(self.db), 1)
+        g = self.db.get(gid)
+        self.assertIsNone(g["cover"])
+        self.assertEqual(json.loads(g["locked"]), ["title"])     # the title you set stays locked
+
     def test_web_links_and_present_files_are_fine(self):
         self.add("heroic:epic:x", source="heroic", cover="https://cdn1.epicgames.com/x.jpg")
         self.add("folder:/g/Ok", cover=str(self.kept))

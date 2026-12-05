@@ -46,20 +46,33 @@ ART_FIELDS = ("cover", "hero", "logo")
 
 def heal_missing_art(db: DB, ids: list[str] | None = None) -> int:
     """Artwork files can disappear (a cache cleaner, Steam clearing its own cache, a renamed ROM).
-    Forget art whose file is gone and fetch it again. Art you picked yourself (locked) is left alone."""
+    Forget art whose file is gone and fetch it again. A cover you picked from your own files is left alone;
+    if Gameshelf's copy of one is gone, the normal cover is fetched instead."""
     healed = 0
     games = [g for g in (db.get(i) for i in ids) if g] if ids is not None else db.all()
+    own = (str(ART_DIR) + "/", str(CACHE_DIR / "img") + "/")      # copies Gameshelf made (also of covers you picked)
     for g in games:
-        locked = set(json.loads(g.get("locked") or "[]") or [])
-        gone = [k for k in ART_FIELDS if k not in locked and str(g.get(k) or "").startswith("/") and not os.path.exists(g[k])]
-        if not gone:
+        try:
+            locked = set(json.loads(g.get("locked") or "[]") or [])
+        except ValueError:
+            locked = set()
+
+        def gone(k):
+            p = str(g.get(k) or "")
+            # a cover you picked from your own files stays yours; only Gameshelf's own copy can be replaced
+            return p.startswith("/") and not os.path.exists(p) and (k not in locked or p.startswith(own))
+        missing = [k for k in ART_FIELDS if gone(k)]
+        if not missing:
             continue
         try:
             ex = json.loads(g.get("extra") or "{}")
         except ValueError:
             ex = {}
         ex["force_refresh"] = True
-        db.update(g["id"], meta="pending", extra=json.dumps(ex), **{k: None for k in gone})
+        upd = {"meta": "pending", "extra": json.dumps(ex), **{k: None for k in missing}}
+        if locked & set(missing):
+            upd["locked"] = json.dumps(sorted(locked - set(missing)))
+        db.update(g["id"], **upd)
         healed += 1
     if healed:
         log(f"{healed} game(s) had artwork files that went missing - downloading them again")
