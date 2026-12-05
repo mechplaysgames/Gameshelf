@@ -36,7 +36,7 @@ from datetime import date as _date, datetime, timedelta as _td
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-VERSION = "1.9.0"
+VERSION = "1.9.1"
 UPDATE_REPO = "mechplaysgames/Gameshelf"
 APP = "Gameshelf"
 HOME = Path.home()
@@ -1326,9 +1326,10 @@ class Metadata(threading.Thread):
             extra["folder_id"] = {k: fid.get(k) for k in ("names", "company", "steam_appid", "gog_name", "original", "project") if fid.get(k)}
             if fid.get("original"):
                 extra["original"] = fid["original"]
+            if new_title and "title" not in locked:
+                extra["folder_id"]["title"] = new_title      # also when it already has this name: stops scans renaming it back
             if new_title and "title" not in locked and new_title.strip().casefold() != g["title"].strip().casefold():
                 info["title"] = new_title
-                extra["folder_id"]["title"] = new_title
                 g["title"] = new_title          # search art/info under the real name
                 need_art = need_info = True
         titles = alt_titles(g)
@@ -4621,7 +4622,7 @@ def is_non_game(g: dict) -> bool:
         return True
     if g["source"] == "steam" and g.get("steam_appid"):
         t = (steam_store_cache().get(str(g["steam_appid"])) or {}).get("type")
-        return t not in (None, 0)
+        return t in (3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 15)     # not games, demos (1), mods (2) or betas (13)
     return False
 
 
@@ -4707,7 +4708,7 @@ def detect_console(p: Path) -> str | None:
 
 class DropFolder:
     def __init__(self, db: "DB", lib: "Library", launcher: "Launcher"):
-        self.db, self.lib, self.launcher, self.seen = db, lib, launcher, {}
+        self.db, self.lib, self.launcher, self.seen, self.failed = db, lib, launcher, {}, {}
 
     @staticmethod
     def folder() -> Path | None:
@@ -4741,11 +4742,15 @@ class DropFolder:
                 self.seen[p] = sig
                 continue
             self.seen.pop(p, None)
+            if self.failed.get(p) == sig:          # already told you about this one
+                continue
             try:
                 added.append(self.handle(p))
             except Exception as e:  # noqa: BLE001
+                self.failed[p] = sig
                 log("drop folder:", p.name, e)
                 self.launcher.note(f"Couldn't add {p.name}: {e}")
+                notify("Gameshelf couldn't add a game", f"{p.name}: {e}")
         added = [a for a in added if a]
         if added:
             self.lib.scan()
@@ -4789,7 +4794,10 @@ class DropFolder:
                     target = dest / p.stem
                     if target.exists():
                         raise RuntimeError(f"{p.stem} is already in {dest.name}")
-                    shutil.move(str(main[0].parent if main[0].parent != out else out), target)
+                    src = main[0].parent
+                    target.mkdir(parents=True)
+                    for child in src.iterdir():           # move what's inside, not the temporary folder itself
+                        shutil.move(str(child), target / child.name)
             _trash(p)
             return f"{clean_rom_title(p.stem)} ({PLATFORMS[pid][0]})"
         pid = detect_console(p)
@@ -5130,7 +5138,8 @@ def cloud_connect(provider: str):
         try:
             rc = ensure_rclone()
             subprocess.call([rc, "config", "delete", CLOUD_REMOTE], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            r = subprocess.run([rc, "config", "create", CLOUD_REMOTE, provider], capture_output=True, text=True, timeout=600)
+            r = subprocess.run([rc, "config", "create", CLOUD_REMOTE, provider], capture_output=True, text=True, timeout=600,
+                               stdin=subprocess.DEVNULL)
             if r.returncode == 0 and cloud_info()["connected"]:
                 update_config(cloud={**(load_config().get("cloud") or {}), "provider": provider, "auto": True})
                 CLOUD_STATE.update(state="done", msg="Connected", t=time.time())
@@ -5309,6 +5318,11 @@ def serve():
         with db.lock:
             db.c.execute("UPDATE games SET meta='pending' WHERE meta IN ('notfound','error')")
             db.c.commit()
+        if vtuple(cfg.get("meta_version") or "0") < (1, 9, 1):
+            for g in db.all("source IN ('folder','manual')"):       # 1.9.1: name recomps again (1.8.1 let scans undo it)
+                if is_port(g) and "title" not in json.loads(g.get("locked") or "[]"):
+                    set_extra(db, g["id"], folder_id_done=False)
+                    db.update(g["id"], meta="pending")
         if vtuple(cfg.get("meta_version") or "0") < (1, 8, 2):
             # 1.8.2: games whose 'folder' was a whole library folder (Lutris Jak II = PS2 Games) were credited
             # with other games' play time. Reset them to what their launcher says.
