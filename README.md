@@ -21,7 +21,9 @@ Paste this into a terminal:
 ```bash
 curl -L https://github.com/mechplaysgames/Gameshelf/archive/refs/heads/main.tar.gz | tar xz && bash Gameshelf-main/install.sh
 ```
-That's it. Gameshelf opens and appears in your app menu, with no accounts or setup. **It keeps itself up to date automatically.** You can turn that off in ⚙ Settings → Updates.
+That's it. Gameshelf opens in its own app window and appears in your app menu, with no accounts or setup. **It keeps itself up to date automatically.** You can turn that off in ⚙ Settings → Updates.
+
+The window uses a Chromium-family browser (Chromium, Chrome, Brave, Edge or Vivaldi) in app mode if you have one. Otherwise it uses Firefox with a separate Gameshelf profile, set up as an app window with no tabs or address bar, so it never opens in your own browser.
 
 ## What it finds automatically
 | Source | How games launch |
@@ -63,7 +65,7 @@ Click **＋ Add game** to add anything else: an `.exe`, an AppImage, a ROM, or a
 - **🧹 Clean up leftovers:** finds Proton prefixes and shader caches from uninstalled games and moves them to the Trash.
 - **📱 Phone access** (Settings → Phone): browse your library, check wishlist sales and start games on your PC from your phone's browser on the same Wi-Fi, after pairing with a code.
 - **🧬 Duplicates:** lists games you have more than once and lets you hide the extras or move them to the Trash. Renamed or moved ROMs keep their play time, favorite and notes.
-- **Launchers and tools are hidden automatically** (Epic Games Store, Borderless Gaming, dedicated servers, mod tools, soundtracks…). Unhide any of them from the Hidden list.
+- **Launchers, tools and add-ons are hidden automatically** (Epic Games Store, Borderless Gaming, dedicated servers, mod tools, soundtracks, and DLC that Steam lists as its own app, like *DOOM Eternal: The Ancient Gods*). Unhide any of them from the Hidden list, and your choice sticks.
 - **Drop-in folder:** drop a ROM, disc image or .zip into it and Gameshelf works out the console, unzips it, files it into that console's ROM folder and adds it.
 - **Widescreen & HD for emulators** (Settings → Emulators): widescreen patches and higher resolution for PCSX2, DuckStation and Dolphin, plus a per-game widescreen switch for PS2 games.
 - **👥 Couch co-op, 🆚 Couch versus and 🌐 Online co-op shelves**, from Steam's store tags (and your own tags in ✎ Edit).
@@ -76,15 +78,24 @@ Click **＋ Add game** to add anything else: an `.exe`, an AppImage, a ROM, or a
 - **🔗 Share my collection:** builds a single web page of your games with covers, search and platform filters to send to friends or put online.
 
 ## Covers and info
-These come from Steam's store, libretro's box-art collection (for ROMs) and Wikipedia, with no account needed. If something matches the wrong game, open it and choose **✎ Edit → Artwork → Find the right game on Steam**, or set your own image. For better art on games that aren't on Steam, add a free SteamGridDB key in **⚙ Settings → Artwork**.
+These come from Steam's store, libretro's box-art collection (for ROMs) and Wikipedia (including box art), with no account needed. Covers are kept in `~/.local/share/gameshelf` next to your library, so cache cleaners can't delete them, and any cover file that goes missing is downloaded again automatically. If something matches the wrong game, open it and choose **✎ Edit → Artwork → Find the right game on Steam**, or set your own image. For better art on games that aren't on Steam, add a free SteamGridDB key in **⚙ Settings → Artwork**.
 
 ## Tips
 - **Settings → Game folders** lets you add or change folders. Each folder can be a *folder of games*, *one game*, or *ROMs* for a given system.
 - **Settings → Emulators** sets the command for each system, using `{rom}` for the game file.
 - If a game starts the wrong program, go to **✎ Edit → Launch** and pick the right one.
 - **Windows games and saves:** all of them share one Proton prefix by default (`~/Games/umu/umu-default`). If a game already has saves in another prefix, set that prefix in **✎ Edit → Launch**.
+- **Sidebar:** click a section heading to fold or open it. Gameshelf remembers your choice, and the section for the page you're on always opens.
 - **Keyboard and controller:** use the arrows or D-pad to move, Enter or Ⓐ to open or play, Esc or Ⓑ to go back, and Ⓨ to favorite. Press `/` to search.
 - **Uninstall:** delete `~/.local/share/gameshelf` (your library, covers and backups: keep a backup file if you might come back), `~/.config/gameshelf`, `~/.cache/gameshelf`, `~/.local/bin/gameshelf` and `~/.local/share/applications/gameshelf.desktop`.
+
+## What's new
+- **1.15:** achievements (Steam and RetroAchievements), a screenshot gallery, and sidebar sections you can fold.
+- **1.14:** backup and restore (⚙ Settings → Backup) and gentler use of GitHub's API.
+- **1.13:** Steam DLC hidden, more covers found, emulator setup in one click, and a lighter game list.
+- **1.11–1.12:** the Steam Deck build, an app window with Firefox, covers that survive cache cleaners, no flicker, and a big cleanup with a test suite.
+
+Every release is listed on the [Releases page](https://github.com/mechplaysgames/Gameshelf/releases).
 
 ## How it's built
 Gameshelf is built with AI: most of the code is written by Claude, an AI model made by Anthropic. I decide what it should do, use it every day on my own Bazzite PC, and report every bug I hit until it's fixed.

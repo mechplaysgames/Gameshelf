@@ -45,8 +45,9 @@ The tests use a throwaway home folder with fake Steam, game folders and ROMs. Th
 
 ## Releasing
 
-1. Change `VERSION = "…"` at the top of `gameshelf.py`.
-2. Commit and push to `main`.
-3. GitHub Actions runs the tests, then publishes release `v<version>` with two downloads: `gameshelf.zip` and `gameshelf-steamdeck.zip`.
+1. Update `README.md`: the feature list or tips for anything new or changed, plus a line under **What's new**.
+2. Change `VERSION = "…"` at the top of `gameshelf.py`.
+3. Commit and push to `main`.
+4. GitHub Actions runs the tests, then publishes release `v<version>` with two downloads: `gameshelf.zip` and `gameshelf-steamdeck.zip`.
 
 Installed copies check for updates when they start and every 6 hours. Each one downloads the zip for its own edition, installs it and restarts. The previous version is kept in `~/.local/share/gameshelf/app.previous`.
