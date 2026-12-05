@@ -1070,6 +1070,13 @@ body.kids .kidshide {
 .shotgrid img{width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:8px;cursor:pointer;background:#0003}
 .lb{position:relative;background:#000;border-radius:16px;overflow:hidden}.lb>img{width:100%;display:block;max-height:78vh;object-fit:contain}
 .lbnav{position:absolute;top:45%}.lbbar{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 14px;color:#ccc;font-size:13px;flex-wrap:wrap}
+.sgrp h4{display:flex;align-items:center;gap:6px;cursor:pointer;user-select:none;border-radius:6px;padding:4px 0;margin:8px 10px 2px}
+.sgrp h4:hover{color:#c9cfdb}
+.sgrp h4 .chev{display:inline-block;width:10px;transition:transform .15s;font-size:10px}
+.sgrp.open h4 .chev{transform:rotate(90deg)}
+.sgrp h4 .scount{margin-left:auto;margin-right:10px;font-weight:500;letter-spacing:0;opacity:.7}
+.sgrp.open h4 .scount{display:none}
+.sgrp .sbody{display:none}.sgrp.open .sbody{display:block}
 </style></head>
 <body>
 <div class="app">
@@ -1274,18 +1281,11 @@ function renderSide() {
     undefined,
     "Recently played",
     cnt((g) => g.primary && g.last_played),
-  )}
+  )}${STATUSES.map(([k, l]) => {
+    const c = cnt((g) => g.primary && g.status === k);
+    return c ? nav("status", k, l, c) : "";
+  }).join("")}
    <h4>Insights</h4>${nav("page", "stats", "📊 Play stats", "")}${nav("page", "storage", "💾 Storage", "")}${nav("page", "wish", "🛒 Wishlist", S.wishN || "")}${nav("page", "recomps", "🧩 Recomp finder", "")}${nav("page", "dups", "🧬 Duplicates", "")}${nav("page", "plan", "📋 Backlog planner", "")}${nav("page", "health", "🩺 Health check", "")}${nav("page", "shots", "📷 Screenshots", "")}<div class="nav" onclick="openShare()"><span>🔗 Share my collection</span><small></small></div>
-   ${STATUSES.map(([k, l]) =>
-     cnt((g) => g.primary && g.status === k)
-       ? nav(
-           "status",
-           k,
-           l,
-           cnt((g) => g.primary && g.status === k),
-         )
-       : "",
-   ).join("")}
    ${(() => {
      const m = {};
      live.forEach((g) => (g.collections || []).forEach((c) => (m[c] = (m[c] || 0) + 1)));
@@ -1351,6 +1351,59 @@ function renderSide() {
      .join("")}
    <h4>More</h4>${off ? nav("uninstalled", undefined, "Not installed", off) : ""}${hid ? nav("hidden", undefined, "Hidden", hid) : ""}
    <label class="toggle"><input type="checkbox" ${S.showOff ? "checked" : ""} onchange="toggleOff(this.checked)"> Show games that aren't installed</label>`;
+  foldSide();
+}
+/* sidebar sections you can fold: the open/closed choice is remembered; the one holding the page you're on opens */
+const SIDE_OPEN_DEFAULT = { library: 1, shelves: 1, collections: 1 };
+function sideState() {
+  if (!S.sideOpen) {
+    try {
+      S.sideOpen = JSON.parse(localStorage.getItem("gs_side_open") || "null");
+    } catch (e) {}
+    S.sideOpen = S.sideOpen || { ...SIDE_OPEN_DEFAULT };
+  }
+  return S.sideOpen;
+}
+function foldSide() {
+  const side = $("#side"),
+    st = sideState();
+  const kids = [...side.childNodes];
+  const out = document.createDocumentFragment();
+  let grp = null;
+  for (const n of kids) {
+    if (n.nodeType === 1 && n.tagName === "H4") {
+      const title = n.textContent.trim();
+      const key = title.toLowerCase().replace(/[^a-z]+/g, "");
+      grp = document.createElement("div");
+      grp.className = "sgrp";
+      grp.dataset.k = key;
+      n.setAttribute("onclick", `toggleSide(${JSON.stringify(key)})`);
+      n.setAttribute("tabindex", "0");
+      n.innerHTML = `<span class="chev">▸</span>${esc(title)}<small class="scount"></small>`;
+      const body = document.createElement("div");
+      body.className = "sbody";
+      grp.append(n, body);
+      out.append(grp);
+    } else if (grp && !(n.nodeType === 3 && !n.textContent.trim())) grp.querySelector(".sbody").append(n);
+    else if (!grp) out.append(n);
+  }
+  side.replaceChildren(out);
+  for (const g of side.querySelectorAll(".sgrp")) {
+    const k = g.dataset.k;
+    const items = g.querySelectorAll(".sbody .nav").length;
+    g.querySelector(".scount").textContent = items ? items : "";
+    const open = st[k] !== undefined ? !!st[k] : !!SIDE_OPEN_DEFAULT[k];
+    g.classList.toggle("open", open || !!g.querySelector(".nav.on"));
+  }
+}
+function toggleSide(k) {
+  const st = sideState();
+  const g = $(`#side .sgrp[data-k="${k}"]`);
+  st[k] = g ? !g.classList.contains("open") : !st[k];
+  try {
+    localStorage.setItem("gs_side_open", JSON.stringify(st));
+  } catch (e) {}
+  if (g) g.classList.toggle("open", st[k]);
 }
 function setView(v) {
   S.view = v;
