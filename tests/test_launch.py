@@ -106,3 +106,9 @@ class SteamStyleLaunchOptions(unittest.TestCase):
         g = game({"type": "url", "url": "steam://rungameid/1"}, extra=json.dumps({"args": "mangohud %command%"}))
         cmd, _, _ = self.l.build(g, dry=True)
         self.assertEqual(cmd, ["xdg-open", "steam://rungameid/1"])
+
+    def test_no_second_gamescope_in_game_mode(self):
+        with mock.patch.dict(os.environ, {"XDG_CURRENT_DESKTOP": "gamescope"}):
+            cmd, env, _ = self.build("ENABLE_GAMESCOPE_WSI=0 gamescope -r 60 -- mangohud %command%")
+        self.assertEqual(cmd, ["mangohud", "mygame", "--start"])
+        self.assertEqual(env["ENABLE_GAMESCOPE_WSI"], "0")

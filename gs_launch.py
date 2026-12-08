@@ -22,6 +22,7 @@ from gs_util import (
     HERE,
     HOME,
     http_get,
+    in_game_mode,
     load_config,
     log,
     PLATFORMS,
@@ -96,6 +97,9 @@ class Launcher:
         cmd, env, cwd = self._build(g, dry)
         L = json.loads(g.get("launch") or "{}")
         _, wrap, _ = split_launch_options(json.loads(g.get("extra") or "{}").get("args", ""))
+        if wrap and wrap[0] == "gamescope" and in_game_mode():
+            # already inside gamescope (Steam Game Mode): a second one won't start, so skip it
+            wrap = wrap[wrap.index("--") + 1:] if "--" in wrap else []
         if wrap and L.get("type") in ("file", "rom", "command"):
             cmd = wrap + cmd
         return cmd, env, cwd

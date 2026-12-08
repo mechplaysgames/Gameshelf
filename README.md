@@ -92,7 +92,7 @@ These come from Steam's store, libretro's box-art collection (for ROMs) and Wiki
 - **Uninstall:** delete `~/.local/share/gameshelf` (your library, covers and backups: keep a backup file if you might come back), `~/.config/gameshelf`, `~/.cache/gameshelf`, `~/.local/bin/gameshelf` and `~/.local/share/applications/gameshelf.desktop`.
 
 ## What's new
-- **1.15.2:** Steam-style launch options with `%command%`, and emptying a game's custom command now puts its normal launch back.
+- **1.15.2–1.15.3:** Steam-style launch options with `%command%` (a `gamescope` in them is skipped in Steam Game Mode, which already runs one), and emptying a game's custom command now puts its normal launch back.
 - **1.15:** achievements (Steam and RetroAchievements), a screenshot gallery, and sidebar sections you can fold.
 - **1.14:** backup and restore (⚙ Settings → Backup) and gentler use of GitHub's API.
 - **1.13:** Steam DLC hidden, more covers found, emulator setup in one click, and a lighter game list.
