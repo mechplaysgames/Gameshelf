@@ -344,6 +344,33 @@ def import_folder_games(folder_cfgs) -> list[dict]:
     return games
 
 
+def rom_files(root: Path, max_depth: int = 3):
+    """Every file up to max_depth folders down, following folder shortcuts (a game folder that's a symlink to
+    another drive) but never visiting the same real folder twice."""
+    seen = set()
+    stack = [(root, 0)]
+    while stack:
+        d, depth = stack.pop()
+        try:
+            real = os.path.realpath(d)
+            if real in seen:
+                continue
+            seen.add(real)
+            entries = sorted(os.scandir(d), key=lambda e: e.name)
+        except OSError:
+            continue
+        for e in entries:
+            p = Path(e.path)
+            try:
+                if e.is_dir():          # follows symlinks
+                    if depth + 1 < max_depth and not e.name.startswith("."):
+                        stack.append((p, depth + 1))
+                else:
+                    yield p
+            except OSError:
+                continue
+
+
 def import_roms(folder_cfgs) -> list[dict]:
     games = []
     for fc in folder_cfgs:
@@ -356,7 +383,7 @@ def import_roms(folder_cfgs) -> list[dict]:
         pname, _, exts, _ = PLATFORMS[pid]
         groups: dict[str, list[Path]] = {}
         disc_re = re.compile(r"\s*[\(\[]\s*(?:dis[ck]|cd)\s*\d+(?:\s*of\s*\d+)?\s*[\)\]]", re.I)
-        for p in root.rglob("*"):
+        for p in rom_files(root):
             rel = p.relative_to(root)
             if len(rel.parts) > 3 or any(part.startswith(".") for part in rel.parts) or not p.is_file():
                 continue
@@ -586,6 +613,10 @@ class Library:
                         continue      # its drive isn't there (yet): leave the game exactly as it is
                     # gone for good: the library folder is there but the file isn't (even if its own folder was renamed)
                     really_gone = not op.exists() and (op.parent.is_dir() if root is None else root.is_dir())
+                    # or the file is still there but the game is now found through another one (a .bin next to
+                    # its .cue, say): the old entry is the same game
+                    if not really_gone and op.exists() and source == "rom" and fresh.get(ident(old)) not in (None, gid):
+                        really_gone = True
                 else:
                     really_gone = False
                 if really_gone:

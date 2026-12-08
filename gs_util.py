@@ -315,7 +315,7 @@ def flatpaks() -> set[str]:
 PLATFORMS = {
     # id: (display name, folder-name regex, extensions in priority order, libretro thumbnail system)
     "ps1": ("PlayStation", r"\b(ps1|psx|playstation( ?1)?)\b(?! ?[2-9])", [".m3u", ".chd", ".cue", ".pbp", ".iso", ".bin"], "Sony - PlayStation"),
-    "ps2": ("PlayStation 2", r"\b(ps2|playstation ?2)\b", [".chd", ".iso", ".cso", ".gz", ".bin"], "Sony - PlayStation 2"),
+    "ps2": ("PlayStation 2", r"\b(ps2|playstation ?2)\b", [".chd", ".iso", ".cso", ".gz", ".cue", ".bin"], "Sony - PlayStation 2"),
     "ps3": ("PlayStation 3", r"\b(ps3|playstation ?3)\b", [".iso", ".pkg"], "Sony - PlayStation 3"),
     "psp": ("PSP", r"\b(psp)\b", [".iso", ".cso", ".pbp", ".chd"], "Sony - PlayStation Portable"),
     "nes": ("NES", r"\b(nes|famicom)\b", [".nes"], "Nintendo - Nintendo Entertainment System"),

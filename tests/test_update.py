@@ -56,6 +56,27 @@ class Updates(unittest.TestCase):
         self.assertEqual((self.app / "EDITION").read_text(), "deck\n")    # your edition is kept
         self.assertTrue((self.root / "app.previous/gameshelf.py").exists())
 
+    def test_two_checks_at_once_install_only_once(self):
+        import threading
+        from unittest import mock
+        u = Updater.__new__(Updater)
+        u.install_lock = threading.Lock()
+        started, release = threading.Event(), threading.Event()
+        calls = []
+
+        def slow_install(tag, url):
+            calls.append(tag)
+            started.set()
+            release.wait(2)
+        with mock.patch.object(u, "_install", side_effect=slow_install):
+            t = threading.Thread(target=u.install, args=("v2", "x"))
+            t.start()
+            started.wait(2)
+            u.install("v2", "x")          # the second one returns at once
+            release.set()
+            t.join(2)
+        self.assertEqual(calls, ["v2"])
+
     def test_refuses_an_older_version(self):
         z = make_zip(self.root / "u.zip", "0.0.1")
         before = self.version()

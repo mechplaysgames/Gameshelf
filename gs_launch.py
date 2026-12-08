@@ -273,6 +273,7 @@ class Updater(threading.Thread):
         self.launcher = launcher
         self.state = {"checked": 0, "latest": None, "error": None, "busy": False}
         self.wake = threading.Event()
+        self.install_lock = threading.Lock()     # two checks at once (window opened + timer) must not both install
 
     def latest(self, repo: str) -> tuple[str, str] | None:
         """(version, zip url) of the newest release or version tag."""
@@ -318,6 +319,14 @@ class Updater(threading.Thread):
         return self.state
 
     def install(self, tag: str, url: str):
+        if not self.install_lock.acquire(blocking=False):
+            return      # another check is already installing this update
+        try:
+            self._install(tag, url)
+        finally:
+            self.install_lock.release()
+
+    def _install(self, tag: str, url: str):
         import tempfile
         log(f"updating {VERSION} -> {tag}")
         data = http_get(url, timeout=120, raw=True)
