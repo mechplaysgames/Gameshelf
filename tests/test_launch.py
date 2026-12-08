@@ -77,3 +77,32 @@ class Commands(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SteamStyleLaunchOptions(unittest.TestCase):
+    """Extra launch options: plain text goes after the game; %command% wraps it like Steam."""
+    def setUp(self):
+        self.l = Launcher.__new__(Launcher)
+
+    def build(self, args):
+        g = game({"type": "command", "command": "mygame --start"}, extra=json.dumps({"args": args}))
+        return self.l.build(g, dry=True)
+
+    def test_plain_options_go_after_the_game(self):
+        cmd, _, _ = self.build("-windowed -skipintro")
+        self.assertEqual(cmd, ["mygame", "--start", "-windowed", "-skipintro"])
+
+    def test_command_placeholder_wraps_the_game_and_sets_variables(self):
+        cmd, env, _ = self.build("ENABLE_GAMESCOPE_WSI=0 gamescope -r 60 -f -- %command% -nointro")
+        self.assertEqual(cmd, ["gamescope", "-r", "60", "-f", "--", "mygame", "--start", "-nointro"])
+        self.assertEqual(env["ENABLE_GAMESCOPE_WSI"], "0")
+
+    def test_variables_only(self):
+        cmd, env, _ = self.build("PROTON_LOG=1 %command%")
+        self.assertEqual(cmd, ["mygame", "--start"])
+        self.assertEqual(env["PROTON_LOG"], "1")
+
+    def test_store_launches_are_left_alone(self):
+        g = game({"type": "url", "url": "steam://rungameid/1"}, extra=json.dumps({"args": "mangohud %command%"}))
+        cmd, _, _ = self.l.build(g, dry=True)
+        self.assertEqual(cmd, ["xdg-open", "steam://rungameid/1"])

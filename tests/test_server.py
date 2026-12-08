@@ -202,6 +202,20 @@ class Server(unittest.TestCase):
         time.sleep(0.2)
         self.assertNotIn("unexpected error in POST /api/game/news", self.logfile.read_text())
 
+    def test_custom_command_can_be_cleared(self):
+        r = self.get("/api/games")
+        games = r["games"] if isinstance(r, dict) else r
+        from urllib.parse import quote
+        detail = (self.get("/api/game?id=" + quote(x["id"])) for x in games)
+        g = next((d for d in detail if (d.get("launch") or {}).get("type") == "file"), None)
+        if not g:
+            self.skipTest("no game launched from a file in the test library")
+        before = g["launch"]
+        out = self.get("/api/game/update", body={"id": g["id"], "launch_command": "gamescope -- %command%"})
+        self.assertEqual(out["launch"]["type"], "command")
+        out = self.get("/api/game/update", body={"id": g["id"], "launch_command": ""})
+        self.assertEqual(out["launch"], before)
+
 
 if __name__ == "__main__":
     unittest.main()

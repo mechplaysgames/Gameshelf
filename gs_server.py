@@ -356,8 +356,21 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
                     else:
                         upd["launch"] = json.dumps({"type": "file", "file": nf})
                     locked.add("launch")
-                if "launch_command" in b and b["launch_command"]:
-                    upd["launch"] = json.dumps({"type": "command", "command": b["launch_command"]}); locked.add("launch")
+                if "launch_command" in b:
+                    curL = json.loads(g.get("launch") or "{}")
+                    cmd_txt = (b["launch_command"] or "").strip()
+                    if cmd_txt:
+                        if curL.get("type") != "command":
+                            extra["launch_before_command"] = curL      # so clearing the command can undo it
+                        upd["launch"] = json.dumps({"type": "command", "command": cmd_txt}); locked.add("launch")
+                    elif curL.get("type") == "command":
+                        prev = extra.pop("launch_before_command", None)
+                        if "launch" not in upd:
+                            if not prev and extra.get("candidates"):
+                                prev = {"type": "file", "file": extra["candidates"][0]}
+                            if not prev:
+                                raise RuntimeError("Pick the game's file under Launch so Gameshelf knows what to start")
+                            upd["launch"] = json.dumps(prev)
                 for k in ("args", "prefix", "proton"):
                     if k in b:
                         extra[k] = b[k]

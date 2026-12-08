@@ -42,6 +42,24 @@ if TYPE_CHECKING:
 # =========================================================================== #
 # Launching
 # =========================================================================== #
+def split_launch_options(raw: str) -> tuple[list[str], list[str], dict]:
+    """Extra launch options, Steam-style. Plain text ('-windowed') goes after the game.
+    With %command%, 'VAR=1 wrapper --flag %command% -arg' sets VAR=1, runs the game inside
+    'wrapper --flag', and passes -arg to the game. Returns (game args, wrapper, env)."""
+    if not (raw or "").strip():
+        return [], [], {}
+    toks = shlex.split(raw)
+    if "%command%" not in toks:
+        return toks, [], {}
+    i = toks.index("%command%")
+    pre, post = toks[:i], [t for t in toks[i + 1:] if t != "%command%"]
+    env = {}
+    while pre and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", pre[0]):
+        k, v = pre.pop(0).split("=", 1)
+        env[k] = v
+    return post, pre, env
+
+
 class Launcher:
     FAIL_SECONDS = 25      # a Windows game that dies faster than this (with an error) "didn't start"
     GOOD_SECONDS = 90      # ...and one that runs this long "works" with that Proton
@@ -75,11 +93,20 @@ class Launcher:
         return order[0]
 
     def build(self, g: dict, dry=False) -> tuple[list[str], dict, str | None]:
+        cmd, env, cwd = self._build(g, dry)
+        L = json.loads(g.get("launch") or "{}")
+        _, wrap, _ = split_launch_options(json.loads(g.get("extra") or "{}").get("args", ""))
+        if wrap and L.get("type") in ("file", "rom", "command"):
+            cmd = wrap + cmd
+        return cmd, env, cwd
+
+    def _build(self, g: dict, dry=False) -> tuple[list[str], dict, str | None]:
         cfg = load_config()
         L = json.loads(g.get("launch") or "{}")
         extra = json.loads(g.get("extra") or "{}")
-        args = shlex.split(extra.get("args", "")) if extra.get("args") else []
+        args, wrap, wrap_env = split_launch_options(extra.get("args", ""))
         env = dict(os.environ)
+        env.update(wrap_env)
         t = L.get("type")
         if t == "url":
             return ["xdg-open", L["url"]], env, None

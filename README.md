@@ -84,12 +84,15 @@ These come from Steam's store, libretro's box-art collection (for ROMs) and Wiki
 - **Settings → Game folders** lets you add or change folders. Each folder can be a *folder of games*, *one game*, or *ROMs* for a given system.
 - **Settings → Emulators** sets the command for each system, using `{rom}` for the game file.
 - If a game starts the wrong program, go to **✎ Edit → Launch** and pick the right one.
+- **Launch options work like Steam's.** In **✎ Edit → Launch → Extra launch options**, plain options such as `-windowed` go after the game. Add `%command%` to run the game inside another tool or set variables, for example `ENABLE_GAMESCOPE_WSI=0 gamescope -r 60 -f -- %command%` or `PROTON_LOG=1 %command%`. For frame caps, MangoHud and Gamescope you can also just use the **Performance** switches on the same screen.
+- **Custom command:** to go back to the normal launch, empty the *…or a full command* box and save.
 - **Windows games and saves:** all of them share one Proton prefix by default (`~/Games/umu/umu-default`). If a game already has saves in another prefix, set that prefix in **✎ Edit → Launch**.
 - **Sidebar:** click a section heading to fold or open it. Gameshelf remembers your choice, and the section for the page you're on always opens.
 - **Keyboard and controller:** use the arrows or D-pad to move, Enter or Ⓐ to open or play, Esc or Ⓑ to go back, and Ⓨ to favorite. Press `/` to search.
 - **Uninstall:** delete `~/.local/share/gameshelf` (your library, covers and backups: keep a backup file if you might come back), `~/.config/gameshelf`, `~/.cache/gameshelf`, `~/.local/bin/gameshelf` and `~/.local/share/applications/gameshelf.desktop`.
 
 ## What's new
+- **1.15.2:** Steam-style launch options with `%command%`, and emptying a game's custom command now puts its normal launch back.
 - **1.15:** achievements (Steam and RetroAchievements), a screenshot gallery, and sidebar sections you can fold.
 - **1.14:** backup and restore (⚙ Settings → Backup) and gentler use of GitHub's API.
 - **1.13:** Steam DLC hidden, more covers found, emulator setup in one click, and a lighter game list.

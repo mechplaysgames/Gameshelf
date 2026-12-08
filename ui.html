@@ -2091,7 +2091,7 @@ async function openEdit() {
           .join("")}</select></label>`
       : ""
   }
-  <label class="f"><span>Extra launch options</span><input class="in" id="e_args" value="${esc(g.args || "")}" placeholder="e.g. -windowed -skipintro"></label>
+  <label class="f"><span>Extra launch options</span><input class="in" id="e_args" value="${esc(g.args || "")}" placeholder="e.g. -windowed   or   VAR=1 gamescope -r 60 -- %command%"></label>
   ${
     isFile && /\.exe$/i.test(L.file || "")
       ? `<label class="f"><span>Proton version</span><select class="in" id="e_proton"><option value="">Automatic — pick the best one for this game (recommended)</option>${(S.protons || []).map((p) => `<option value="${esc(p.value)}" ${g.proton === p.value ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select></label>
@@ -2156,7 +2156,7 @@ async function saveEdit() {
   const curFile = (g.launch || {}).file;
   if (v("#e_file") && v("#e_file") !== curFile) b.launch_file = v("#e_file");
   else if (v("#e_cand") && v("#e_cand") !== curFile) b.launch_file = v("#e_cand");
-  if (v("#e_cmd")) b.launch_command = v("#e_cmd");
+  if ($("#e_cmd")) b.launch_command = v("#e_cmd");
   b.args = v("#e_args") || "";
   if ($("#e_prefix")) b.prefix = v("#e_prefix");
   if ($("#e_proton")) b.proton = $("#e_proton").value;
