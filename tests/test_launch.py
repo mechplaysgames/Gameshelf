@@ -35,6 +35,16 @@ class Commands(unittest.TestCase):
         self.assertEqual(cmd[:3], ["flatpak", "run", "--filesystem=/mnt/sd/roms/ps1"])
         self.assertEqual(cmd[-1], "/mnt/sd/roms/ps1/Spyro.chd")
 
+    def test_flatpak_emulator_also_gets_the_drive_a_shortcut_points_to(self):
+        real = _env.write(_env.HOME / "Drive2/ps2/Okami.iso")
+        link = _env.HOME / "Games/PS2 Shortcuts/Okami.iso"
+        link.parent.mkdir(parents=True, exist_ok=True)
+        link.symlink_to(real)
+        update_config(emulators={"ps2": "flatpak run net.pcsx2.PCSX2 {rom}"})
+        cmd, _, _ = self.build(game({"type": "rom", "platform": "ps2", "file": str(link)}))
+        self.assertIn(f"--filesystem={link.parent}", cmd)
+        self.assertIn(f"--filesystem={os.path.realpath(real.parent)}", cmd)
+
     def test_multi_disc_games_get_a_playlist(self):
         update_config(emulators={"ps1": "duckstation {rom}"})
         cmd, _, _ = self.build(game({"type": "rom", "platform": "ps1", "file": "/r/FF7 (Disc 1).chd",

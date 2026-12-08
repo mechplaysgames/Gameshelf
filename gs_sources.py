@@ -400,11 +400,66 @@ def strip_html(s: str) -> str:
 # =========================================================================== #
 # Library sync
 # =========================================================================== #
+SHRINK_GRACE = 30 * 60      # a folder that suddenly lost most of its games is left alone this long
+
+
+def folder_roots(folder_cfgs) -> list[Path]:
+    """Your game and ROM folders, longest first (so a folder inside another one wins)."""
+    roots = {Path(os.path.expanduser(fc["path"])) for fc in folder_cfgs or [] if fc.get("path")}
+    return sorted(roots, key=lambda p: len(str(p)), reverse=True)
+
+
+def root_of(path: str | Path, roots: list[Path]) -> Path | None:
+    p = str(path)
+    for r in roots:
+        if p == str(r) or p.startswith(str(r).rstrip("/") + "/"):
+            return r
+    return None
+
+
+def offline(path: str | Path, roots: list[Path]) -> bool:
+    """A game's file can't be checked right now (as opposed to being deleted): its library folder isn't there,
+    or it's a shortcut (symlink) to a drive that isn't mounted yet, e.g. right after login."""
+    p = Path(path)
+    root = root_of(p, roots)
+    if root is not None and not root.is_dir():
+        return True
+    # walk up from the file to its library folder: a dangling shortcut anywhere on the way means "drive missing"
+    q = p
+    while True:
+        if q.is_symlink() and not q.exists():
+            return True
+        if root is None or q == root or q.parent == q:
+            return False
+        q = q.parent
+
+
+def wait_for_drives(db: DB, folder_cfgs, timeout: float = 120, step: float = 5) -> bool:
+    """Right after login a second drive can take a while to mount. Wait (a little) until the folders your games
+    were last seen in are there again, so the first scan doesn't find them missing. True if they all are."""
+    roots = folder_roots(folder_cfgs)
+    samples: dict[str, list[str]] = {}
+    for g in db.all("source IN ('rom', 'folder') AND installed=1"):
+        r = root_of(g.get("path") or "", roots)
+        if r is not None and len(samples.setdefault(str(r), [])) < 5:
+            samples[str(r)].append(g["path"])
+    end = time.time() + timeout
+    while True:
+        waiting = [r for r, paths in samples.items() if not Path(r).is_dir() or all(offline(p, roots) for p in paths)]
+        if not waiting:
+            return True
+        if time.time() >= end:
+            log(f"scan: still waiting for {', '.join(waiting)} after {int(timeout)}s - scanning anyway")
+            return False
+        time.sleep(step)
+
+
 class Library:
     def __init__(self, db: DB):
         self.db = db
         self.scan_lock = threading.Lock()
         self.status = {"scanning": False, "last_scan": 0, "counts": {}, "errors": []}
+        self.shrunk_since: dict[str, float] = {}
 
     def scan(self):
         if not self.scan_lock.acquire(blocking=False):
@@ -433,7 +488,7 @@ class Library:
             if src.get("folders", True):
                 run("folder", import_folder_games, cfg["folders"])
                 run("rom", import_roms, cfg["folders"])
-            self.merge(found)
+            self.merge(found, cfg.get("folders"))
             if not cfg.get("library_created"):
                 update_config(library_created=int(time.time()) + 600)
             if (cfg.get("steam_sync") or {}).get("enabled"):
@@ -448,8 +503,36 @@ class Library:
             self.status["scanning"] = False
             self.scan_lock.release()
 
-    def merge(self, found: dict[str, list[dict]]):
+    def _shrunk_folders(self, source: str, existing: dict, games: list[dict], roots: list[Path], now: int) -> set[str]:
+        """Folders where this scan suddenly found far fewer games than before (a drive still mounting, a network
+        share that dropped): their missing games are left alone for a while instead of being removed."""
+        if source not in ("rom", "folder"):
+            return set()
+        before: dict[str, int] = {}
+        after: dict[str, int] = {}
+        for g in existing.values():
+            r = root_of(g.get("path") or "", roots)
+            if r is not None and g.get("installed"):
+                before[str(r)] = before.get(str(r), 0) + 1
+        for g in games:
+            r = root_of(g.get("path") or "", roots)
+            if r is not None:
+                after[str(r)] = after.get(str(r), 0) + 1
+        held = set()
+        for r, n in before.items():
+            key = f"{source}:{r}"
+            if n >= 5 and after.get(r, 0) < n / 2:
+                since = self.shrunk_since.setdefault(key, now)
+                if now - since < SHRINK_GRACE:
+                    held.add(r)
+                    log(f"scan: {r} has {after.get(r, 0)} of its {n} games right now - leaving the rest alone for now")
+            else:
+                self.shrunk_since.pop(key, None)
+        return held
+
+    def merge(self, found: dict[str, list[dict]], folder_cfgs=None):
         now = int(time.time())
+        roots = folder_roots(load_config().get("folders") if folder_cfgs is None else folder_cfgs)
         for source, games in found.items():
             existing = {g["id"]: g for g in self.db.all("source=?", (source,))}
             seen = set()
@@ -488,16 +571,23 @@ class Library:
             if not games and len(existing) > 3:
                 log(f"scan: {source} returned nothing (was {len(existing)}) - keeping the library as it was")
                 continue
+            held = self._shrunk_folders(source, existing, games, roots, now)
             def ident(x):
                 xe = json.loads(x.get("extra") or "{}")
                 return (xe.get("pid") or source, norm(clean_rom_title(x["title"])))
             fresh = {ident(g): g["id"] for g in games}       # what this scan found
             for gid in gone:
                 old = existing[gid]
-                has_user_data = (old.get("favorite") or old.get("status") or (old.get("playtime") or 0) > 0
-                                 or json.loads(old.get("collections") or "[]") or json.loads(old.get("locked") or "[]"))
+                has_user_data = self.db.has_user_data(old)
                 op = Path(old.get("path") or "")
-                really_gone = source in ("rom", "folder") and old.get("path") and op.parent.is_dir() and not op.exists()
+                if source in ("rom", "folder") and old.get("path"):
+                    root = root_of(op, roots)
+                    if offline(op, roots) or (root is not None and str(root) in held):
+                        continue      # its drive isn't there (yet): leave the game exactly as it is
+                    # gone for good: the library folder is there but the file isn't (even if its own folder was renamed)
+                    really_gone = not op.exists() and (op.parent.is_dir() if root is None else root.is_dir())
+                else:
+                    really_gone = False
                 if really_gone:
                     succ = fresh.get(ident(old))
                     succ = succ if succ != gid and self.db.get(succ or "") else None
@@ -507,7 +597,8 @@ class Library:
                         if (old.get("playtime") or 0) > (new.get("playtime") or 0):
                             upd["playtime"] = old["playtime"]
                         oex, nex = json.loads(old.get("extra") or "{}"), json.loads(new.get("extra") or "{}")
-                        for k in ("rating", "notes", "fixes", "perf", "features_manual", "kids_ok", "kids_hidden"):
+                        for k in ("rating", "notes", "fixes", "perf", "features_manual", "kids_ok", "kids_hidden", "args", "prefix",
+                                  "proton", "plan_hours", "ps2_widescreen", "dup_ok", "share_hide"):
                             if oex.get(k) and not nex.get(k):
                                 nex[k] = oex[k]
                         upd["extra"] = json.dumps(nex)

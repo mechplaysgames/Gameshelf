@@ -129,6 +129,27 @@ class DB:
             self.c.execute("DELETE FROM games WHERE id=?", (gid,))
             self.c.commit()
 
+    def has_user_data(self, g: dict) -> bool:
+        """Anything you set on this game yourself, in any profile: a rescan never drops a game that has some."""
+        if (g.get("favorite") or g.get("status") or (g.get("playtime") or 0) > 0
+                or json.loads(g.get("collections") or "[]") or json.loads(g.get("locked") or "[]")):
+            return True
+        try:
+            ex = json.loads(g.get("extra") or "{}")
+        except ValueError:
+            ex = {}
+        if any(ex.get(k) for k in USER_SET_EXTRA):
+            return True
+        with self.lock:
+            return bool(self.c.execute(
+                "SELECT 1 FROM profile_data WHERE game_id=? AND (favorite OR status!='' OR rating OR notes!='' "
+                "OR collections NOT IN ('', '[]') OR playtime>0) LIMIT 1", (g["id"],)).fetchone())
+
+
+# your own settings kept in a game's extra info (launch options, notes, fixes...)
+USER_SET_EXTRA = ("rating", "notes", "plan_hours", "fixes", "perf", "proton", "args", "prefix", "kids_ok", "kids_hidden",
+                  "ps2_widescreen", "dup_ok", "share_hide", "features_manual")
+
 
 # info background jobs fill in that the library grid doesn't show (only a game's own page does)
 QUIET_KEYS = {"steamf", "hltb", "news", "size"}

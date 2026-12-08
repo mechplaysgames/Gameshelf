@@ -135,7 +135,12 @@ class Launcher:
                 tok = re.sub(r"\{core:([^}]+)\}", lambda m: retroarch_core(m.group(1)), tok)
                 parts.append(tok.replace("{rom}", rom))
             if parts[:2] == ["flatpak", "run"]:
-                # sandboxed emulators can't always see ~/Games: give this one access to the game's folder(s)
+                # sandboxed emulators can't always see ~/Games: give this one access to the game's folder(s), and to
+                # the real folder when the game (or its folder) is a shortcut to another drive
+                for f in [L["file"], *(L.get("discs") or [])]:
+                    real = Path(os.path.realpath(f))
+                    if real != Path(f):
+                        dirs.add(str(real.parent))
                 for d in sorted(dirs):
                     parts.insert(2, f"--filesystem={d}")
             return parts + args, env, str(Path(L["file"]).parent)

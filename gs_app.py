@@ -37,7 +37,7 @@ from gs_util import (
 )
 from gs_db import (DB, set_extra)
 from gs_steam import (fill_steam_store_cache, owned_steam_appids, sync_steam)
-from gs_sources import (Library)
+from gs_sources import (Library, wait_for_drives)
 from gs_online import (DB_REF, game_extras, game_news, protondb_eligible, protondb_tier, steam_features)
 from gs_metadata import (heal_missing_art, Metadata)
 from gs_migrate import migrate
@@ -235,7 +235,9 @@ def serve():
             time.sleep(12 * 3600)
     threading.Thread(target=steam_owned_names, daemon=True).start()
     log(f"{APP} {VERSION} on http://127.0.0.1:{PORT}")
-    threading.Thread(target=lambda: (lib.scan(), meta.start()), daemon=True).start()
+    # the first scan waits (up to 2 minutes) for drives that mount a little after login
+    threading.Thread(target=lambda: (wait_for_drives(db, load_config().get("folders")), lib.scan(), meta.start()),
+                     daemon=True).start()
 
     def periodic():
         n = 0

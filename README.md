@@ -82,6 +82,7 @@ These come from Steam's store, libretro's box-art collection (for ROMs) and Wiki
 
 ## Tips
 - **Settings → Game folders** lets you add or change folders. Each folder can be a *folder of games*, *one game*, or *ROMs* for a given system.
+- **Games on a second drive or SD card:** a game folder can be a shortcut (symlink) to another drive, or a folder of shortcuts to the games. If that drive isn't mounted yet (right after login, say), Gameshelf waits up to two minutes for it before its first scan, and leaves those games exactly as they were until the drive is back, instead of treating them as deleted. Sandboxed (Flatpak) emulators are given access to the drive the shortcut points to.
 - **Settings → Emulators** sets the command for each system, using `{rom}` for the game file.
 - If a game starts the wrong program, go to **✎ Edit → Launch** and pick the right one.
 - **Launch options work like Steam's.** In **✎ Edit → Launch → Extra launch options**, plain options such as `-windowed` go after the game. Add `%command%` to run the game inside another tool or set variables, for example `ENABLE_GAMESCOPE_WSI=0 gamescope -r 60 -f -- %command%` or `PROTON_LOG=1 %command%`. For frame caps, MangoHud and Gamescope you can also just use the **Performance** switches on the same screen.
@@ -92,6 +93,7 @@ These come from Steam's store, libretro's box-art collection (for ROMs) and Wiki
 - **Uninstall:** delete `~/.local/share/gameshelf` (your library, covers and backups: keep a backup file if you might come back), `~/.config/gameshelf`, `~/.cache/gameshelf`, `~/.local/bin/gameshelf` and `~/.local/share/applications/gameshelf.desktop`.
 
 ## What's new
+- **1.15.4:** games on a drive that mounts after login no longer vanish from the library (and come back as "new") when Gameshelf starts first. A renamed ROM or game folder no longer leaves a "not installed" copy behind. Games with your own launch options, fixes, notes or ratings are never dropped by a rescan, and Flatpak emulators can reach games that are shortcuts to another drive.
 - **1.15.2–1.15.3:** Steam-style launch options with `%command%` (a `gamescope` in them is skipped in Steam Game Mode, which already runs one), and emptying a game's custom command now puts its normal launch back.
 - **1.15:** achievements (Steam and RetroAchievements), a screenshot gallery, and sidebar sections you can fold.
 - **1.14:** backup and restore (⚙ Settings → Backup) and gentler use of GitHub's API.
@@ -104,7 +106,7 @@ Every release is listed on the [Releases page](https://github.com/mechplaysgames
 Gameshelf is built with AI: most of the code is written by Claude, an AI model made by Anthropic. I decide what it should do, use it every day on my own Bazzite PC, and report every bug I hit until it's fixed.
 
 To keep that honest and maintainable:
-- **Tests:** over 140 automated tests run on a throwaway fake home folder. They cover library scanning, launching, Steam shortcuts, cleanup safety, upgrades between versions, updates and backups. GitHub runs them on every change, and a release is only published if they all pass.
+- **Tests:** over 160 automated tests run on a throwaway fake home folder. They cover library scanning, launching, Steam shortcuts, cleanup safety, upgrades between versions, updates and backups. GitHub runs them on every change, and a release is only published if they all pass.
 - **Safe updates:** after installing an update, Gameshelf checks that the new version starts. If it doesn't, the previous version is put back automatically.
 - **Open code:** all of it is here, split into small modules (see [RELEASING.md](RELEASING.md) for the map). Read it, run it, fork it.
 
