@@ -11,6 +11,7 @@
 | `gs_identify.py` | working out what a ROM or game folder really is |
 | `gs_steam.py` | Steam: its shortcut file (non-Steam games in Game Mode), library folders, whether it's running |
 | `gs_sources.py` | importers (Steam, Heroic, Lutris, your folders, ROMs) and library sync |
+| `gs_watch.py` | watching your game folders (inotify) so new games are added within seconds |
 | `gs_online.py` | info from the web: ProtonDB, HowLongToBeat, Steam news, co-op/age tags, cover choices |
 | `gs_metadata.py` | covers, artwork and descriptions |
 | `gs_tuning.py` | making Windows games run well: Proton/umu, performance toggles, game fixes, runtimes, troubleshooting |

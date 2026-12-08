@@ -17,7 +17,7 @@ import sys
 from pathlib import Path
 
 # The version lives here (the release workflow and older updaters read it from this line).
-VERSION = "1.15.5"
+VERSION = "1.16.0"
 
 # The app itself is split across the gs_*.py files next to this one (lower ones build on higher ones):
 #   gs_util      paths, config, small helpers, platform list and Steam Deck detection
@@ -25,6 +25,7 @@ VERSION = "1.15.5"
 #   gs_identify  working out what a ROM or game folder really is
 #   gs_steam     Steam: its shortcut file (non-Steam games in Game Mode), library folders, whether it's running
 #   gs_sources   importers (Steam, Heroic, Lutris, your folders, ROMs) and library sync
+#   gs_watch     watching your game folders (inotify) so new games are added within seconds
 #   gs_online    info from the web: ProtonDB, HowLongToBeat, Steam news, co-op/age tags, cover choices
 #   gs_metadata  covers, artwork and descriptions
 #   gs_tuning    making Windows games run well: Proton/umu, performance toggles, game fixes, runtimes, troubleshooting

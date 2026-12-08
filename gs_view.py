@@ -21,9 +21,20 @@ IMAGE_TYPES = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png",
                ".ico": "image/x-icon", ".svg": "image/svg+xml"}
 
 
+# "Ultimate Edition", "Gold Edition"... (plain "Edition", GOTY, Definitive etc. are already dropped by norm())
+EDITION_RE = re.compile(r"\b(ultimate|gold|special|collector'?s|limited|premium|standard|digital deluxe|legendary|royal|"
+                        r"extended|complete|deluxe)\s+edition\b", re.I)
+
+
 def group_keys(g: dict) -> set[str]:
     ex = json.loads(g.get("extra") or "{}")
-    keys = set()
+    if ex.get("link_group"):          # you linked this one to other versions yourself
+        linked = {"link:" + str(ex["link_group"])}
+    else:
+        linked = set()
+    if ex.get("version_split"):       # you said it's not the same game as the others: only your own links count
+        return linked | {"id:" + g["id"]}
+    keys = set(linked)
     if g.get("steam_appid") and g["source"] in ("steam", "heroic", "lutris") or (g.get("steam_appid") and not is_port(g)):
         keys.add("steam:" + str(g["steam_appid"]))
     if ex.get("lr_match"):
@@ -35,6 +46,11 @@ def group_keys(g: dict) -> set[str]:
         n = norm(t)
         if len(n) >= 6:
             keys.add("t:" + n)
+        elif len(n) >= 3 and g["source"] in ("steam", "heroic", "lutris", "rom", "folder", "manual"):
+            keys.add("x:" + n)        # short names (ELEX, Thief, Oni) only match exactly the same short name
+        ne = norm(EDITION_RE.sub(" ", t))
+        if ne != n and len(ne) >= 6:
+            keys.add("t:" + ne)       # 'Dragon Age: Origins - Ultimate Edition' is also 'Dragon Age: Origins'
         m = re.match(r"^\s*([A-Za-z0-9]{2,5})\s+-\s+(.+)$", t)       # 'CTR - Crash Team Racing'
         if m and m.group(1).isupper() and len(norm(m.group(2))) >= 10:
             keys.add("t:" + norm(m.group(2)))

@@ -38,7 +38,8 @@ Click **＋ Add game** to add anything else: an `.exe`, an AppImage, a ROM, or a
 
 ## Highlights
 - **Game Mode:** ⚙ Settings → Game Mode adds your non-Steam games, with their artwork, to Steam, so they show up in Bazzite's Game Mode and Big Picture. 🎮 couch mode gives you a fullscreen interface you can drive with a controller. LB and RB switch shelves, X picks a random game, and Start toggles couch mode.
-- **One card per game:** if you have a recomp or PC port *and* the original ROM, you see the recomp. The original is listed under **Versions**, and so are copies you own on more than one store.
+- **One card per game:** if you have a recomp or PC port *and* the original ROM, you see the recomp. The original is listed under **Versions**, and so are copies you own on more than one store or as a different edition (GTA III on Steam and on PS2, Skyrim and Skyrim Special Edition). Play time is added up across all versions. If two versions weren't matched, open the game and use **+ Link another version of this game** under Versions; if two different games were put together, press **Not the same game**.
+- **New games show up within seconds:** copy a ROM or a game's folder into one of your game folders and it's in your library about 10 seconds after the copy finishes, no rescan needed. Saves, settings and logs that games and emulators write while you play don't set it off.
 - **The best Proton for each Windows game:** Gameshelf applies umu's per-game fixes. If a game crashes at startup, it tries the next Proton version, then remembers the one that works.
 - **Performance options for each game:** MangoHud, GameMode, Gamescope with FSR upscaling, HDR and an FPS limit, all in ✎ Edit → Launch.
 - **Recomp updates:** for games that come from GitHub projects, Gameshelf shows **UPDATE** when a new release is out and installs it in one click. It backs up the old version first.
@@ -83,6 +84,7 @@ These come from Steam's store, libretro's box-art collection (for ROMs) and Wiki
 ## Tips
 - **Settings → Game folders** lets you add or change folders. Each folder can be a *folder of games*, *one game*, or *ROMs* for a given system.
 - **Games on a second drive or SD card:** a game folder can be a shortcut (symlink) to another drive, or a folder of shortcuts to the games (or to each game's folder). If that drive isn't mounted yet (right after login, say), Gameshelf waits up to two minutes for it before its first scan, and leaves those games exactly as they were until the drive is back, instead of treating them as deleted. Sandboxed (Flatpak) emulators are given access to the drive the shortcut points to.
+- **Instant detection** watches your game folders with Linux's own file notifications, so it costs nothing while nothing changes. To turn it off, add `"watch_folders": false` to `~/.config/gameshelf/config.json`; Gameshelf then finds new games on its regular scan.
 - **Settings → Emulators** sets the command for each system, using `{rom}` for the game file.
 - If a game starts the wrong program, go to **✎ Edit → Launch** and pick the right one.
 - **Launch options work like Steam's.** In **✎ Edit → Launch → Extra launch options**, plain options such as `-windowed` go after the game. Add `%command%` to run the game inside another tool or set variables, for example `ENABLE_GAMESCOPE_WSI=0 gamescope -r 60 -f -- %command%` or `PROTON_LOG=1 %command%`. For frame caps, MangoHud and Gamescope you can also just use the **Performance** switches on the same screen.
@@ -93,6 +95,7 @@ These come from Steam's store, libretro's box-art collection (for ROMs) and Wiki
 - **Uninstall:** delete `~/.local/share/gameshelf` (your library, covers and backups: keep a backup file if you might come back), `~/.config/gameshelf`, `~/.cache/gameshelf`, `~/.local/bin/gameshelf` and `~/.local/share/applications/gameshelf.desktop`.
 
 ## What's new
+- **1.16:** new games in your folders appear within seconds instead of on the next scan, and different versions of one game (another store, a console copy, a Special or Deluxe Edition) share one card with their play time added up. You can link or split versions yourself on the game's page.
 - **1.15.5:** ROM folders that are shortcuts to another drive (a game's own folder linked from elsewhere) are scanned, PS2 `.cue`/`.bin` games appear once (as the `.cue`), an old `.bin` entry no longer lingers next to its `.cue`, and an update can't be installed twice at once.
 - **1.15.4:** games on a drive that mounts after login no longer vanish from the library (and come back as "new") when Gameshelf starts first. A renamed ROM or game folder no longer leaves a "not installed" copy behind. Games with your own launch options, fixes, notes or ratings are never dropped by a rescan, and Flatpak emulators can reach games that are shortcuts to another drive.
 - **1.15.2–1.15.3:** Steam-style launch options with `%command%` (a `gamescope` in them is skipped in Steam Game Mode, which already runs one), and emptying a game's custom command now puts its normal launch back.
@@ -107,7 +110,7 @@ Every release is listed on the [Releases page](https://github.com/mechplaysgames
 Gameshelf is built with AI: most of the code is written by Claude, an AI model made by Anthropic. I decide what it should do, use it every day on my own Bazzite PC, and report every bug I hit until it's fixed.
 
 To keep that honest and maintainable:
-- **Tests:** over 160 automated tests run on a throwaway fake home folder. They cover library scanning, launching, Steam shortcuts, cleanup safety, upgrades between versions, updates and backups. GitHub runs them on every change, and a release is only published if they all pass.
+- **Tests:** over 180 automated tests run on a throwaway fake home folder. They cover library scanning, launching, Steam shortcuts, cleanup safety, upgrades between versions, updates, backups, version matching and the folder watcher. GitHub runs them on every change, and a release is only published if they all pass.
 - **Safe updates:** after installing an update, Gameshelf checks that the new version starts. If it doesn't, the previous version is put back automatically.
 - **Open code:** all of it is here, split into small modules (see [RELEASING.md](RELEASING.md) for the map). Read it, run it, fork it.
 

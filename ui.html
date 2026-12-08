@@ -1227,7 +1227,7 @@ function sorted(list) {
       : s === "added"
         ? (a, b) => (b.added_at || 0) - (a.added_at || 0)
         : s === "playtime"
-          ? (a, b) => (b.playtime || 0) - (a.playtime || 0) || a.title.localeCompare(b.title)
+          ? (a, b) => (b.group_playtime || b.playtime || 0) - (a.group_playtime || a.playtime || 0) || a.title.localeCompare(b.title)
           : s === "year"
             ? (a, b) => (b.year || 0) - (a.year || 0) || a.title.localeCompare(b.title)
             : s === "rating"
@@ -1523,7 +1523,7 @@ async function openGame(id) {
    </div></div></div>
    <div class="dbody"><div>${detailExtras(g)}<div class="sec"><h5>Notes</h5><textarea class="in" id="notes" style="min-height:70px" placeholder="Where you left off, codes, tips…" onblur="saveNotes()">${esc(g.notes || "")}</textarea></div><div id="news"></div>${g.description ? `<p>${esc(g.description)}</p>` : `<p style="color:var(--mute)">${g.meta === "pending" ? "Looking up info for this game…" : "No description yet. Use ✎ Edit to add one, or ↻ Refresh info to search again."}</p>`}</div>
    <div class="facts">${[
-     ["Played", fmtTime(g.playtime)],
+     ["Played", (g.versions || []).length > 1 && g.group_playtime > (g.playtime || 0) ? `${fmtTime(g.group_playtime)} (all versions)` : fmtTime(g.playtime)],
      ["Last played", ago(g.last_played)],
      ["Developer", g.developer],
      ["Publisher", g.publisher],
@@ -1599,11 +1599,39 @@ function pollCur(n = 0) {
   }, 2500);
 }
 
+const verOption = (x) => `${x.title} — ${x.platform && x.platform !== "PC" ? x.platform : x.store}`;
+async function linkVersion(label) {
+  const x = S.games.find((y) => verOption(y) === label);
+  if (!x || !S.cur) return;
+  try {
+    await api("/api/game/link", { id: S.cur.id, other: x.id });
+    toast(`Linked: ${x.title} is now a version of ${S.cur.title}`);
+    await load();
+    openGame(S.cur.id);
+  } catch (e) {
+    toast(e.message, true);
+  }
+}
+async function unlinkVersion(id) {
+  try {
+    await api("/api/game/unlink", { id });
+    toast("Shown as a separate game now");
+    await load();
+    openGame(S.cur.id);
+  } catch (e) {
+    toast(e.message, true);
+  }
+}
 function detailExtras(g) {
-  const vers =
-    (g.versions || []).length > 1
-      ? `<div class="sec"><h5>Versions</h5>${g.versions.map((v) => `<div class="ver"><span>${esc(v.label)}${v.id === g.id ? ' <small style="color:var(--mute)">· showing</small>' : ""}</span><span class="row">${v.id !== g.id ? `<button class="btn sm" onclick="openGame(${jsq(v.id)})">Details</button>` : ""}${v.installed ? `<button class="btn sm primary" onclick="play(${jsq(v.id)})">▶ Play</button>` : ""}</span></div>`).join("")}</div>`
-      : "";
+  const vs = g.versions || [];
+  const others = vs.filter((v) => v.id !== g.id);
+  const vers = `<div class="sec"><h5>Versions</h5>${
+    vs.length > 1
+      ? vs.map((v) => `<div class="ver"><span>${esc(v.label)}${v.id === g.id ? ' <small style="color:var(--mute)">· showing</small>' : ""}${v.playtime ? ` <small style="color:var(--mute)">· ${fmtTime(v.playtime)}</small>` : ""}</span><span class="row">${v.id !== g.id ? `<button class="btn sm" onclick="openGame(${jsq(v.id)})">Details</button><button class="btn sm ghost" title="Show it as a separate game" onclick="unlinkVersion(${jsq(v.id)})">Not the same game</button>` : ""}${v.installed ? `<button class="btn sm primary" onclick="play(${jsq(v.id)})">▶ Play</button>` : ""}</span></div>`).join("") +
+        `<p class="hint" style="margin:6px 0">Played across all versions: <b>${fmtTime(g.group_playtime || 0)}</b></p>`
+      : '<p class="hint" style="margin:0 0 6px">Only this copy. Own it somewhere else too (another store, a ROM, a PC port)? Link it here.</p>'
+  }<div class="row"><input class="in" style="flex:1;padding:5px 9px" list="verlist" id="verpick" placeholder="+ Link another version of this game…" onchange="linkVersion(this.value)">
+    <datalist id="verlist">${S.games.filter((x) => !x.hidden && x.id !== g.id && !others.some((o) => o.id === x.id)).map((x) => `<option value="${esc(verOption(x))}">`).join("")}</datalist></div></div>`;
   const st = `<div class="sec"><h5>Status & collections</h5><div class="row" style="flex-wrap:wrap"><select class="btn sm" onchange="setMeta({status:this.value})"><option value="">No status</option>${STATUSES.map(([k, l]) => `<option value="${k}" ${g.status === k ? "selected" : ""}>${l}</option>`).join("")}</select>
     <div class="chips">${(g.collections || []).map((c, i) => `<span class="chipx">${esc(c)}<button onclick="dropColl(${i})">✕</button></span>`).join("")}
     <input class="in" style="width:170px;padding:5px 9px" list="colls" placeholder="+ Add to collection" onkeydown="if(event.key==='Enter'&&this.value.trim()){setMeta({collections:[...(S.cur.collections||[]),this.value.trim()]})}"></div></div>

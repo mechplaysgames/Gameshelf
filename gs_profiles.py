@@ -51,8 +51,14 @@ def overlay_profile(db: "DB", items: list[dict]) -> list[dict]:
         return items
     rows = profile_rows(db, p["id"])
     out = []
+    groups: dict[str, int] = {}       # this profile's play time over all versions of a game
+    for it in items:
+        if it.get("group") and "group_playtime" in it:
+            groups[it["group"]] = groups.get(it["group"], 0) + ((rows.get(it["id"]) or {}).get("playtime") or 0)
     for it in items:
         r = rows.get(it["id"]) or {}
+        if "group_playtime" in it:
+            it = {**it, "group_playtime": groups.get(it.get("group"), r.get("playtime") or 0)}
         it = {**it, "favorite": r.get("favorite") or 0, "status": r.get("status") or "", "rating": r.get("rating") or 0,
               "notes": r.get("notes") or "", "collections": json.loads(r.get("collections") or "[]"),
               "playtime": r.get("playtime") or 0, "last_played": r.get("last_played") or 0, "total_playtime": it.get("playtime")}

@@ -216,6 +216,24 @@ class Server(unittest.TestCase):
         out = self.get("/api/game/update", body={"id": g["id"], "launch_command": ""})
         self.assertEqual(out["launch"], before)
 
+    def test_linking_and_splitting_versions(self):
+        from urllib.parse import quote
+        r = self.get("/api/games")
+        games = {g["title"]: g for g in (r["games"] if isinstance(r, dict) else r)}
+        a, b = games["Celeste"], games["Hollow Knight"]          # two different games
+        self.assertNotEqual(a["group"], b["group"])
+        self.get("/api/game/link", body={"id": a["id"], "other": b["id"]})
+        r = self.get("/api/games")
+        games = {g["title"]: g for g in (r["games"] if isinstance(r, dict) else r)}
+        self.assertEqual(games["Celeste"]["group"], games["Hollow Knight"]["group"])
+        self.assertIn("group_playtime", games["Celeste"])
+        detail = self.get("/api/game?id=" + quote(a["id"]))
+        self.assertEqual({v["id"] for v in detail["versions"]}, {a["id"], b["id"]})
+        self.get("/api/game/unlink", body={"id": b["id"]})
+        r = self.get("/api/games")
+        games = {g["title"]: g for g in (r["games"] if isinstance(r, dict) else r)}
+        self.assertNotEqual(games["Celeste"]["group"], games["Hollow Knight"]["group"])
+
 
 if __name__ == "__main__":
     unittest.main()

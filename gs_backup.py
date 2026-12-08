@@ -23,7 +23,7 @@ BACKUP_DIR = DATA_DIR / "backups"
 PENDING = DATA_DIR / "restore_pending.json"
 # your own settings and choices kept in a game's extra info
 PERSONAL_EXTRA = ("rating", "notes", "plan_hours", "fixes", "perf", "proton", "args", "kids_ok", "kids_hidden",
-                  "ps2_widescreen", "dup_ok", "share_hide", "auto_hidden", "features_manual", "gh_repo")
+                  "ps2_widescreen", "dup_ok", "share_hide", "auto_hidden", "features_manual", "gh_repo", "link_group", "version_split")
 LOCKABLE = ("title", "description", "developer", "publisher", "release", "genres", "steam_appid")
 ART = ("cover", "hero", "logo")
 # settings that belong to this machine (paths, emulators...) and aren't restored onto another one

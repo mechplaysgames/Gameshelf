@@ -188,8 +188,11 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
                 allg = db.all()
                 out = []
                 for k, lst in grouped([g for g in allg if not g.get("hidden")]).items():
+                    total = sum(x.get("playtime") or 0 for x in lst)
                     for i, g in enumerate(lst):
                         pg = public(g); pg["group"] = k; pg["primary"] = i == 0; pg["versions"] = len(lst)
+                        if len(lst) > 1:
+                            pg["group_playtime"] = total       # play time of all versions together
                         out.append(pg)
                 out += [{**public(g), "group": "hidden:" + g["id"], "primary": True, "versions": 1} for g in allg if g.get("hidden")]
                 body = json.dumps(overlay_profile(db, out)).encode()
@@ -202,8 +205,12 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
                 pg = public(g, True)
                 grp = next((lst for k, lst in grouped([x for x in db.all() if not x.get("hidden")]).items()
                             if any(x["id"] == g["id"] for x in lst)), [g])
-                pg["versions"] = [{"id": x["id"], "label": version_label(x), "installed": x["installed"], "title": x["title"]}
+                pg["versions"] = [{"id": x["id"], "label": version_label(x), "installed": x["installed"], "title": x["title"],
+                                   "playtime": x.get("playtime") or 0,
+                                   "linked": bool(json.loads(x.get("extra") or "{}").get("link_group"))}
                                   for x in grp]
+                if len(grp) > 1:
+                    pg["group_playtime"] = sum(x.get("playtime") or 0 for x in grp)
                 ov = overlay_profile(db, [pg])
                 if not ov:
                     return self.send(404, {"error": "not found"})
@@ -380,6 +387,29 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
                 upd["locked"] = json.dumps(sorted(locked))
                 db.update(g["id"], **upd)
                 return public(db.get(g["id"]), True)
+            if path == "/api/game/link":
+                # you say these are versions of the same game: link them (and whatever each is already linked to)
+                a, b2 = db.get(b["id"]), db.get(b["other"])
+                if not a or not b2 or a["id"] == b2["id"]:
+                    raise RuntimeError("Pick another game to link")
+                exa, exb = (json.loads(x.get("extra") or "{}") for x in (a, b2))
+                token = exa.get("link_group") or exb.get("link_group") or secrets.token_hex(6)
+                for x, ex in ((a, exa), (b2, exb)):
+                    old = ex.get("link_group")
+                    if old and old != token:     # merging two linked groups: move the other group's members too
+                        for y in db.all():
+                            ey = json.loads(y.get("extra") or "{}")
+                            if ey.get("link_group") == old:
+                                set_extra(db, y["id"], link_group=token)
+                    set_extra(db, x["id"], link_group=token, version_split=None)
+                return public(db.get(a["id"]), True)
+            if path == "/api/game/unlink":
+                # "not the same game": take this one out of its versions group for good
+                g = db.get(b["id"])
+                if not g:
+                    raise RuntimeError("not found")
+                set_extra(db, g["id"], link_group=None, version_split=True)
+                return {"ok": True}
             if path == "/api/game/refresh":
                 g = db.get(b["id"])
                 ex = json.loads(g.get("extra") or "{}"); ex["force_refresh"] = True

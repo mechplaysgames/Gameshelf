@@ -148,7 +148,7 @@ class DB:
 
 # your own settings kept in a game's extra info (launch options, notes, fixes...)
 USER_SET_EXTRA = ("rating", "notes", "plan_hours", "fixes", "perf", "proton", "args", "prefix", "kids_ok", "kids_hidden",
-                  "ps2_widescreen", "dup_ok", "share_hide", "features_manual")
+                  "ps2_widescreen", "dup_ok", "share_hide", "features_manual", "link_group", "version_split")
 
 
 # info background jobs fill in that the library grid doesn't show (only a game's own page does)

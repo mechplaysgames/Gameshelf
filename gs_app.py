@@ -38,6 +38,7 @@ from gs_util import (
 from gs_db import (DB, set_extra)
 from gs_steam import (fill_steam_store_cache, owned_steam_appids, sync_steam)
 from gs_sources import (Library, wait_for_drives)
+from gs_watch import FolderWatcher
 from gs_online import (DB_REF, game_extras, game_news, protondb_eligible, protondb_tier, steam_features)
 from gs_metadata import (heal_missing_art, Metadata)
 from gs_migrate import migrate
@@ -250,6 +251,17 @@ def serve():
                     db.c.commit()
             lib.scan(); meta.wake.set()
     threading.Thread(target=periodic, daemon=True).start()
+
+    def rescan_now():
+        # a game was added to (or removed from) one of your folders: scan as soon as any running scan is done
+        for _ in range(120):
+            if not lib.status.get("scanning"):
+                break
+            time.sleep(1)
+        log("folder watcher: something changed in your game folders - rescanning")
+        lib.scan(); meta.wake.set()
+    if load_config().get("watch_folders", True):
+        FolderWatcher(rescan_now).start()
     srv.serve_forever()
 
 
