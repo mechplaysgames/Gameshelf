@@ -1004,6 +1004,11 @@ body.kids .kidshide {
 .pdb-pending {
   color: var(--mute);
 }
+.chip.beat {
+  background: var(--ok);
+  color: #06210f;
+  backdrop-filter: none;
+}
 .chip.pdb {
   text-transform: uppercase;
   font-size: 9.5px;
@@ -1117,6 +1122,7 @@ const S = {
   q: "",
   sort: localStorage.getItem("gs_sort") || "recent",
   showOff: false,
+  hideBeaten: false,
   showHidden: false,
   settings: null,
   cur: null,
@@ -1172,6 +1178,7 @@ async function load() {
   }
   S.settings = S.settings || (await api("/api/settings"));
   S.showOff = !!S.settings.show_uninstalled;
+  S.hideBeaten = !!S.settings.hide_beaten;
   renderSide();
   renderGrid();
   renderCouchNav();
@@ -1210,6 +1217,7 @@ function inView(g) {
       .includes(v.val);
   if (v.kind === "decade") return g.year && Math.floor(g.year / 10) * 10 === v.val;
   if (v.kind === "status") return g.status === v.val;
+  if (S.hideBeaten && g.status === "beaten" && !(S._qp && S._qp.filters.some((f) => f.label === "Beaten"))) return false; // searching "beaten" still finds them
   if (v.kind === "coll") return (g.collections || []).includes(v.val);
   if (!g.installed && !S.showOff && v.kind !== "uninstalled") return false;
   if (v.kind === "fav") return !!g.favorite;
@@ -1255,7 +1263,8 @@ function visible() {
 
 /* ---------- sidebar ---------- */
 function renderSide() {
-  const live = S.games.filter((g) => !g.hidden && (g.installed || S.showOff));
+  const shown = S.games.filter((g) => !g.hidden && (g.installed || S.showOff));
+  const live = S.hideBeaten ? shown.filter((g) => g.status !== "beaten") : shown;
   const cnt = (f) => live.filter(f).length,
     by = (k) => {
       const m = {};
@@ -1282,7 +1291,7 @@ function renderSide() {
     "Recently played",
     cnt((g) => g.primary && g.last_played),
   )}${STATUSES.map(([k, l]) => {
-    const c = cnt((g) => g.primary && g.status === k);
+    const c = shown.filter((g) => g.primary && g.status === k).length;
     return c ? nav("status", k, l, c) : "";
   }).join("")}
    <h4>Insights</h4>${nav("page", "stats", "📊 Play stats", "")}${nav("page", "storage", "💾 Storage", "")}${nav("page", "wish", "🛒 Wishlist", S.wishN || "")}${nav("page", "recomps", "🧩 Recomp finder", "")}${nav("page", "dups", "🧬 Duplicates", "")}${nav("page", "plan", "📋 Backlog planner", "")}${nav("page", "health", "🩺 Health check", "")}${nav("page", "shots", "📷 Screenshots", "")}<div class="nav" onclick="openShare()"><span>🔗 Share my collection</span><small></small></div>
@@ -1349,8 +1358,9 @@ function renderSide() {
    <h4>Platforms</h4>${by("platform")
      .map(([k, n]) => nav("platform", k, k, n))
      .join("")}
-   <h4>More</h4>${off ? nav("uninstalled", undefined, "Not installed", off) : ""}${hid ? nav("hidden", undefined, "Hidden", hid) : ""}
-   <label class="toggle"><input type="checkbox" ${S.showOff ? "checked" : ""} onchange="toggleOff(this.checked)"> Show games that aren't installed</label>`;
+   <h4>Filters</h4>${off ? nav("uninstalled", undefined, "Not installed", off) : ""}${hid ? nav("hidden", undefined, "Hidden", hid) : ""}
+   <label class="toggle"><input type="checkbox" ${S.showOff ? "checked" : ""} onchange="toggleOff(this.checked)"> Show games that aren't installed</label>
+   <label class="toggle"><input type="checkbox" ${S.hideBeaten ? "checked" : ""} onchange="toggleBeaten(this.checked)"> Hide beaten games</label>`;
   foldSide();
 }
 /* sidebar sections you can fold: the open/closed choice is remembered; the one holding the page you're on opens */
@@ -1414,6 +1424,13 @@ function setView(v) {
   renderGrid();
   $("#main").scrollTop = 0;
 }
+function toggleBeaten(on) {
+  S.hideBeaten = on;
+  S.settings.hide_beaten = on;
+  api("/api/settings", { hide_beaten: on });
+  renderSide();
+  renderGrid();
+}
 async function toggleOff(on) {
   S.showOff = on;
   S.settings.show_uninstalled = on;
@@ -1452,7 +1469,7 @@ function phEl(t) {
 }
 function cardHtml(g) {
   return `<div class="card ${g.installed ? "" : "off"}" tabindex="0" data-id="${esc(g.id)}" onclick="openGame(this.dataset.id)" onkeydown="cardKey(event,this)">
-   <div class="poster">${poster(g)}<div class="badges"><span class="chip">${esc(g.store)}</span><span style="display:flex;gap:4px">${g.protondb && PDB[g.protondb] && g.protondb !== "pending" ? `<span class="chip pdb pdb-${g.protondb}" title="ProtonDB: ${PDB[g.protondb]}">${PDB[g.protondb]}</span>` : ""}${g.favorite ? '<span class="chip star">★</span>' : ""}${achDone(g) ? '<span class="chip" title="Every achievement unlocked">🏆</span>' : ""}</span></div>
+   <div class="poster">${poster(g)}<div class="badges"><span class="chip">${esc(g.store)}</span><span style="display:flex;gap:4px">${g.protondb && PDB[g.protondb] && g.protondb !== "pending" ? `<span class="chip pdb pdb-${g.protondb}" title="ProtonDB: ${PDB[g.protondb]}">${PDB[g.protondb]}</span>` : ""}${g.status === "beaten" ? '<span class="chip beat" title="Beaten">✔</span>' : ""}${g.favorite ? '<span class="chip star">★</span>' : ""}${achDone(g) ? '<span class="chip" title="Every achievement unlocked">🏆</span>' : ""}</span></div>
    ${g.versions > 1 && g.primary ? `<span class="vbadge">${g.versions} versions</span>` : ""}${g.update_available ? '<span class="ubadge">UPDATE</span>' : ""}
    ${g.installed ? `<button class="play-mini" title="Play" onclick="event.stopPropagation();play(${jsq(g.id)})">▶</button>` : ""}</div>
    <div class="cname">${esc(g.title)}</div><div class="csub">${g.installed ? (g.last_played ? ago(g.last_played) : esc(g.platform)) : "Not installed"}</div></div>`;

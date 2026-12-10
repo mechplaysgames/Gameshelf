@@ -461,7 +461,7 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
                 return {"path": pick_path(b.get("kind", "file"), b.get("start", ""))}
             if path == "/api/settings":
                 update_config(**{k: b[k] for k in ("sources", "folders", "emulators", "steamgriddb_key", "proton", "wineprefix",
-                                                   "show_uninstalled", "auto_update", "perf_defaults", "backup_before_launch",
+                                                   "show_uninstalled", "hide_beaten", "auto_update", "perf_defaults", "backup_before_launch",
                                                    "steam_sync", "autostart", "drop", "auto_hide_nongames", "recap", "battery_saver") if k in b})
                 if b.get("auto_hide_nongames"):
                     threading.Thread(target=hide_non_games, args=(db,), daemon=True).start()

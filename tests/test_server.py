@@ -94,6 +94,14 @@ class Server(unittest.TestCase):
         self.get("/api/settings", body={**s, "battery_saver": False})
         self.assertIs(self.get("/api/settings").get("battery_saver"), False)
 
+    def test_hide_beaten_setting_is_saved(self):
+        self.assertIs(self.get("/api/settings").get("hide_beaten"), False)   # off until you turn it on
+        self.get("/api/settings", body={"hide_beaten": True})
+        self.assertIs(self.get("/api/settings").get("hide_beaten"), True)
+        self.get("/api/settings", body={"hide_beaten": False})
+        self.assertIn('class="chip beat"', self.page)                       # the ✔ on beaten games' covers
+        self.assertIn("Hide beaten games", self.page)
+
     def test_search_and_planner(self):
         self.assertIsInstance(self.get("/api/suggest", body={"hours": 2}), (dict, list))
         self.assertIsInstance(self.get("/api/recap", body={}), (dict, list))

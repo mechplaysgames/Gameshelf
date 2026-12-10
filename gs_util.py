@@ -424,7 +424,7 @@ def load_config() -> dict:
     defaults = {"sources": {"steam": True, "heroic": True, "lutris": True, "folders": True},
                 "folders": None, "emulators": None, "steamgriddb_key": "",
                 "proton": "GE-Proton", "wineprefix": str(HOME / "Games/umu/umu-default"),
-                "show_uninstalled": False, "auto_update": True, "update_repo": UPDATE_REPO,
+                "show_uninstalled": False, "hide_beaten": False, "auto_update": True, "update_repo": UPDATE_REPO,
                 "perf_defaults": {"mangohud": False, "gamemode": True}, "backup_before_launch": True,
                 "steam_sync": {"enabled": False, "sources": ["folder", "rom", "manual", "heroic", "lutris"], "add_gameshelf": True},
                 "autostart": True}

@@ -44,7 +44,7 @@ Click **＋ Add game** to add anything else: an `.exe`, an AppImage, a ROM, or a
 - **Performance options for each game:** MangoHud, GameMode, Gamescope with FSR upscaling, HDR and an FPS limit, all in ✎ Edit → Launch.
 - **Recomp updates:** for games that come from GitHub projects, Gameshelf shows **UPDATE** when a new release is out and installs it in one click. It backs up the old version first.
 - **Save backups:** Gameshelf backs up a game's saves before every launch using [Ludusavi](https://github.com/mtkennerly/ludusavi), which you can install in one click from ⚙ Settings → Saves. Backups go to `~/Games/Save Backups`.
-- **Organizing:** mark games as Playing, Backlog, Beaten or Dropped, add them to your own collections, and press 🎲 when you can't decide what to play.
+- **Organizing:** mark games as Playing, Backlog, Beaten or Dropped, add them to your own collections, and press 🎲 when you can't decide what to play. Beaten games get a green ✔ on their cover, and **Filters → Hide beaten games** in the sidebar takes them out of your library views (they stay on the ✔ Beaten shelf, and searching `beaten` still finds them).
 - **Playtime:** tracked for every game, including ones you start from Steam, Heroic or Lutris directly.
 - **Achievements:** each game's page shows its Steam achievements (read from Steam on your PC, no account needed) or, for emulated games, your RetroAchievements (add your username and key in ⚙ Settings → Sources). 🏆 marks games you've 100%ed, and the **Almost 100%** shelf shows games you're close on.
 - **Screenshots:** every game's page shows its screenshots: Steam's (including Game Mode), your emulators', and any you took with Print Screen or Spectacle while playing it. 📷 Screenshots shows them all. Any screenshot can become the game page's background.
@@ -95,6 +95,7 @@ These come from Steam's store, libretro's box-art collection (for ROMs) and Wiki
 - **Uninstall:** delete `~/.local/share/gameshelf` (your library, covers and backups: keep a backup file if you might come back), `~/.config/gameshelf`, `~/.cache/gameshelf`, `~/.local/bin/gameshelf` and `~/.local/share/applications/gameshelf.desktop`.
 
 ## What's new
+- **1.16.1:** a green ✔ on the covers of games you've beaten, and a **Hide beaten games** switch in the sidebar's Filters section (formerly More).
 - **1.16:** new games in your folders appear within seconds instead of on the next scan, and different versions of one game (another store, a console copy, a Special or Deluxe Edition) share one card with their play time added up. You can link or split versions yourself on the game's page.
 - **1.15.5:** ROM folders that are shortcuts to another drive (a game's own folder linked from elsewhere) are scanned, PS2 `.cue`/`.bin` games appear once (as the `.cue`), an old `.bin` entry no longer lingers next to its `.cue`, and an update can't be installed twice at once.
 - **1.15.4:** games on a drive that mounts after login no longer vanish from the library (and come back as "new") when Gameshelf starts first. A renamed ROM or game folder no longer leaves a "not installed" copy behind. Games with your own launch options, fixes, notes or ratings are never dropped by a rescan, and Flatpak emulators can reach games that are shortcuts to another drive.
