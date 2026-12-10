@@ -242,7 +242,9 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
                 note = _jload(DATA_DIR / "update.json", None)
                 return self.send(200, {**lib.status, "meta_pending": pend, "meta_current": meta.current, "version": VERSION,
                                        "update": {**updater.state, "just_updated": note}, "events": launcher.events[-5:],
-                                       "running": [{"id": i, "title": (db.get(i) or {}).get("title", "")} for i in running_games(launcher)],
+                                       "running": [{"id": i, "title": (db.get(i) or {}).get("title", ""),
+                                                    "can_quit": i in launcher.running and launcher.running[i].poll() is None}
+                                                   for i in running_games(launcher)],
                                        "rev": db.rev()})       # goes up whenever anything in the library changes
             if u.path == "/api/storage":
                 return self.send(200, sizes.report())
@@ -325,6 +327,8 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
                 if active_profile().get("kids") and is_mature(db.get(b["id"]) or {"extra": "{}"}):
                     raise RuntimeError("That game isn't available in this profile")
                 return {"result": launcher.launch(b["id"])}
+            if path == "/api/game/stop":
+                return {"result": launcher.stop(b["id"])}
             if path == "/api/rescan":
                 threading.Thread(target=lambda: (lib.scan(), meta.wake.set()), daemon=True).start()
                 return {"ok": True}

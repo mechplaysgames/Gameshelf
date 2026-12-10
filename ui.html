@@ -119,6 +119,11 @@ button {
   border-color: #3a4257;
   background: #1c2130;
 }
+.btn.danger {
+  background: #7a2230;
+  border-color: #c0394d;
+  color: #fff;
+}
 .btn.primary {
   background: var(--accent);
   border-color: var(--accent);
@@ -1112,7 +1117,7 @@ body.kids .kidshide {
 <section class="detail" id="detail"></section>
 <div class="modal" id="modal"><div class="sheet" id="sheet"></div></div>
 <div class="toast" id="toast"></div>
-<div id="runbar" style="display:none;position:fixed;left:50%;transform:translateX(-50%);top:64px;z-index:30;background:#1d2330;border:1px solid var(--accent);border-radius:30px;padding:8px 10px 8px 16px;gap:10px;align-items:center;box-shadow:0 10px 30px #000a"><span></span><button class="btn sm" onclick="S.padOverride=runKey();this.parentNode.style.display='none'">Use controller anyway</button></div>
+<div id="runbar" style="display:none;position:fixed;left:50%;transform:translateX(-50%);top:64px;z-index:30;background:#1d2330;border:1px solid var(--accent);border-radius:30px;padding:8px 10px 8px 16px;gap:10px;align-items:center;box-shadow:0 10px 30px #000a"><span></span><button class="btn sm" id="runquit" style="display:none" onclick="forceQuit(this.dataset.id,this)">⏹ Force quit</button><button class="btn sm" onclick="S.padOverride=runKey();this.parentNode.style.display='none'">Use controller anyway</button></div>
 
 <script>
 const TOKEN = "__TOKEN__";
@@ -1529,7 +1534,7 @@ async function openGame(id) {
         : ""
     }${g.release ? `<span class="pill">${esc(g.release)}</span>` : ""}</div>
     <div class="row" style="margin:-6px 0 14px">${stars(g)}</div>
-    <div class="actions">${g.installed ? `<button class="btn primary play" onclick="play(${jsq(g.id)})">▶ Play</button>` : g.source === "heroic" ? `<button class="btn primary play" onclick="heroicInstall(${jsq(g.id)})">⬇ Install with Heroic</button>` : `<button class="btn primary play" onclick="play(${jsq(g.id)})">Install in ${esc(g.store === "Steam" ? "Steam" : "Heroic")}</button>`}
+    <div class="actions">${g.installed ? `<button class="btn primary play" onclick="play(${jsq(g.id)})">▶ Play</button><button class="btn" id="detailquit" style="display:${(S.running || []).some((r) => r.id === g.id && r.can_quit) ? "" : "none"}" title="Close the game if it froze or won't quit" onclick="forceQuit(${jsq(g.id)},this)">⏹ Force quit</button>` : g.source === "heroic" ? `<button class="btn primary play" onclick="heroicInstall(${jsq(g.id)})">⬇ Install with Heroic</button>` : `<button class="btn primary play" onclick="play(${jsq(g.id)})">Install in ${esc(g.store === "Steam" ? "Steam" : "Heroic")}</button>`}
      <button class="btn" onclick="flag('favorite',${g.favorite ? 0 : 1})">${g.favorite ? "★ Favorited" : "☆ Favorite"}</button>
      <button class="btn" onclick="openEdit()">✎ Edit</button>
      <button class="btn" onclick="openCovers()">🖼 Change cover</button>
@@ -1588,6 +1593,26 @@ async function play(id) {
     S.running = [];
     toast(e.message + (/emulator/i.test(e.message) ? " (see ⚙ Settings → Emulators)" : ""), 1);
   }
+}
+async function forceQuit(id, btn) {
+  if (!id) return;
+  if (btn && !btn.dataset.armed) {          // first press: ask; second press within 4 s: do it
+    btn.dataset.armed = "1";
+    const was = btn.textContent;
+    btn.textContent = "Press again to force quit";
+    btn.classList.add("danger");
+    setTimeout(() => { if (btn.dataset.armed === "1") { delete btn.dataset.armed; btn.textContent = was; btn.classList.remove("danger"); } }, 4000);
+    return;
+  }
+  if (btn) { btn.dataset.armed = "2"; btn.disabled = true; btn.textContent = "Closing…"; }
+  try {
+    const r = await api("/api/game/stop", { id });
+    toast(r.result === "stopped" ? "Game closed" : r.result === "not running" ? "It already closed" : "Couldn't close it completely", r.result === "still running");
+  } catch (e) {
+    toast(e.message, 1);
+  }
+  if (btn) { delete btn.dataset.armed; btn.disabled = false; btn.textContent = "⏹ Force quit"; btn.classList.remove("danger"); }
+  poll();
 }
 async function flag(k, v) {
   await api("/api/game/flag", { id: S.cur.id, [k]: v });
@@ -3703,7 +3728,14 @@ async function poll() {
       rb.querySelector("span").textContent = S.running.length
         ? `Playing ${S.running.map((r) => r.title).join(", ")} — controller paused in Gameshelf until you quit`
         : "";
+      const q = $("#runquit"), mine = S.running.filter((r) => r.can_quit);
+      if (q && !q.dataset.armed) {
+        q.style.display = mine.length === 1 ? "" : "none";
+        q.dataset.id = mine.length === 1 ? mine[0].id : "";
+      }
     }
+    const dq = $("#detailquit");
+    if (dq && !dq.dataset.armed) dq.style.display = S.cur && S.running.some((r) => r.id === S.cur.id && r.can_quit) ? "" : "none";
     if (S.version && s.version !== S.version) {
       location.reload();
       return;

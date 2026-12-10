@@ -224,6 +224,12 @@ class Server(unittest.TestCase):
         out = self.get("/api/game/update", body={"id": g["id"], "launch_command": ""})
         self.assertEqual(out["launch"], before)
 
+    def test_force_quit(self):
+        self.assertEqual(self.get("/api/game/stop", body={"id": "folder:/nowhere"})["result"], "not running")
+        self.assertIn("forceQuit", self.page)
+        for r in self.get("/api/status")["running"]:
+            self.assertIn("can_quit", r)
+
     def test_linking_and_splitting_versions(self):
         from urllib.parse import quote
         r = self.get("/api/games")

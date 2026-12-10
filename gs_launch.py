@@ -6,7 +6,9 @@ import json
 import os
 import re
 import shlex
+import secrets
 import shutil
+import signal
 import subprocess
 import sys
 import threading
@@ -68,6 +70,7 @@ class Launcher:
     def __init__(self, db: DB):
         self.db = db
         self.running: dict[str, subprocess.Popen] = {}
+        self.tags: dict[str, str] = {}      # game id -> marker put in the game's environment (see stop)
         self.events: list[dict] = []
 
     def note(self, msg: str):
@@ -226,7 +229,12 @@ class Launcher:
                 logf.write(f"# {k}={env[k]}\n")
         logf.flush()
         shutil.copy2(logpath, DATA_DIR / "last-launch.log") if logpath.exists() else None
+        tag = secrets.token_hex(6)
+        env["GAMESHELF_LAUNCH"] = tag       # every process the game starts inherits this, so Force quit can find them all
         p = subprocess.Popen(cmd, env=env, cwd=cwd, stdout=logf, stderr=subprocess.STDOUT, start_new_session=True)
+        if not hasattr(self, "tags"):
+            self.tags = {}
+        self.tags[gid] = tag
         self.last_proc = p
         self.last_launch, self.last_launch_id = time.time(), gid
         start = int(time.time())
@@ -256,6 +264,68 @@ class Launcher:
                 self.running.pop(gid, None)
             threading.Thread(target=wait, daemon=True).start()
         return "launched"
+
+
+    # ------------------------------------------------------------------ #
+    # Force quit
+    # ------------------------------------------------------------------ #
+    def game_pids(self, gid: str, p: subprocess.Popen | None = None, tag: str | None = None) -> set[int]:
+        """Every process that belongs to a game Gameshelf launched: the command itself, everything it started
+        (Proton/Wine helpers, emulator windows) and anything that detached but still carries the game's marker
+        (wineserver, flatpak sandboxes)."""
+        p = p or self.running.get(gid)
+        tag = tag or (getattr(self, "tags", {}) or {}).get(gid)
+        if not p:
+            return set()
+        me, parent, out = os.getpid(), {}, set()
+        for d in os.listdir("/proc"):
+            if not d.isdigit() or int(d) == me:
+                continue
+            pid = int(d)
+            try:
+                stat = Path(f"/proc/{pid}/stat").read_text()
+                fields = stat[stat.rindex(")") + 2:].split()
+                if fields[0] == "Z":            # already dead, just waiting to be collected
+                    continue
+                parent[pid], pgid = int(fields[1]), int(fields[2])
+            except (OSError, ValueError, IndexError):
+                continue
+            if pid == p.pid or pgid == p.pid:
+                out.add(pid)
+            elif tag:
+                try:
+                    if f"GAMESHELF_LAUNCH={tag}".encode() in Path(f"/proc/{pid}/environ").read_bytes().split(b"\0"):
+                        out.add(pid)
+                except OSError:
+                    pass
+        grew = True
+        while grew:                             # children of anything already found
+            new = {pid for pid, pp in parent.items() if pp in out and pid not in out}
+            out |= new
+            grew = bool(new)
+        return out
+
+    def stop(self, gid: str, grace: float = 5.0) -> str:
+        """Force quit a game Gameshelf launched: ask nicely (SIGTERM), then insist (SIGKILL)."""
+        p = self.running.get(gid)
+        if not p or p.poll() is not None:
+            return "not running"
+        tag = (getattr(self, "tags", {}) or {}).get(gid)
+        left = lambda: self.game_pids(gid, p, tag)     # noqa: E731
+        for sig in (signal.SIGTERM, signal.SIGKILL):
+            for pid in left():
+                try:
+                    os.kill(pid, sig)
+                except OSError:
+                    pass
+            end = time.time() + grace
+            while time.time() < end and (p.poll() is None or left()):
+                time.sleep(0.2)
+            if p.poll() is not None and not left():
+                break
+        g = self.db.get(gid) or {}
+        self.note(f"Force quit {g.get('title') or gid}.")
+        return "stopped" if p.poll() is not None else "still running"
 
 
 # =========================================================================== #
