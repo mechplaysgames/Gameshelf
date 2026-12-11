@@ -1,0 +1,78 @@
+"""Gameshelf's own app window: downloading it, opening it, and falling back to the browser window if it can't start."""
+import io
+import json
+import os
+import unittest
+from unittest import mock
+
+import _env
+import gs_app
+import gs_launch
+from gs_util import DATA_DIR, update_config
+
+APP = DATA_DIR / "desktop/Gameshelf.AppImage"
+
+
+class Download(unittest.TestCase):
+    def setUp(self):
+        for f in ("Gameshelf.AppImage", "installed.json", "failed"):
+            (DATA_DIR / "desktop" / f).unlink(missing_ok=True)
+        update_config(desktop_app=True)
+        self.u = gs_launch.Updater.__new__(gs_launch.Updater)
+        self.rel = {"assets": [{"name": "Gameshelf-Desktop-x86_64.AppImage", "size": 9, "updated_at": "2026-12-10T20:00:00Z",
+                                "browser_download_url": "https://example.invalid/app"}]}
+
+    def fetch(self, body=b"#!appimg\n"):
+        return mock.patch("urllib.request.urlopen", side_effect=lambda *a, **k: io.BytesIO(body))
+
+    def test_downloads_once_and_again_only_when_it_changes(self):
+        with mock.patch.object(gs_launch, "github", return_value=self.rel), self.fetch() as op:
+            self.u.desktop_update("x/y")
+            self.u.desktop_update("x/y")
+            self.assertEqual(op.call_count, 1)
+            self.assertTrue(os.access(APP, os.X_OK))
+            self.rel["assets"][0]["updated_at"] = "2026-12-11T09:00:00Z"
+            self.u.desktop_update("x/y")
+            self.assertEqual(op.call_count, 2)
+
+    def test_an_incomplete_download_is_not_installed(self):
+        with mock.patch.object(gs_launch, "github", return_value=self.rel), self.fetch(b"#!a"):
+            with self.assertRaises(RuntimeError):
+                self.u.desktop_update("x/y")
+        self.assertFalse(APP.exists())
+
+    def test_switched_off(self):
+        update_config(desktop_app=False)
+        with mock.patch.object(gs_launch, "github", return_value=self.rel), self.fetch() as op:
+            self.u.desktop_update("x/y")
+        self.assertEqual(op.call_count, 0)
+
+
+class Opening(unittest.TestCase):
+    def setUp(self):
+        update_config(desktop_app=True)
+        (DATA_DIR / "desktop/failed").unlink(missing_ok=True)
+
+    def test_uses_the_app_window_when_it_is_there(self):
+        APP.unlink(missing_ok=True)
+        self.assertIsNone(gs_app.desktop_app_command("http://127.0.0.1:1/"))
+        _env.write(APP, "#!/bin/sh\nexit 0\n", 0o755)
+        self.assertEqual(gs_app.desktop_app_command("http://127.0.0.1:1/", couch=True), [str(APP), "--url=http://127.0.0.1:1/", "--couch"])
+
+    def test_falls_back_to_the_browser_window_if_the_app_cant_start(self):
+        _env.write(APP, "#!/bin/sh\necho 'fuse: failed to exec fusermount' >&2\nexit 127\n", 0o755)
+        with mock.patch.object(gs_app, "window_command", return_value=["true"]) as wc:
+            gs_app.open_window()
+        wc.assert_called_once()
+        self.assertIn("fusermount", (DATA_DIR / "desktop/failed").read_text())
+        self.assertIsNone(gs_app.desktop_app_command("http://127.0.0.1:1/"))     # not tried again
+
+    def test_handing_over_to_an_open_window_is_fine(self):
+        _env.write(APP, "#!/bin/sh\nexit 0\n", 0o755)
+        with mock.patch.object(gs_app, "window_command", return_value=["true"]) as wc:
+            gs_app.open_window()
+        wc.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()

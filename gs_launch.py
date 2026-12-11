@@ -393,12 +393,50 @@ class Updater(threading.Thread):
             self.state["latest"] = tag.lstrip("v")
             if vtuple(tag) > vtuple(VERSION) and install:
                 self.install(tag, url)
+            elif install:
+                self.desktop_update(repo)
         except Exception as e:  # noqa: BLE001
             self.state["error"] = str(e)
             report("update check failed:", e)
         finally:
             self.state["busy"] = False
         return self.state
+
+    def desktop_update(self, repo: str):
+        """Download or update Gameshelf's own app window (an AppImage on the 'desktop-app' release) when it changes."""
+        cfg = load_config()
+        if cfg.get("desktop_app") is False or edition() == "deck" or not sys.platform.startswith("linux"):
+            return
+        try:
+            rel = github(f"repos/{repo}/releases/tags/desktop-app")
+        except Exception:  # noqa: BLE001 - not published yet
+            return
+        asset = next((a for a in rel.get("assets", []) if a["name"].endswith(".AppImage")), None)
+        if not asset:
+            return
+        d = DATA_DIR / "desktop"
+        d.mkdir(parents=True, exist_ok=True)
+        stamp = d / "installed.json"
+        try:
+            have = json.loads(stamp.read_text())
+        except (OSError, ValueError):
+            have = {}
+        dest = d / "Gameshelf.AppImage"
+        if have.get("updated_at") == asset.get("updated_at") and dest.exists():
+            return
+        log("downloading Gameshelf's app window")
+        tmp = d / "Gameshelf.AppImage.part"
+        req = urllib.request.Request(asset["browser_download_url"], headers={"User-Agent": "Gameshelf"})
+        with urllib.request.urlopen(req, timeout=60) as r, open(tmp, "wb") as f:
+            shutil.copyfileobj(r, f, 1 << 20)
+        if asset.get("size") and tmp.stat().st_size != asset["size"]:
+            tmp.unlink(missing_ok=True)
+            raise RuntimeError("the app window download was incomplete")
+        tmp.chmod(0o755)
+        os.replace(tmp, dest)                   # a window that's open keeps running from the old copy
+        (d / "failed").unlink(missing_ok=True)
+        stamp.write_text(json.dumps({"updated_at": asset.get("updated_at"), "size": asset.get("size")}))
+        log("Gameshelf's app window is ready - it opens next time you open Gameshelf")
 
     def install(self, tag: str, url: str):
         if not self.install_lock.acquire(blocking=False):

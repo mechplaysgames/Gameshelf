@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -336,10 +337,35 @@ def window_command(url: str, couch: bool = False) -> list[str]:
     return ["xdg-open", url]
 
 
+DESKTOP_APP = DATA_DIR / "desktop/Gameshelf.AppImage"
+
+
+def desktop_app_command(url: str, couch: bool = False) -> list[str] | None:
+    """Gameshelf's own app window (downloaded by the updater), unless it's switched off or it failed to start before."""
+    cfg = load_config()
+    if cfg.get("desktop_app") is False or not DESKTOP_APP.exists() or not os.access(DESKTOP_APP, os.X_OK):
+        return None
+    if (DATA_DIR / "desktop/failed").exists():
+        return None
+    return [str(DESKTOP_APP), f"--url={url}"] + (["--couch"] if couch else [])
+
+
 def open_window(couch=False):
     couch = couch or in_game_mode()
     q = [x for x in (("couch=1" if couch else ""), ("deck=1" if edition() == "deck" or on_deck_hardware() else "")) if x]
     url = f"http://127.0.0.1:{PORT}/" + ("?" + "&".join(q) if q else "")
+    app = desktop_app_command(url, couch)
+    if app:
+        p = subprocess.Popen(app, start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        try:
+            rc = p.wait(timeout=4)          # still running after 4 s: the window is up
+        except subprocess.TimeoutExpired:
+            return p
+        if rc == 0:                         # it handed over to the window that was already open
+            return p
+        err = (p.stderr.read() or b"").decode(errors="replace")[-400:] if p.stderr else ""
+        log(f"Gameshelf's app window didn't start (exit {rc}): {err.strip()} - using the browser window instead")
+        (DATA_DIR / "desktop/failed").write_text(err)
     cmd = window_command(url, couch)
     if cmd[0] == "xdg-open":
         log("no Chromium-family browser or Firefox found - opening Gameshelf in the default browser")

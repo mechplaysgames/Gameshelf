@@ -8,6 +8,7 @@ const os = require('os');
 const { spawn } = require('child_process');
 
 app.setName('Gameshelf');
+app.commandLine.appendSwitch('class', 'Gameshelf');   // X11 window class = the menu entry's StartupWMClass
 if (app.setDesktopName) app.setDesktopName('gameshelf.desktop');   // match the window to Gameshelf's menu entry and icon
 
 const argOf = (argv, n) => { const a = argv.find((x) => x.startsWith(`--${n}=`)); return a ? a.slice(n.length + 3) : ''; };
