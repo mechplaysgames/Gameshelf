@@ -356,6 +356,7 @@ class Updater(threading.Thread):
         self.state = {"checked": 0, "latest": None, "error": None, "busy": False}
         self.wake = threading.Event()
         self.install_lock = threading.Lock()     # two checks at once (window opened + timer) must not both install
+        self.desktop_lock = threading.Lock()     # ...or both download the app window
 
     def latest(self, repo: str) -> tuple[str, str] | None:
         """(version, zip url) of the newest release or version tag."""
@@ -404,6 +405,17 @@ class Updater(threading.Thread):
 
     def desktop_update(self, repo: str):
         """Download or update Gameshelf's own app window (an AppImage on the 'desktop-app' release) when it changes."""
+        lock = getattr(self, "desktop_lock", None)
+        if lock is None:
+            lock = self.desktop_lock = threading.Lock()
+        if not lock.acquire(blocking=False):
+            return          # already downloading
+        try:
+            self._desktop_update(repo)
+        finally:
+            lock.release()
+
+    def _desktop_update(self, repo: str):
         cfg = load_config()
         if cfg.get("desktop_app") is False or edition() == "deck" or not sys.platform.startswith("linux"):
             return
@@ -432,6 +444,16 @@ class Updater(threading.Thread):
         if asset.get("size") and tmp.stat().st_size != asset["size"]:
             tmp.unlink(missing_ok=True)
             raise RuntimeError("the app window download was incomplete")
+        want = (asset.get("digest") or "").partition("sha256:")[2]
+        if want:
+            import hashlib
+            h = hashlib.sha256()
+            with open(tmp, "rb") as f:
+                for chunk in iter(lambda: f.read(1 << 20), b""):
+                    h.update(chunk)
+            if h.hexdigest() != want:
+                tmp.unlink(missing_ok=True)
+                raise RuntimeError("the app window download didn't match GitHub's checksum")
         tmp.chmod(0o755)
         os.replace(tmp, dest)                   # a window that's open keeps running from the old copy
         (d / "failed").unlink(missing_ok=True)

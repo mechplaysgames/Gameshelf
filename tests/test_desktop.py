@@ -41,6 +41,35 @@ class Download(unittest.TestCase):
                 self.u.desktop_update("x/y")
         self.assertFalse(APP.exists())
 
+    def test_two_checks_at_once_download_once(self):
+        import threading
+        import time
+        gate = threading.Event()
+
+        def slow(*a, **k):
+            gate.wait(2)
+            return io.BytesIO(b"#!appimg\n")
+        with mock.patch.object(gs_launch, "github", return_value=self.rel), mock.patch("urllib.request.urlopen", side_effect=slow) as op:
+            t = threading.Thread(target=self.u.desktop_update, args=("x/y",))
+            t.start()
+            time.sleep(0.2)
+            self.u.desktop_update("x/y")          # returns at once: the first one is still downloading
+            gate.set()
+            t.join()
+        self.assertEqual(op.call_count, 1)
+
+    def test_a_download_that_doesnt_match_the_checksum_is_not_installed(self):
+        import hashlib
+        self.rel["assets"][0]["digest"] = "sha256:" + hashlib.sha256(b"something else").hexdigest()
+        with mock.patch.object(gs_launch, "github", return_value=self.rel), self.fetch():
+            with self.assertRaises(RuntimeError):
+                self.u.desktop_update("x/y")
+        self.assertFalse(APP.exists())
+        self.rel["assets"][0]["digest"] = "sha256:" + hashlib.sha256(b"#!appimg\n").hexdigest()
+        with mock.patch.object(gs_launch, "github", return_value=self.rel), self.fetch():
+            self.u.desktop_update("x/y")
+        self.assertTrue(APP.exists())
+
     def test_switched_off(self):
         update_config(desktop_app=False)
         with mock.patch.object(gs_launch, "github", return_value=self.rel), self.fetch() as op:

@@ -100,6 +100,7 @@ These come from Steam's store, libretro's box-art collection (for ROMs) and Wiki
 - **Uninstall:** delete `~/.local/share/gameshelf` (your library, covers and backups: keep a backup file if you might come back), `~/.config/gameshelf`, `~/.cache/gameshelf`, `~/.local/bin/gameshelf` and `~/.local/share/applications/gameshelf.desktop`.
 
 ## What's new
+- **1.19.1:** the app window download is checked against GitHub's checksum, and two update checks at once no longer download it twice.
 - **1.19:** Gameshelf has its own app window with a tray icon, downloaded and kept up to date by Gameshelf.
 - **1.18:** record games with OBS automatically, filed as numbered parts in each game's video folder. The Emulator check no longer reports a missing BIOS when the emulator's own settings point to one.
 - **1.17:** the Emulator check now looks inside DuckStation, PCSX2 and RPCS3's settings, and PS1/PS2/PS3 game pages have their own **Emulator settings** section.
