@@ -69,6 +69,8 @@ Click **＋ Add game** to add anything else: an `.exe`, an AppImage, a ROM, or a
 - **🧬 Duplicates:** lists games you have more than once and lets you hide the extras or move them to the Trash. Renamed or moved ROMs keep their play time, favorite and notes.
 - **Launchers, tools and add-ons are hidden automatically** (Epic Games Store, Borderless Gaming, dedicated servers, mod tools, soundtracks, and DLC that Steam lists as its own app, like *DOOM Eternal: The Ancient Gods*). Unhide any of them from the Hidden list, and your choice sticks.
 - **Drop-in folder:** drop a ROM, disc image or .zip into it and Gameshelf works out the console, unzips it, files it into that console's ROM folder and adds it.
+- **Emulator check** (Settings → Emulators): shows which emulator and which settings folder each console uses, and warns about settings that spoil games or recordings: a stretched picture, a widescreen patch that didn't load, a BIOS from the wrong region, a second copy of an emulator with its own separate settings, PS3 firmware missing, or RPCS3 staying open after a game (which keeps play time counting).
+- **Emulator settings on the game page** (PS1, PS2 and PS3 games): this game's resolution, picture shape, widescreen and more in DuckStation, PCSX2 or RPCS3, plus RPCS3's patches for your exact version of the game (60 FPS, widescreen and the like). "Default" follows what's set in the emulator itself. Gameshelf reads each disc's ID from the image; for compressed images (CHD) it learns the ID the first time you play from Gameshelf. A copy of each file is kept (`*.before-gameshelf`) before Gameshelf changes it the first time.
 - **Widescreen & HD for emulators** (Settings → Emulators): widescreen patches and higher resolution for PCSX2, DuckStation and Dolphin, plus a per-game widescreen switch for PS2 games.
 - **👥 Couch co-op, 🆚 Couch versus and 🌐 Online co-op shelves**, from Steam's store tags (and your own tags in ✎ Edit).
 - **Profiles:** separate favorites, statuses, ratings, notes and play time for each person, and kids profiles that hide mature games behind a PIN.
@@ -96,6 +98,7 @@ These come from Steam's store, libretro's box-art collection (for ROMs) and Wiki
 - **Uninstall:** delete `~/.local/share/gameshelf` (your library, covers and backups: keep a backup file if you might come back), `~/.config/gameshelf`, `~/.cache/gameshelf`, `~/.local/bin/gameshelf` and `~/.local/share/applications/gameshelf.desktop`.
 
 ## What's new
+- **1.17:** the Emulator check now looks inside DuckStation, PCSX2 and RPCS3's settings, and PS1/PS2/PS3 game pages have their own **Emulator settings** section.
 - **1.16.2:** a **⏹ Force quit** button for games that freeze or get stuck running after you close them.
 - **1.16.1:** a green ✔ on the covers of games you've beaten, and a **Hide beaten games** switch in the sidebar's Filters section (formerly More).
 - **1.16:** new games in your folders appear within seconds instead of on the next scan, and different versions of one game (another store, a console copy, a Special or Deluxe Edition) share one card with their play time added up. You can link or split versions yourself on the game's page.
@@ -113,7 +116,7 @@ Every release is listed on the [Releases page](https://github.com/mechplaysgames
 Gameshelf is built with AI: most of the code is written by Claude, an AI model made by Anthropic. I decide what it should do, use it every day on my own Bazzite PC, and report every bug I hit until it's fixed.
 
 To keep that honest and maintainable:
-- **Tests:** over 180 automated tests run on a throwaway fake home folder. They cover library scanning, launching, Steam shortcuts, cleanup safety, upgrades between versions, updates, backups, version matching, the folder watcher and force quit. GitHub runs them on every change, and a release is only published if they all pass.
+- **Tests:** over 180 automated tests run on a throwaway fake home folder. They cover library scanning, launching, Steam shortcuts, cleanup safety, upgrades between versions, updates, backups, version matching, the folder watcher, force quit and emulator settings. GitHub runs them on every change, and a release is only published if they all pass.
 - **Safe updates:** after installing an update, Gameshelf checks that the new version starts. If it doesn't, the previous version is put back automatically.
 - **Open code:** all of it is here, split into small modules (see [RELEASING.md](RELEASING.md) for the map). Read it, run it, fork it.
 

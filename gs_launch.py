@@ -259,6 +259,18 @@ class Launcher:
                     cur = self.db.get(gid)
                 if cur and secs >= 60:
                     self.db.update(gid, playtime=(cur.get("playtime") or 0) + secs // 60)
+                if cur and L.get("type") == "rom" and L.get("platform") in ("ps1", "ps2"):
+                    try:      # discs Gameshelf can't read itself (CHD): remember the ID the emulator reported
+                        from gs_emu import learn_disc_id  # noqa: PLC0415
+                        ex = json.loads(cur.get("extra") or "{}")
+                        if not (ex.get("disc") or {}).get("serial"):
+                            did = learn_disc_id(cur, start)
+                            if did:
+                                ex["disc"] = did
+                                self.db.update(gid, extra=json.dumps(ex))
+                                cur = self.db.get(gid)
+                    except Exception as e:  # noqa: BLE001
+                        log("couldn't read the disc ID from the emulator's log:", repr(e))
                 if cur and proton and not pinned:
                     self.learn(cur, proton, pname, rc, secs)
                 self.running.pop(gid, None)

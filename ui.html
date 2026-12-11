@@ -1594,6 +1594,53 @@ async function play(id) {
     toast(e.message + (/emulator/i.test(e.message) ? " (see ⚙ Settings → Emulators)" : ""), 1);
   }
 }
+async function emuSettings() {
+  const box = $("#emuset");
+  if (!box || !S.cur) return;
+  box.innerHTML = '<h5>Emulator settings</h5><p class="hint">Reading…</p>';
+  let r;
+  try {
+    r = await api("/api/game/emu?id=" + encodeURIComponent(S.cur.id));
+  } catch (e) {
+    box.innerHTML = `<h5>Emulator settings</h5><p class="hint">${esc(e.message)}</p>`;
+    return;
+  }
+  if (!r.ok) {
+    box.innerHTML = `<h5>Emulator settings${r.emu ? " · " + esc(r.emu) : ""}</h5><p class="hint">${esc(r.why)}</p>`;
+    return;
+  }
+  const label = (opts, v) => (opts.find((o) => o[0] === v) || [v, v])[1];
+  const rows = r.settings
+    .map((s) => `<label class="f"><span>${esc(s.label)}</span><select class="in" data-k="${s.key}" data-was="${esc(s.value ?? "")}">
+      <option value="">Default${s.default ? " (" + esc(label(s.options, s.default)) + ")" : ""}</option>
+      ${s.options.map(([v, l]) => `<option value="${esc(v)}" ${s.value === v ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label>`)
+    .join("");
+  const patches = r.patches.length
+    ? `<h5 style="margin-top:10px">Patches</h5>${r.patches.map((p) => `<label class="row" style="gap:8px;align-items:flex-start;margin:4px 0" title="${esc(p.notes)}"><input type="checkbox" data-p="${esc(p.id)}" data-was="${p.on ? 1 : 0}" ${p.on ? "checked" : ""}><span>${esc(p.name)}${p.notes ? `<br><small style="color:var(--mute)">${esc(p.notes.slice(0, 140))}</small>` : ""}</span></label>`).join("")}`
+    : r.emu === "RPCS3" ? '<p class="hint">RPCS3 has no patches for this version of the game.</p>' : "";
+  const ds = r.enabled_patches.length ? `<p class="hint">Patches turned on in DuckStation: ${r.enabled_patches.map(esc).join(", ")}</p>` : "";
+  box.innerHTML = `<h5>Emulator settings · ${esc(r.emu)}</h5><p class="hint" style="margin:0 0 6px">${esc(r.serial)}${r.crc ? " · " + esc(r.crc) : ""} · ${r.custom ? "this game has its own settings" : "uses your " + esc(r.emu) + " defaults"}</p>
+    ${rows}${ds}${patches}<div class="row" style="margin-top:8px"><button class="btn sm primary" onclick="saveEmuSettings(this)">Save</button><small style="color:var(--mute)">“Default” follows what's set in ${esc(r.emu)} itself.</small></div>`;
+}
+async function saveEmuSettings(btn) {
+  const changes = {}, patches = {};
+  document.querySelectorAll("#emuset select[data-k]").forEach((s) => {
+    if (s.value !== s.dataset.was) changes[s.dataset.k] = s.value === "" ? null : s.value;
+  });
+  document.querySelectorAll("#emuset input[data-p]").forEach((c) => {
+    if (c.checked !== (c.dataset.was === "1")) patches[c.dataset.p] = c.checked;
+  });
+  if (!Object.keys(changes).length && !Object.keys(patches).length) return toast("Nothing changed");
+  btn.disabled = true;
+  try {
+    await api("/api/game/emu", { id: S.cur.id, changes, patches });
+    toast("Saved: it applies the next time you start the game");
+    emuSettings();
+  } catch (e) {
+    toast(e.message, 1);
+    btn.disabled = false;
+  }
+}
 async function forceQuit(id, btn) {
   if (!id) return;
   if (btn && !btn.dataset.armed) {          // first press: ask; second press within 4 s: do it
@@ -1687,7 +1734,10 @@ function detailExtras(g) {
       ? `<div class="sec"><h5>Saves</h5><div class="row"><span style="flex:1;color:var(--mute)">${S.tools && S.tools.ludusavi ? (g.backup !== false ? "Backed up automatically before each launch" : "Automatic backups off for this game") : "Install Ludusavi in ⚙ Settings → Saves to back up saves"}</span>
     ${S.tools && S.tools.ludusavi ? `<button class="btn sm" onclick="backup(false)">Back up now</button><button class="btn sm" onclick="backup(true)">Restore</button>` : ""}</div></div>`
       : "";
-  return lastExitLine(g) + vers + upd + st + saves + '<div id="ach"></div><div id="shots"></div>';
+  const emu = g.source === "rom" && ["ps1", "ps2", "ps3"].includes(g.platform)
+    ? `<div class="sec" id="emuset"><h5>Emulator settings</h5><p class="hint" style="margin:0 0 6px">This game's own settings in its emulator: resolution, picture shape${g.platform === "ps3" ? ", patches" : ""} and more.</p><button class="btn sm" onclick="emuSettings()">⚙ Show settings</button></div>`
+    : "";
+  return lastExitLine(g) + vers + upd + st + emu + saves + '<div id="ach"></div><div id="shots"></div>';
 }
 function dropColl(i) {
   const c = [...(S.cur.collections || [])];
@@ -1993,7 +2043,7 @@ async function healthPanel() {
       .map(
         (
           x,
-        ) => `<div class="ver" style="align-items:flex-start"><span><b>${x.ok ? "✅" : "⚠"} ${esc(x.name)}</b> <small style="color:var(--mute)">· ${x.games} game${x.games > 1 ? "s" : ""}</small>${x.problems.map((p) => `<br><small style="color:#ffb3a1">${esc(p)}</small>`).join("")}</span>
+        ) => `<div class="ver" style="align-items:flex-start"><span><b>${x.ok ? "✅" : "⚠"} ${esc(x.name)}</b> <small style="color:var(--mute)">· ${x.games} game${x.games > 1 ? "s" : ""}</small>${x.details ? `<br><small style="color:var(--mute)">${esc(x.details)}</small>` : ""}${x.problems.map((p) => `<br><small style="color:#ffb3a1">${esc(p)}</small>`).join("")}${(x.notes || []).map((p) => `<br><small style="color:var(--mute)">ℹ ${esc(p)}</small>`).join("")}</span>
     <span class="row" style="flex-wrap:wrap;justify-content:flex-end">${x.fixes.map((f) => `<button class="btn sm ${f.kind === "folder" ? "" : "primary"}" onclick="fixEmu(${jsq(f.kind)},${jsq(f.id)},this)">${esc(f.label)}</button>`).join("")}</span></div>`,
       )
       .join("")}${biosDropZone()}</div>`;

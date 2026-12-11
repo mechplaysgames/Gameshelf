@@ -56,6 +56,7 @@ from gs_emulators import (
 )
 from gs_saves import (BACKUP_DIR, cloud_connect, cloud_info, cloud_upload, ludusavi_cmd, save_backup)
 from gs_launch import (vtuple)
+from gs_emu import (game_settings, save_game_settings)
 from gs_installs import (check_project_update, find_recomps, heroic_install, install_project_update, install_recomp)
 from gs_system import (all_screenshots, debug_info, pick_path, screenshots, set_autostart)
 from gs_view import (grouped, IMAGE_TYPES, public, running_games, version_label)
@@ -198,6 +199,11 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
                 body = json.dumps(overlay_profile(db, out)).encode()
                 GAMES_CACHE.update(key=key, body=body)
                 return self.send(200, body, extra_headers=hdrs)
+            if u.path == "/api/game/emu":
+                g = db.get(q.get("id", ""))
+                if not g:
+                    return self.send(404, {"error": "not found"})
+                return self.send(200, game_settings(g, db))
             if u.path == "/api/game":
                 g = db.get(q.get("id", ""))
                 if not g:
@@ -327,6 +333,13 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
                 if active_profile().get("kids") and is_mature(db.get(b["id"]) or {"extra": "{}"}):
                     raise RuntimeError("That game isn't available in this profile")
                 return {"result": launcher.launch(b["id"])}
+            if path == "/api/game/emu":
+                g = db.get(b.get("id", ""))
+                if not g:
+                    raise RuntimeError("Game not found")
+                if g["id"] in launcher.running and launcher.running[g["id"]].poll() is None:
+                    raise RuntimeError("Close the game first: the emulator saves its own settings when it exits and would undo these")
+                return save_game_settings(g, b.get("changes") or {}, b.get("patches") or {}, db)
             if path == "/api/game/stop":
                 return {"result": launcher.stop(b["id"])}
             if path == "/api/rescan":

@@ -11,6 +11,8 @@ import struct
 import subprocess
 import threading
 from pathlib import Path
+
+from gs_emu import EMUS, settings_issues
 from typing import TYPE_CHECKING
 
 from gs_util import (
@@ -108,6 +110,21 @@ def emulator_health(db: "DB") -> list[dict]:
             item["problems"].append("RPCS3 needs the PS3 system software (PS3UPDAT.PUP, free from PlayStation's website).")
             item["fixes"].append({"kind": "link", "id": PS3_FIRMWARE_PAGE, "label": "Get it from PlayStation"})
             item["fixes"].append({"kind": "bios_add", "id": "ps3", "label": "Add PS3UPDAT.PUP…"})
+        if pid in EMUS:          # the emulator's own settings: stretched picture, wrong BIOS region, a second install…
+            games = [g for g in db.all("source='rom' AND installed=1 AND hidden=0") if json.loads(g.get("extra") or "{}").get("pid") == pid]
+            try:
+                s, issues = settings_issues(pid, games, cfg, db)
+            except Exception as e:  # noqa: BLE001
+                s, issues = {}, []
+                warn("emu-check", f"couldn't check {pid} settings:", repr(e))
+            if s.get("emu"):
+                item["details"] = f"{s['name']} ({'Flatpak' if s['kind'] == 'flatpak' else 'AppImage' if s['kind'] == 'appimage' else 'installed'})" \
+                                  f" · settings in {s['config']}"
+            for i in issues:
+                if i["level"] in ("bad", "warn"):
+                    item["problems"].append(i["text"] + (f" Fix: {i['fix']}" if i.get("fix") else ""))
+                else:
+                    item.setdefault("notes", []).append(i["text"] + (f" {i['fix']}" if i.get("fix") else ""))
         item["ok"] = not item["problems"]
         out.append(item)
     return out
