@@ -1,0 +1,52 @@
+{
+  "name": "gameshelf",
+  "productName": "Gameshelf",
+  "version": "1.0.0",
+  "description": "Gameshelf's own app window, with a tray icon",
+  "homepage": "https://github.com/mechplaysgames/Gameshelf",
+  "author": "mechplaysgames",
+  "license": "MIT",
+  "main": "main.js",
+  "desktopName": "gameshelf.desktop",
+  "private": true,
+  "scripts": {
+    "start": "electron . --url=http://127.0.0.1:8766/",
+    "dist": "electron-builder --linux AppImage --publish never"
+  },
+  "devDependencies": {
+    "electron": "^38.0.0",
+    "electron-builder": "^26.0.0"
+  },
+  "build": {
+    "appId": "io.github.mechplaysgames.gameshelf",
+    "productName": "Gameshelf",
+    "artifactName": "Gameshelf-Desktop-x86_64.AppImage",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "icon.png",
+      "tray.png"
+    ],
+    "linux": {
+      "target": [
+        {
+          "target": "AppImage",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "category": "Game",
+      "icon": "icon.png",
+      "executableName": "gameshelf-desktop",
+      "synopsis": "All your games in one place",
+      "desktop": {
+        "entry": {
+          "StartupWMClass": "Gameshelf"
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,36 @@
+# Builds Gameshelf's own app window (an Electron AppImage with a tray icon) when desktop/ changes, and publishes it
+# on the "desktop-app" pre-release. Installed copies of Gameshelf download it from there when it changes.
+name: Desktop app
+on:
+  push:
+    branches: [main]
+    paths: ["desktop/**", ".github/workflows/desktop.yml"]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Check the app's code
+        run: node --check desktop/main.js
+      - name: Build the AppImage
+        working-directory: desktop
+        run: |
+          npm install --no-audit --no-fund
+          npm run dist
+          ls -la dist
+      - name: Publish on the desktop-app pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh release view desktop-app >/dev/null 2>&1; then
+            gh release create desktop-app --prerelease --title "Gameshelf desktop app" \
+              --notes "Gameshelf's own app window with a tray icon. Gameshelf downloads and updates this by itself; you don't need to download it." \
+              --target "$GITHUB_SHA"
+          fi
+          gh release upload desktop-app desktop/dist/Gameshelf-Desktop-x86_64.AppImage --clobber
