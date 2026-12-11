@@ -12,7 +12,7 @@ import subprocess
 import threading
 from pathlib import Path
 
-from gs_emu import EMUS, settings_issues
+from gs_emu import EMUS, bios_ok, settings_issues
 from typing import TYPE_CHECKING
 
 from gs_util import (
@@ -100,6 +100,11 @@ def emulator_health(db: "DB") -> list[dict]:
             have = have or any(d.is_dir() and any(re.search(pat, f.name, re.I) for f in d.rglob("*") if f.is_file()) for d in shared)
             if pid == "switch":
                 have = any((d / "prod.keys").exists() for d in dirs) or have
+            if not have and pid in ("ps1", "ps2"):
+                try:
+                    have = bios_ok(pid, cfg)       # where the emulator's own settings point
+                except Exception:  # noqa: BLE001
+                    pass
             if not have and (tmpl or pid in ("ps1", "ps2")):
                 existing = next((d for d in dirs if d.parent.is_dir()), dirs[0])
                 item["problems"].append(f"Couldn't find {what}. If its games already run, you can ignore this.")

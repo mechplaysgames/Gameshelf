@@ -1,0 +1,360 @@
+"""Recording with OBS: start recording when a game you've switched on starts, stop when it closes, and file the video
+as "<Videos>/<Game>/<Series> - Part N.mkv".
+
+Talks to OBS through its built-in WebSocket server (obs-websocket v5) with a small standard-library client. The password
+is read from OBS's own settings, and if OBS isn't running Gameshelf starts it minimized (turning the WebSocket server on
+first, if it's off)."""
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import os
+import re
+import shutil
+import socket
+import struct
+import subprocess
+import threading
+import time
+from pathlib import Path
+
+from gs_util import HOME, flatpaks, load_config, log
+
+OBS_FLATPAK = "com.obsproject.Studio"
+
+
+def obs_config_dir() -> Path:
+    fp = HOME / ".var/app/com.obsproject.Studio/config/obs-studio"
+    return fp if fp.exists() or OBS_FLATPAK in flatpaks() else HOME / ".config/obs-studio"
+
+
+def ws_settings() -> dict:
+    try:
+        return json.loads((obs_config_dir() / "plugin_config/obs-websocket/config.json").read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def enable_ws_server() -> bool:
+    """Turn on OBS's WebSocket server in its settings (only while OBS is closed: it rewrites the file on exit)."""
+    p = obs_config_dir() / "plugin_config/obs-websocket/config.json"
+    s = ws_settings()
+    if s.get("server_enabled"):
+        return True
+    s.setdefault("server_port", 4455)
+    if not s.get("server_password"):
+        s["server_password"] = base64.urlsafe_b64encode(os.urandom(12)).decode()
+        s["auth_required"] = True
+    s["server_enabled"] = True
+    s["first_load"] = False
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(s, indent=4))
+    return True
+
+
+def profiles() -> list[str]:
+    """OBS profile names, from its settings folder (no connection needed)."""
+    out = []
+    for ini in sorted((obs_config_dir() / "basic/profiles").glob("*/basic.ini")):
+        m = re.search(r"^Name=(.+)$", ini.read_text(errors="replace"), re.M)
+        out.append(m.group(1).strip() if m else ini.parent.name)
+    return out
+
+
+def scene_collections() -> list[str]:
+    out = []
+    for f in sorted((obs_config_dir() / "basic/scenes").glob("*.json")):
+        try:
+            out.append(json.loads(f.read_text(errors="replace")).get("name") or f.stem)
+        except ValueError:
+            pass
+    return out
+
+
+# --------------------------------------------------------------------------- #
+# A minimal WebSocket client for obs-websocket v5
+# --------------------------------------------------------------------------- #
+class OBSError(RuntimeError):
+    pass
+
+
+class OBS:
+    def __init__(self, port: int | None = None, password: str | None = None, timeout: float = 5):
+        s = ws_settings()
+        self.port = port or int(s.get("server_port") or 4455)
+        self.password = password if password is not None else (s.get("server_password") if s.get("auth_required", True) else "")
+        self.sock = socket.create_connection(("127.0.0.1", self.port), timeout=timeout)
+        key = base64.b64encode(os.urandom(16)).decode()
+        self.sock.sendall((f"GET / HTTP/1.1\r\nHost: 127.0.0.1:{self.port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                           f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n"
+                           "Sec-WebSocket-Protocol: obswebsocket.json\r\n\r\n").encode())
+        head = b""
+        while b"\r\n\r\n" not in head:
+            chunk = self.sock.recv(1024)
+            if not chunk:
+                raise OBSError("OBS closed the connection")
+            head += chunk
+        if b" 101 " not in head.split(b"\r\n", 1)[0]:
+            raise OBSError("OBS refused the connection")
+        self.buf = head.split(b"\r\n\r\n", 1)[1]
+        hello = self._recv()
+        ident = {"rpcVersion": 1, "eventSubscriptions": 0}
+        auth = (hello.get("d") or {}).get("authentication")
+        if auth:
+            if not self.password:
+                raise OBSError("OBS asks for a WebSocket password and none is set")
+            secret = base64.b64encode(hashlib.sha256((self.password + auth["salt"]).encode()).digest())
+            ident["authentication"] = base64.b64encode(hashlib.sha256(secret + auth["challenge"].encode()).digest()).decode()
+        self._send({"op": 1, "d": ident})
+        r = self._recv()
+        if r.get("op") != 2:
+            raise OBSError("OBS didn't accept the WebSocket password")
+        self.n = 0
+
+    def close(self):
+        try:
+            self.sock.close()
+        except OSError:
+            pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        self.close()
+
+    def _send(self, obj):
+        data = json.dumps(obj).encode()
+        mask = os.urandom(4)
+        n = len(data)
+        hdr = bytes([0x81]) + (bytes([0x80 | n]) if n < 126 else bytes([0x80 | 126]) + struct.pack(">H", n) if n < 65536
+                               else bytes([0x80 | 127]) + struct.pack(">Q", n))
+        self.sock.sendall(hdr + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(data)))
+
+    def _read(self, n):
+        while len(self.buf) < n:
+            chunk = self.sock.recv(65536)
+            if not chunk:
+                raise OBSError("OBS closed the connection")
+            self.buf += chunk
+        out, self.buf = self.buf[:n], self.buf[n:]
+        return out
+
+    def _recv(self) -> dict:
+        while True:
+            b0, b1 = self._read(2)
+            n = b1 & 0x7F
+            if n == 126:
+                n = struct.unpack(">H", self._read(2))[0]
+            elif n == 127:
+                n = struct.unpack(">Q", self._read(8))[0]
+            mask = self._read(4) if b1 & 0x80 else b""
+            data = self._read(n)
+            if mask:
+                data = bytes(b ^ mask[i % 4] for i, b in enumerate(data))
+            op = b0 & 0x0F
+            if op == 8:
+                raise OBSError("OBS closed the connection")
+            if op == 9:                       # ping -> pong
+                self.sock.sendall(bytes([0x8A, 0x80]) + os.urandom(4))
+                continue
+            if op in (1, 2):
+                return json.loads(data.decode())
+
+    def call(self, request: str, data: dict | None = None) -> dict:
+        self.n += 1
+        rid = str(self.n)
+        self._send({"op": 6, "d": {"requestType": request, "requestId": rid, "requestData": data or {}}})
+        while True:
+            r = self._recv()
+            if r.get("op") == 7 and r["d"].get("requestId") == rid:
+                st = r["d"].get("requestStatus") or {}
+                if not st.get("result"):
+                    raise OBSError(f"OBS {request}: {st.get('comment') or st.get('code')}")
+                return r["d"].get("responseData") or {}
+
+
+def connect(start_if_needed: bool = True, profile: str = "") -> OBS:
+    """Connect to OBS; start it (minimized, with this profile) if it isn't running."""
+    try:
+        return OBS()
+    except (OSError, OBSError) as e:
+        first = e
+    if not start_if_needed:
+        raise OBSError(f"OBS isn't reachable ({first})")
+    if not ws_settings().get("server_enabled"):
+        if obs_running():
+            raise OBSError("Turn on OBS's WebSocket server: OBS → Tools → WebSocket Server Settings → Enable WebSocket server")
+        enable_ws_server()
+    cmd = (["flatpak", "run", OBS_FLATPAK] if OBS_FLATPAK in flatpaks() else ["obs"] if shutil.which("obs") else None)
+    if not cmd:
+        raise OBSError("OBS isn't installed")
+    args = ["--minimize-to-tray", "--disable-shutdown-check"]
+    if profile:
+        args += ["--profile", profile]
+        if profile in scene_collections():
+            args += ["--collection", profile]
+    subprocess.Popen(cmd + args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    end = time.time() + 30
+    while time.time() < end:
+        time.sleep(1)
+        try:
+            return OBS()
+        except (OSError, OBSError):
+            continue
+    raise OBSError("OBS started but its WebSocket server didn't answer")
+
+
+def obs_running() -> bool:
+    for d in os.listdir("/proc"):
+        if d.isdigit():
+            try:
+                if re.search(rb"(^|/)obs(\x00|$)", Path(f"/proc/{d}/cmdline").read_bytes().split(b"\x00", 1)[0] + b"\x00"):
+                    return True
+            except OSError:
+                pass
+    return False
+
+
+# --------------------------------------------------------------------------- #
+# Episodes
+# --------------------------------------------------------------------------- #
+def safe_name(s: str) -> str:
+    s = re.sub(r'[/\\:*?"<>|]+', " ", s).strip()
+    return re.sub(r"\s+", " ", s)[:120] or "Game"
+
+
+def next_part(folder: Path, series: str) -> int:
+    n = 0
+    if folder.is_dir():
+        for f in folder.iterdir():
+            if f.name.startswith(series):
+                m = re.search(r"\bPart (\d+)\b", f.name)
+                if m:
+                    n = max(n, int(m.group(1)))
+    return n + 1
+
+
+def file_recording(src: str, folder: Path, series: str) -> Path:
+    """Move a finished recording to folder/'<series> - Part N.ext' once OBS has finished writing it."""
+    p = Path(src)
+    last, stable = -1, 0
+    for _ in range(60):                   # wait until the file stops growing (OBS finishing the container)
+        try:
+            size = p.stat().st_size
+        except OSError:
+            size = -1
+        stable = stable + 1 if size == last and size >= 0 else 0
+        if stable >= 2:
+            break
+        last = size
+        time.sleep(1)
+    folder.mkdir(parents=True, exist_ok=True)
+    n = next_part(folder, series)
+    dest = folder / f"{series} - Part {n}{p.suffix}"
+    while dest.exists():
+        n += 1
+        dest = folder / f"{series} - Part {n}{p.suffix}"
+    shutil.move(str(p), dest)
+    return dest
+
+
+# --------------------------------------------------------------------------- #
+# Watching for games to record
+# --------------------------------------------------------------------------- #
+class Recorder:
+    """Polls what's running; starts/stops OBS for games with recording switched on."""
+
+    def __init__(self, db, running_games, note=log, poll: float = 2.0):
+        self.db, self.running_games, self.note, self.poll = db, running_games, note, poll
+        self.active: dict[str, dict] = {}     # game id -> {"obs": OBS, "series": ..., "folder": ...}
+        self.status: dict = {}
+        self.stop_ev = threading.Event()
+
+    def start(self):
+        threading.Thread(target=self.run, daemon=True, name="obs-recorder").start()
+        return self
+
+    @staticmethod
+    def settings(g: dict) -> dict:
+        return (json.loads(g.get("extra") or "{}").get("record") or {})
+
+    def run(self):
+        while not self.stop_ev.wait(self.poll):
+            try:
+                self.tick()
+            except Exception as e:  # noqa: BLE001
+                log("recording:", repr(e))
+
+    def tick(self):
+        now = set(self.running_games())
+        for gid in now - set(self.active):
+            g = self.db.get(gid)
+            if g and self.settings(g).get("on"):
+                self.begin(g)
+        for gid in set(self.active) - now:
+            self.end(gid)
+
+    def begin(self, g: dict):
+        rs = self.settings(g)
+        series = safe_name(rs.get("series") or g["title"])
+        try:
+            obs = connect(True, rs.get("profile") or "")
+            if rs.get("profile"):
+                cur = obs.call("GetProfileList").get("currentProfileName")
+                if cur != rs["profile"]:
+                    obs.call("SetCurrentProfile", {"profileName": rs["profile"]})
+                cols = obs.call("GetSceneCollectionList")
+                if rs["profile"] in cols.get("sceneCollections", []) and cols.get("currentSceneCollectionName") != rs["profile"]:
+                    obs.call("SetCurrentSceneCollection", {"sceneCollectionName": rs["profile"]})
+                    time.sleep(1)
+            started = False
+            if not obs.call("GetRecordStatus").get("outputActive"):
+                obs.call("StartRecord")
+                started = True
+            folder = Path(obs.call("GetRecordDirectory").get("recordDirectory") or (HOME / "Videos")) / safe_name(g["title"])
+            obs.close()
+            self.active[g["id"]] = {"series": series, "folder": str(folder), "since": time.time(), "started": started}
+            self.status = {"recording": g["id"], "title": g["title"], "since": time.time()}
+            self.note(f"Recording {g['title']} with OBS." if started else f"OBS was already recording; leaving it to you for {g['title']}.")
+        except (OSError, OBSError) as e:
+            self.active[g["id"]] = {"failed": True}
+            self.note(f"Couldn't start recording {g['title']}: {e}")
+
+    def end(self, gid: str):
+        a = self.active.pop(gid, {})
+        self.status = {}
+        if a.get("failed") or not a.get("started"):
+            return          # nothing started, or you were already recording yourself: leave your recording alone
+        g = self.db.get(gid) or {"title": gid}
+        try:
+            with OBS() as obs:
+                out = obs.call("StopRecord").get("outputPath")
+        except (OSError, OBSError) as e:
+            self.note(f"Couldn't stop the recording of {g['title']}: {e}")
+            return
+        if not out:
+            return
+
+        def move():
+            try:
+                dest = file_recording(out, Path(a["folder"]), a["series"])
+                cur = self.db.get(gid)
+                if cur:
+                    ex = json.loads(cur.get("extra") or "{}")
+                    ex.setdefault("recordings", []).append({"file": str(dest), "time": int(time.time()),
+                                                            "minutes": int((time.time() - a["since"]) // 60)})
+                    ex["recordings"] = ex["recordings"][-200:]
+                    self.db.update(gid, extra=json.dumps(ex))
+                self.note(f"Saved the recording as {dest.name}.")
+            except OSError as e:
+                self.note(f"Recording saved, but couldn't move it into {a['folder']}: {e}")
+        threading.Thread(target=move, daemon=True).start()
+
+
+def obs_state() -> dict:
+    """For Settings and the game page."""
+    s = ws_settings()
+    return {"installed": OBS_FLATPAK in flatpaks() or bool(shutil.which("obs")), "ws_enabled": bool(s.get("server_enabled")),
+            "profiles": profiles(), "running": obs_running()}

@@ -8,6 +8,7 @@ import tempfile
 import time
 import unittest
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -223,6 +224,13 @@ class Server(unittest.TestCase):
         self.assertEqual(out["launch"]["type"], "command")
         out = self.get("/api/game/update", body={"id": g["id"], "launch_command": ""})
         self.assertEqual(out["launch"], before)
+
+    def test_recording_switch(self):
+        self.assertIn("profiles", self.get("/api/obs"))
+        gid = self.get("/api/games")[0]["id"] if isinstance(self.get("/api/games"), list) else self.get("/api/games")["games"][0]["id"]
+        r = self.get("/api/game/record", body={"id": gid, "on": True, "profile": "No Commentary", "series": "My: Series"})
+        self.assertEqual(r["record"], {"on": True, "profile": "No Commentary", "series": "My Series"})
+        self.assertTrue(self.get("/api/game?id=" + urllib.parse.quote(gid))["record"]["on"])
 
     def test_force_quit(self):
         self.assertEqual(self.get("/api/game/stop", body={"id": "folder:/nowhere"})["result"], "not running")

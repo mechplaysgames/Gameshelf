@@ -688,6 +688,25 @@ def _check_rpcs3(conf: Path, games: list[dict], add):
         add(_issue("warn", f"The renderer is {c.get('Video/Renderer')}; Vulkan is faster and better supported.", "Set Renderer to Vulkan."))
 
 
+def bios_ok(platform: str, cfg: dict | None = None) -> bool:
+    """Whether the emulator Gameshelf uses has a BIOS where its own settings say to look."""
+    s = setup(platform, cfg)
+    conf = s.get("config")
+    if not conf or not conf.exists():
+        return False
+    if s["emu"] == "duckstation":
+        d = ini_read(conf / "settings.ini").get("BIOS", {}).get("SearchDirectory") or "bios"
+        d = Path(d) if os.path.isabs(d) else conf / d
+        return d.is_dir() and any(re.search(r"scph|ps1|psx|openbios", p.name, re.I) and p.suffix.lower() == ".bin" for p in d.iterdir())
+    if s["emu"] == "pcsx2":
+        st = ini_read(conf / "inis/PCSX2.ini")
+        d = st.get("Folders", {}).get("Bios") or "bios"
+        d = Path(d) if os.path.isabs(d) else conf / d
+        b = st.get("Filenames", {}).get("BIOS", "")
+        return bool(b) and (d / b).exists()
+    return False
+
+
 def settings_issues(platform: str, games: list[dict], cfg: dict | None = None, db=None) -> tuple[dict, list[dict]]:
     """For the Emulator check in Settings: (setup, problems with the emulator's own settings) for PS1/PS2/PS3."""
     s = setup(platform, cfg)
@@ -704,7 +723,7 @@ def settings_issues(platform: str, games: list[dict], cfg: dict | None = None, d
         games = fresh
     issues: list[dict] = []
     for other in other_configs(s["emu"], s["config"]):
-        issues.append(_issue("warn", f"You also have {s['name']} settings in {other}, but Gameshelf's {s['name']} uses {s['config']}. "
+        issues.append(_issue("info", f"You also have {s['name']} settings in {other}, but Gameshelf's {s['name']} uses {s['config']}. "
                                      "Changes made in the other one don't apply to games started from Gameshelf."))
     {"duckstation": _check_duckstation, "pcsx2": _check_pcsx2, "rpcs3": _check_rpcs3}[s["emu"]](s["config"], games, issues.append)
     # the basic check already covers a missing BIOS / PS3 firmware

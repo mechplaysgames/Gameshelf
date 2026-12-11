@@ -629,7 +629,7 @@ class Library:
                             upd["playtime"] = old["playtime"]
                         oex, nex = json.loads(old.get("extra") or "{}"), json.loads(new.get("extra") or "{}")
                         for k in ("rating", "notes", "fixes", "perf", "features_manual", "kids_ok", "kids_hidden", "args", "prefix",
-                                  "proton", "plan_hours", "ps2_widescreen", "dup_ok", "share_hide", "link_group", "version_split"):
+                                  "proton", "plan_hours", "ps2_widescreen", "dup_ok", "share_hide", "link_group", "version_split", "record", "recordings"):
                             if oex.get(k) and not nex.get(k):
                                 nex[k] = oex[k]
                         upd["extra"] = json.dumps(nex)

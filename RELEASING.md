@@ -16,6 +16,7 @@
 | `gs_metadata.py` | covers, artwork and descriptions |
 | `gs_tuning.py` | making Windows games run well: Proton/umu, performance toggles, game fixes, runtimes, troubleshooting |
 | `gs_emulators.py` | emulators: health check and fixes, widescreen/HD settings |
+| `gs_obs.py` | recording with OBS (a small obs-websocket client) and filing the videos |
 | `gs_emu.py` | DuckStation/PCSX2/RPCS3 up close: settings folders, disc IDs, settings checks, per-game settings |
 | `gs_saves.py` | save backups (Ludusavi) and cloud copies (rclone) |
 | `gs_launch.py` | launching games and the self-updater |

@@ -1509,7 +1509,8 @@ function renderGrid() {
 
 /* ---------- detail ---------- */
 async function openGame(id) {
-  const g = await api("/api/game?id=" + encodeURIComponent(id));
+  const [g] = await Promise.all([api("/api/game?id=" + encodeURIComponent(id)),
+    S.obsProfiles ? null : api("/api/obs").then((o) => (S.obsProfiles = o.profiles)).catch(() => (S.obsProfiles = []))]);
   S.cur = g;
   const hero = g.hero || g.header || g.cover || "";
   const d = $("#detail");
@@ -1592,6 +1593,22 @@ async function play(id) {
   } catch (e) {
     S.running = [];
     toast(e.message + (/emulator/i.test(e.message) ? " (see ⚙ Settings → Emulators)" : ""), 1);
+  }
+}
+async function saveRecord() {
+  if (!S.cur) return;
+  const on = $("#rec_on").checked;
+  try {
+    if (on && !S.obsProfiles) {
+      const o = await api("/api/obs");
+      S.obsProfiles = o.profiles;
+      if (!o.installed) return toast("OBS isn't installed", 1);
+    }
+    await api("/api/game/record", { id: S.cur.id, on, profile: $("#rec_profile") ? $("#rec_profile").value : "", series: $("#rec_series") ? $("#rec_series").value : "" });
+    toast(on ? "Recording switched on for this game" : "Recording switched off");
+    openGame(S.cur.id);
+  } catch (e) {
+    toast(e.message, 1);
   }
 }
 async function emuSettings() {
@@ -1737,7 +1754,16 @@ function detailExtras(g) {
   const emu = g.source === "rom" && ["ps1", "ps2", "ps3"].includes(g.platform)
     ? `<div class="sec" id="emuset"><h5>Emulator settings</h5><p class="hint" style="margin:0 0 6px">This game's own settings in its emulator: resolution, picture shape${g.platform === "ps3" ? ", patches" : ""} and more.</p><button class="btn sm" onclick="emuSettings()">⚙ Show settings</button></div>`
     : "";
-  return lastExitLine(g) + vers + upd + st + emu + saves + '<div id="ach"></div><div id="shots"></div>';
+  const rc = g.record || {};
+  const recs = (g.recordings || []).map((r) => `<br><small style="color:var(--mute)">${esc(r.file.split("/").pop())} · ${new Date(r.time * 1000).toLocaleDateString()}${r.minutes ? " · " + fmtTime(r.minutes) : ""}</small>`).join("");
+  const rec = `<div class="sec" id="recsec"><h5>Recording</h5>
+    <label class="row" style="gap:8px"><input type="checkbox" id="rec_on" ${rc.on ? "checked" : ""} onchange="saveRecord()"><span>🔴 Record with OBS whenever I play this</span></label>
+    <div class="row" style="flex-wrap:wrap;margin-top:6px;${rc.on ? "" : "display:none"}" id="rec_more">
+      <select class="btn sm" id="rec_profile" onchange="saveRecord()"><option value="">OBS's current profile</option>${(S.obsProfiles || []).map((p) => `<option ${rc.profile === p ? "selected" : ""}>${esc(p)}</option>`).join("")}</select>
+      <input class="in" style="flex:1;min-width:220px;padding:5px 9px" id="rec_series" value="${esc(rc.series || "")}" placeholder="Series name: ${esc(g.title)}" onchange="saveRecord()">
+    </div>
+    ${rc.on ? `<p class="hint" style="margin:6px 0 0">Saved to Videos/${esc(g.title)}/ as “${esc(rc.series || g.title)} - Part N”. OBS starts by itself if it isn't open.</p>` : ""}${recs ? `<p style="margin:6px 0 0"><small>Recorded:</small>${recs}</p>` : ""}</div>`;
+  return lastExitLine(g) + vers + upd + st + rec + emu + saves + '<div id="ach"></div><div id="shots"></div>';
 }
 function dropColl(i) {
   const c = [...(S.cur.collections || [])];

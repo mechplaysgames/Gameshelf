@@ -57,6 +57,7 @@ from gs_emulators import (
 from gs_saves import (BACKUP_DIR, cloud_connect, cloud_info, cloud_upload, ludusavi_cmd, save_backup)
 from gs_launch import (vtuple)
 from gs_emu import (game_settings, save_game_settings)
+from gs_obs import (obs_state, safe_name)
 from gs_installs import (check_project_update, find_recomps, heroic_install, install_project_update, install_recomp)
 from gs_system import (all_screenshots, debug_info, pick_path, screenshots, set_autostart)
 from gs_view import (grouped, IMAGE_TYPES, public, running_games, version_label)
@@ -199,6 +200,8 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
                 body = json.dumps(overlay_profile(db, out)).encode()
                 GAMES_CACHE.update(key=key, body=body)
                 return self.send(200, body, extra_headers=hdrs)
+            if u.path == "/api/obs":
+                return self.send(200, obs_state())
             if u.path == "/api/game/emu":
                 g = db.get(q.get("id", ""))
                 if not g:
@@ -217,6 +220,9 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
                                   for x in grp]
                 if len(grp) > 1:
                     pg["group_playtime"] = sum(x.get("playtime") or 0 for x in grp)
+                gex = json.loads(g.get("extra") or "{}")
+                pg["record"] = gex.get("record") or {}
+                pg["recordings"] = [r for r in (gex.get("recordings") or [])[-10:]][::-1]
                 ov = overlay_profile(db, [pg])
                 if not ov:
                     return self.send(404, {"error": "not found"})
@@ -333,6 +339,15 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
                 if active_profile().get("kids") and is_mature(db.get(b["id"]) or {"extra": "{}"}):
                     raise RuntimeError("That game isn't available in this profile")
                 return {"result": launcher.launch(b["id"])}
+            if path == "/api/game/record":
+                g = db.get(b.get("id", ""))
+                if not g:
+                    raise RuntimeError("Game not found")
+                ex = json.loads(g.get("extra") or "{}")
+                ex["record"] = {"on": bool(b.get("on")), "profile": str(b.get("profile") or ""),
+                                "series": safe_name(b["series"]) if (b.get("series") or "").strip() else ""}
+                db.update(g["id"], extra=json.dumps(ex))
+                return {"ok": True, "record": ex["record"]}
             if path == "/api/game/emu":
                 g = db.get(b.get("id", ""))
                 if not g:

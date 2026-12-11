@@ -39,6 +39,8 @@ from gs_db import (DB, set_extra)
 from gs_steam import (fill_steam_store_cache, owned_steam_appids, sync_steam)
 from gs_sources import (Library, wait_for_drives)
 from gs_watch import FolderWatcher
+from gs_obs import Recorder
+from gs_view import running_games as _running_games
 from gs_online import (DB_REF, game_extras, game_news, protondb_eligible, protondb_tier, steam_features)
 from gs_metadata import (heal_missing_art, Metadata)
 from gs_migrate import migrate
@@ -262,6 +264,7 @@ def serve():
         lib.scan(); meta.wake.set()
     if load_config().get("watch_folders", True):
         FolderWatcher(rescan_now).start()
+    Recorder(db, lambda: _running_games(launcher), launcher.note).start()   # OBS recording for games you switched it on for
     srv.serve_forever()
 
 
