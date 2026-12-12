@@ -266,6 +266,13 @@ def serve():
         lib.scan(); meta.wake.set()
     if load_config().get("watch_folders", True):
         FolderWatcher(rescan_now).start()
+    try:
+        from gs_tuning import keep_existing_games_in_shared_prefix  # noqa: PLC0415
+        kept = keep_existing_games_in_shared_prefix(db)
+        if kept:
+            log(f"per-game Wine prefixes: {kept} Windows games you've already played keep the shared one")
+    except Exception as e:  # noqa: BLE001
+        log("per-game prefixes:", repr(e))
     Recorder(db, lambda: _running_games(launcher), launcher.note).start()   # OBS recording for games you switched it on for
     ocfg = load_config()
     if ocfg.get("overlay", True):          # hold Select + Start in a game: the overlay (resume / quit / back to Gameshelf)

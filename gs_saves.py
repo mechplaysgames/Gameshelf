@@ -37,7 +37,8 @@ def save_backup(g: dict, restore=False) -> str:
     args = cmd + (["restore"] if restore else ["backup"]) + ["--force", "--path", str(BACKUP_DIR)]
     L = json.loads(g.get("launch") or "{}")
     if not restore and (L.get("file", "").lower().endswith(".exe")):
-        args += ["--wine-prefix", os.path.expanduser(extra.get("prefix") or load_config().get("wineprefix"))]
+        from gs_tuning import game_prefix  # noqa: PLC0415
+        args += ["--wine-prefix", game_prefix(g)]
     r = subprocess.run(args + [name], capture_output=True, text=True, timeout=90)
     out = (r.stdout + r.stderr).strip()
     if r.returncode != 0:

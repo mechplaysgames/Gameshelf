@@ -1510,7 +1510,8 @@ function renderGrid() {
 /* ---------- detail ---------- */
 async function openGame(id) {
   const [g] = await Promise.all([api("/api/game?id=" + encodeURIComponent(id)),
-    S.obsProfiles ? null : api("/api/obs").then((o) => (S.obsProfiles = o.profiles)).catch(() => (S.obsProfiles = []))]);
+    S.obsProfiles ? null : api("/api/obs").then((o) => (S.obsProfiles = o.profiles)).catch(() => (S.obsProfiles = [])),
+    S.protons ? null : api("/api/protons").then((p) => (S.protons = p)).catch(() => (S.protons = []))]);
   S.cur = g;
   const hero = g.hero || g.header || g.cover || "";
   const d = $("#detail");
@@ -1593,6 +1594,28 @@ async function play(id) {
   } catch (e) {
     S.running = [];
     toast(e.message + (/emulator/i.test(e.message) ? " (see ⚙ Settings → Emulators)" : ""), 1);
+  }
+}
+async function setProton(v) {
+  try {
+    await api("/api/game/update", { id: S.cur.id, proton: v });
+    toast(v ? "Proton set for this game" : "Back to automatic");
+    openGame(S.cur.id);
+  } catch (e) {
+    toast(e.message, 1);
+  }
+}
+async function ownPrefix(btn) {
+  btn.disabled = true;
+  btn.textContent = "Copying…";
+  try {
+    const r = await api("/api/game/own_prefix", { id: S.cur.id });
+    toast("This game now has its own Wine prefix");
+    openGame(S.cur.id);
+  } catch (e) {
+    toast(e.message, 1);
+    btn.disabled = false;
+    btn.textContent = "Give it its own";
   }
 }
 async function saveRecord() {
@@ -1763,7 +1786,15 @@ function detailExtras(g) {
       <input class="in" style="flex:1;min-width:220px;padding:5px 9px" id="rec_series" value="${esc(rc.series || "")}" placeholder="Series name: ${esc(g.title)}" onchange="saveRecord()">
     </div>
     ${rc.on ? `<p class="hint" style="margin:6px 0 0">Saved to Videos/${esc(g.title)}/ as “${esc(rc.series || g.title)} - Part N”. OBS starts by itself if it isn't open.</p>` : ""}${recs ? `<p style="margin:6px 0 0"><small>Recorded:</small>${recs}</p>` : ""}</div>`;
-  return lastExitLine(g) + vers + upd + st + rec + emu + saves + '<div id="ach"></div><div id="shots"></div>';
+  const wp = g.wine_prefix;
+  const autoName = g.proton_auto && g.proton_auto.good ? ((S.protons || []).find((p) => p.value === g.proton_auto.good) || { name: g.proton_auto.good }).name : "";
+  const wine = wp
+    ? `<div class="sec" id="winesec"><h5>Windows compatibility</h5>
+      <label class="f"><span>Proton</span><select class="in" onchange="setProton(this.value)"><option value="">Automatic${autoName ? " — using " + esc(autoName) : " — picks the best one"}</option>${(S.protons || []).map((p) => `<option value="${esc(p.value)}" ${g.proton === p.value ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select></label>
+      <p class="hint" style="margin:-4px 0 10px">“GE-Proton (latest)” keeps itself up to date. Automatic tries the next version by itself if the game crashes at startup.</p>
+      <div class="row"><span style="flex:1">Wine setup: ${wp.custom ? "the prefix you picked" : wp.shared ? "shared with your other Windows games" : "its own, separate from other games"}<br><small style="color:var(--mute)">${esc(wp.path)}</small></span>${wp.shared ? `<button class="btn sm" title="Copies the shared prefix, so saves and settings come along. Fixes and installs for this game then stop affecting the others." onclick="ownPrefix(this)">Give it its own</button>` : ""}</div></div>`
+    : "";
+  return lastExitLine(g) + vers + upd + st + rec + emu + wine + saves + '<div id="ach"></div><div id="shots"></div>';
 }
 function dropColl(i) {
   const c = [...(S.cur.collections || [])];
@@ -1943,7 +1974,12 @@ function lastExitLine(g) {
   const x = g.last_exit;
   if (!x) return "";
   const bad = x.code && x.seconds < 60;
-  return `<div class="sec" style="${bad ? "border-color:#ff5d5d80" : ""}"><h5>Last launch</h5><div class="row"><span style="flex:1">${bad ? `⚠ Closed with error ${x.code} after ${x.seconds}s` : `Ran for ${fmtTime(Math.round(x.seconds / 60)) || "under a minute"}`} · ${ago(x.time)}</span><button class="btn sm" onclick="showLog(${jsq(g.id)})">Show log</button><button class="btn sm" onclick="copyDebug(${jsq(g.id)})">Copy debug info</button></div></div>`;
+  const w = x.why;
+  const why = w
+    ? `<div style="margin:8px 0 4px"><b>${esc(w.why)}</b><br><span style="color:var(--mute)">${esc(w.fix)}</span>${w.line ? `<pre style="white-space:pre-wrap;font-size:12px;margin:6px 0 0;opacity:.8">${esc(w.line)}</pre>` : ""}</div>
+       <div class="row" style="margin-bottom:6px"><button class="btn sm primary" onclick="play(${jsq(g.id)})">↻ Launch again</button>${w.retry_proton ? `<button class="btn sm" onclick="document.querySelector('#winesec')?.scrollIntoView({behavior:'smooth'})" title="Automatic already moves on to the next Proton version on the next launch">Choose a Proton version…</button>` : ""}</div>`
+    : "";
+  return `<div class="sec" style="${bad ? "border-color:#ff5d5d80" : ""}"><h5>${w ? "⚠ Didn't start" : "Last launch"}</h5>${why}<div class="row"><span style="flex:1">${bad ? `Closed with error ${x.code} after ${x.seconds}s` : `Ran for ${fmtTime(Math.round(x.seconds / 60)) || "under a minute"}`} · ${ago(x.time)}</span><button class="btn sm" onclick="showLog(${jsq(g.id)})">Show log</button><button class="btn sm" onclick="copyDebug(${jsq(g.id)})">Copy debug info</button></div></div>`;
 }
 /* ---------- achievements ---------- */
 const achPct = (g) => (g.ach_total ? Math.floor((100 * g.ach_got) / g.ach_total) : 0);

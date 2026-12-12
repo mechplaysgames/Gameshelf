@@ -203,9 +203,64 @@ def game_exe(g: dict) -> Path | None:
     return Path(f) if f and f.lower().endswith((".exe", ".bat", ".msi")) else None
 
 
+def shared_prefix() -> str:
+    return os.path.expanduser(load_config().get("wineprefix") or str(HOME / "Games/umu/umu-default"))
+
+
+def own_prefix_path(g: dict) -> str:
+    """Where a game's own Wine prefix lives: ~/Games/umu/<title>-<short id>."""
+    import hashlib  # noqa: PLC0415
+    slug = re.sub(r"[^A-Za-z0-9]+", "-", g.get("title") or "game").strip("-")[:40] or "game"
+    return str(HOME / "Games/umu" / f"{slug}-{hashlib.sha1(g['id'].encode()).hexdigest()[:6]}")
+
+
 def game_prefix(g: dict) -> str:
+    """The Wine prefix a Windows game uses: the one you picked, else its own one; games that were already set up in
+    the shared prefix before 1.21 keep using it (extra.prefix_shared) until you move them."""
     ex = json.loads(g.get("extra") or "{}")
-    return os.path.expanduser(ex.get("prefix") or load_config().get("wineprefix") or str(HOME / "Games/umu/umu-default"))
+    if ex.get("prefix"):
+        return os.path.expanduser(ex["prefix"])
+    if ex.get("prefix_shared") or load_config().get("prefix_per_game") is False:
+        return shared_prefix()
+    return own_prefix_path(g)
+
+
+def keep_existing_games_in_shared_prefix(db) -> int:
+    """Once, when per-game prefixes arrive: Windows games that already ran (their saves and fixes live in the shared
+    prefix) keep using it, so nothing that works changes. Returns how many were kept."""
+    if load_config().get("prefix_per_game_since"):
+        return 0
+    n = 0
+    for g in db.all():
+        ex = json.loads(g.get("extra") or "{}")
+        if not game_exe(g) or ex.get("prefix") or ex.get("prefix_shared"):
+            continue
+        if g.get("playtime") or g.get("last_played") or ex.get("proton_auto") or ex.get("last_exit") or ex.get("fixes"):
+            ex["prefix_shared"] = True
+            db.update(g["id"], extra=json.dumps(ex))
+            n += 1
+    from gs_util import update_config  # noqa: PLC0415
+    update_config(prefix_per_game_since=int(time.time()))
+    return n
+
+
+def move_to_own_prefix(db, g: dict) -> str:
+    """Give a game that uses the shared prefix its own, starting as a copy of the shared one (saves and settings come
+    along; on Btrfs the copy takes no extra space until something changes)."""
+    ex = json.loads(g.get("extra") or "{}")
+    src, dest = shared_prefix(), own_prefix_path(g)
+    if not ex.get("prefix_shared") and not ex.get("prefix"):
+        return dest
+    if Path(src).is_dir() and not Path(dest).exists():
+        Path(dest).parent.mkdir(parents=True, exist_ok=True)
+        r = subprocess.run(["cp", "-a", "--reflink=auto", src, dest], capture_output=True, text=True)
+        if r.returncode != 0:
+            shutil.rmtree(dest, ignore_errors=True)
+            raise RuntimeError("Couldn't copy the shared Wine prefix: " + (r.stderr.strip()[-200:] or "unknown error"))
+    ex.pop("prefix_shared", None)
+    ex.pop("prefix", None)
+    db.update(g["id"], extra=json.dumps(ex))
+    return dest
 
 
 def bundled_d3d8(exe: Path) -> str:

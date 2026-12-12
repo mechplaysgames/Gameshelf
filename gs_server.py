@@ -226,6 +226,10 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
                     pg["group_playtime"] = sum(x.get("playtime") or 0 for x in grp)
                 gex = json.loads(g.get("extra") or "{}")
                 pg["record"] = gex.get("record") or {}
+                from gs_tuning import game_exe, game_prefix  # noqa: PLC0415
+                if game_exe(g):
+                    pg["wine_prefix"] = {"path": game_prefix(g), "shared": bool(gex.get("prefix_shared")) and not gex.get("prefix"),
+                                         "custom": bool(gex.get("prefix"))}
                 pg["recordings"] = [r for r in (gex.get("recordings") or [])[-10:]][::-1]
                 ov = overlay_profile(db, [pg])
                 if not ov:
@@ -259,7 +263,8 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
                 return self.send(200, {**lib.status, "meta_pending": pend, "meta_current": meta.current, "version": VERSION,
                                        "update": {**updater.state, "just_updated": note}, "events": launcher.events[-5:],
                                        "running": [{"id": i, "title": (db.get(i) or {}).get("title", ""),
-                                                    "can_quit": i in launcher.running and launcher.running[i].poll() is None,
+                                                    "can_quit": (i in launcher.running and launcher.running[i].poll() is None)
+                                                    or i in (getattr(getattr(launcher, "watcher", None), "active", None) or {}),
                                                     "since": (getattr(launcher, "started", {}) or {}).get(i)}
                                                    for i in running_games(launcher)],
                                        "recording": dict(gs_obs.CURRENT.status) if gs_obs.CURRENT else {},
@@ -345,6 +350,14 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
                 if active_profile().get("kids") and is_mature(db.get(b["id"]) or {"extra": "{}"}):
                     raise RuntimeError("That game isn't available in this profile")
                 return {"result": launcher.launch(b["id"])}
+            if path == "/api/game/own_prefix":
+                g = db.get(b.get("id", ""))
+                if not g:
+                    raise RuntimeError("Game not found")
+                if g["id"] in launcher.running and launcher.running[g["id"]].poll() is None:
+                    raise RuntimeError("Close the game first")
+                from gs_tuning import move_to_own_prefix  # noqa: PLC0415
+                return {"ok": True, "path": move_to_own_prefix(db, g)}
             if path == "/api/game/record":
                 g = db.get(b.get("id", ""))
                 if not g:

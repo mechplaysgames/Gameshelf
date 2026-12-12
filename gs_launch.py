@@ -156,7 +156,8 @@ class Launcher:
             kind = _kind(f) or ("exe" if f.suffix.lower() in (".exe", ".msi", ".bat") else None)
             if kind == "exe" or f.suffix.lower() in (".msi", ".bat"):
                 umu = which_any("umu-run")
-                env["WINEPREFIX"] = os.path.expanduser(extra.get("prefix") or cfg.get("wineprefix") or str(HOME / "Games/umu/umu-default"))
+                from gs_tuning import game_prefix  # noqa: PLC0415
+                env["WINEPREFIX"] = game_prefix(g)
                 Path(env["WINEPREFIX"]).mkdir(parents=True, exist_ok=True)
                 apply_fixes(g, extra, env, f, dry)
                 if umu:
@@ -259,6 +260,14 @@ class Launcher:
                 if cur:
                     ex = json.loads(cur.get("extra") or "{}")
                     ex["last_exit"] = {"code": rc, "seconds": secs, "time": int(time.time()), "log": str(logpath)}
+                    if secs < 30 and rc not in (0, None) and not getattr(p, "gs_force_quit", False):
+                        try:              # it didn't really start: say why, in plain words
+                            from gs_diagnose import diagnose  # noqa: PLC0415
+                            d = diagnose(Path(logpath).read_text(errors="replace"), rc, secs, windows=bool(proton))
+                            ex["last_exit"]["why"] = d
+                            self.note(f"{cur['title']} didn't start: {d['why']}")
+                        except Exception as e:  # noqa: BLE001
+                            log("diagnose:", repr(e))
                     self.db.update(gid, extra=json.dumps(ex))
                     cur = self.db.get(gid)
                 if cur and secs >= 60:
@@ -321,12 +330,112 @@ class Launcher:
             grew = bool(new)
         return out
 
+    LAUNCHERS = {"steam", "steamwebhelper", "heroic", "lutris", "gameshelf", "python3", "bash", "sh", "kwin_wayland",
+                 "plasmashell", "obs", "electron", "gameshelf-desktop"}
+    WINE_HELPERS = {"wineserver", "wine64-preloader", "wine-preloader", "services.exe", "winedevice.exe", "plugplay.exe",
+                    "explorer.exe", "rpcss.exe", "svchost.exe", "tabtip.exe", "conhost.exe", "start.exe", "rundll32.exe",
+                    "steam.exe", "wineboot.exe", "winemenubuilder.exe"}
+
+    def external_pids(self, g: dict) -> set[int]:
+        """Processes of a game started by Steam, Heroic, Lutris or from its folder (not by Gameshelf): found by Steam's
+        game ID, which Steam puts on every process it launches, or by the game's install folder; plus the Wine helpers
+        left running in that game's prefix. Never Steam, Heroic, Gameshelf or anything outside the game."""
+        appid = str(g.get("steam_appid") or "") if g.get("source") == "steam" else ""
+        path = (g.get("path") or "").lower().rstrip("/")
+        if len(path) < 12 or path in (str(HOME).lower(), str(HOME / "Games").lower()):
+            path = ""
+        for f in load_config().get("folders", []):        # a library folder itself says nothing about which game
+            if path and os.path.expanduser(f.get("path", "")).lower().rstrip("/") == path:
+                path = ""
+        if not appid and not path:
+            return set()
+        me, info, found = os.getpid(), {}, set()
+        for d in os.listdir("/proc"):
+            if not d.isdigit() or int(d) == me:
+                continue
+            pid = int(d)
+            try:
+                stat = Path(f"/proc/{pid}/stat").read_text()
+                comm = stat[stat.index("(") + 1:stat.rindex(")")]
+                fields = stat[stat.rindex(")") + 2:].split()
+                if fields[0] == "Z":
+                    continue
+                cmd = Path(f"/proc/{pid}/cmdline").read_bytes().replace(b"\0", b" ").decode(errors="replace")
+            except (OSError, ValueError, IndexError):
+                continue
+            info[pid] = (comm, int(fields[1]))
+            if comm.lower() in self.LAUNCHERS and not (appid and f"AppId={appid} " in cmd + " " and "reaper" in cmd):
+                continue
+            norm = cmd.lower().replace("\\", "/").replace("z:/", "/")
+            hit = False
+            if appid and ("reaper" in cmd and f"AppId={appid} " in cmd + " "):
+                hit = True
+            if not hit and path and (path + "/" in norm or norm.startswith(path)):
+                hit = True
+            if not hit and appid:
+                try:
+                    env = Path(f"/proc/{pid}/environ").read_bytes().split(b"\0")
+                    hit = f"SteamAppId={appid}".encode() in env or f"SteamGameId={appid}".encode() in env
+                except OSError:
+                    pass
+            if hit:
+                found.add(pid)
+        grew = True
+        while grew:                     # children of the game's processes
+            new = {pid for pid, (comm, pp) in info.items() if pp in found and pid not in found and comm.lower() not in self.LAUNCHERS}
+            found |= new
+            grew = bool(new)
+        prefixes = set()
+        for pid in found:               # the Wine prefix(es) the game runs in
+            try:
+                for kv in Path(f"/proc/{pid}/environ").read_bytes().split(b"\0"):
+                    if kv.startswith(b"WINEPREFIX="):
+                        prefixes.add(kv[11:].rstrip(b"/"))
+                    elif kv.startswith(b"STEAM_COMPAT_DATA_PATH="):
+                        prefixes.add(kv[23:].rstrip(b"/") + b"/pfx")
+            except OSError:
+                pass
+        if prefixes:
+            for pid, (comm, _pp) in info.items():
+                if pid in found or comm.lower() not in self.WINE_HELPERS:
+                    continue
+                try:
+                    env = Path(f"/proc/{pid}/environ").read_bytes().split(b"\0")
+                except OSError:
+                    continue
+                if any(kv.startswith(b"WINEPREFIX=") and kv[11:].rstrip(b"/") in prefixes for kv in env):
+                    found.add(pid)
+        return found
+
     def stop(self, gid: str, grace: float = 5.0) -> str:
-        """Force quit a game Gameshelf launched: ask nicely (SIGTERM), then insist (SIGKILL)."""
+        """Force quit a game: ask nicely (SIGTERM), then insist (SIGKILL). Works for games Gameshelf started and for
+        ones it sees running from Steam, Heroic, Lutris or their folder."""
         p = self.running.get(gid)
         if not p or p.poll() is not None:
-            return "not running"
+            g = self.db.get(gid)
+            if not g:
+                return "not running"
+            left = lambda: self.external_pids(g)      # noqa: E731
+            if not left():
+                return "not running"
+            for sig in (signal.SIGTERM, signal.SIGKILL):
+                for pid in left():
+                    try:
+                        os.kill(pid, sig)
+                    except OSError:
+                        pass
+                end = time.time() + grace
+                while time.time() < end and left():
+                    time.sleep(0.2)
+                if not left():
+                    break
+            w = getattr(self, "watcher", None)
+            if w and not left():
+                w.active.pop(gid, None)
+            self.note(f"Force quit {g.get('title') or gid}.")
+            return "stopped" if not left() else "still running"
         tag = (getattr(self, "tags", {}) or {}).get(gid)
+        p.gs_force_quit = True
         left = lambda: self.game_pids(gid, p, tag)     # noqa: E731
         for sig in (signal.SIGTERM, signal.SIGKILL):
             for pid in left():
