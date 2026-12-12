@@ -577,20 +577,31 @@ document.addEventListener("click", (e) => {
   if (f) { setFocus(f, true); press(); }
   else if (e.target.closest("#saver")) hideSaver();
 });
-let prev = {}, rep = {};
+let prev = {}, rep = {}, centered = {}, lastIn = {};
+function padInput(k, now, pad) {
+  // Steam makes a virtual copy of your controller: the same press from two controllers at once counts once
+  const l = lastIn[k];
+  if (l && l.pad !== pad && now - l.t < 60) return;
+  lastIn[k] = { pad, t: now };
+  input(k);
+}
 function padLoop() {
   const now = performance.now();
   for (const p of navigator.getGamepads ? navigator.getGamepads() : []) {
-    if (!p) continue;
-    padKind = /054c|playstation|dualsense|dualshock|wireless controller/i.test(p.id) ? "ps" : "xbox";
+    if (!p || p.mapping !== "standard") continue;
+    if (!/28de/i.test(p.id)) padKind = /054c|playstation|dualsense|dualshock|wireless controller \(/i.test(p.id) ? "ps" : "xbox";
     const b = (i) => !!(p.buttons[i] && (p.buttons[i].pressed || p.buttons[i].value > 0.5));
+    // a stick only counts once it has been seen resting in the middle (some pads report 1.0 until first moved)
+    const c = (centered[p.index] = centered[p.index] || [false, false]);
+    for (const i of [0, 1]) if (Math.abs(p.axes[i] || 0) < 0.3) c[i] = true;
+    const ax = (i) => (c[i] ? p.axes[i] || 0 : 0);
     const st = { a: b(0), b: b(1), x: b(2), y: b(3), lb: b(4), rb: b(5), lt: b(6), rt: b(7), start: b(9),
-      up: b(12) || p.axes[1] < -0.55, down: b(13) || p.axes[1] > 0.55, left: b(14) || p.axes[0] < -0.55, right: b(15) || p.axes[0] > 0.55 };
+      up: b(12) || ax(1) < -0.55, down: b(13) || ax(1) > 0.55, left: b(14) || ax(0) < -0.55, right: b(15) || ax(0) > 0.55 };
     const was = prev[p.index] || {};
     for (const k of Object.keys(st)) {
       if (!st[k]) { rep[p.index + k] = 0; continue; }
-      if (!was[k]) { input(k); rep[p.index + k] = now + 400; }
-      else if (["up", "down", "left", "right", "lt", "rt"].includes(k) && now >= rep[p.index + k]) { input(k); rep[p.index + k] = now + 120; }
+      if (!was[k]) { padInput(k, now, p.index); rep[p.index + k] = now + 400; }
+      else if (["up", "down", "left", "right", "lt", "rt"].includes(k) && now >= rep[p.index + k]) { padInput(k, now, p.index); rep[p.index + k] = now + 120; }
     }
     prev[p.index] = st;
   }

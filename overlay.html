@@ -88,19 +88,27 @@ document.addEventListener("keydown", (e) => {
 });
 
 // Controller: D-pad / left stick to move, A to choose, B or Start to resume
-let prev = {}, ready = false;
+let prev = {}, ready = false, centered = {}, lastIn = {};
 setTimeout(() => (ready = true), 600);          // don't react to the combo that's still held down
+function once(k, pad, fn) {                    // Steam's virtual copy of the controller: one press, not two
+  const now = performance.now(), l = lastIn[k];
+  if (l && l.pad !== pad && now - l.t < 60) return;
+  lastIn[k] = { pad, t: now };
+  fn();
+}
 function padLoop() {
   for (const p of navigator.getGamepads ? navigator.getGamepads() : []) {
-    if (!p) continue;
+    if (!p || p.mapping !== "standard") continue;
     const b = (i) => !!(p.buttons[i] && p.buttons[i].pressed);
-    const st = { up: b(12) || p.axes[1] < -0.6, down: b(13) || p.axes[1] > 0.6, a: b(0), b: b(1), start: b(9) };
+    if (Math.abs(p.axes[1] || 0) < 0.3) centered[p.index] = true;      // ignore a stick until it has rested in the middle
+    const ay = centered[p.index] ? p.axes[1] || 0 : 0;
+    const st = { up: b(12) || ay < -0.6, down: b(13) || ay > 0.6, a: b(0), b: b(1), start: b(9) };
     const was = prev[p.index] || {};
     if (ready) {
-      if (st.up && !was.up) move(-1);
-      if (st.down && !was.down) move(1);
-      if (st.a && !was.a) press();
-      if ((st.b && !was.b) || (st.start && !was.start)) resume();
+      if (st.up && !was.up) once("up", p.index, () => move(-1));
+      if (st.down && !was.down) once("down", p.index, () => move(1));
+      if (st.a && !was.a) once("a", p.index, press);
+      if ((st.b && !was.b) || (st.start && !was.start)) once("b", p.index, resume);
     }
     prev[p.index] = st;
   }

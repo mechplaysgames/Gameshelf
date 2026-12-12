@@ -114,6 +114,7 @@ These come from Steam's store, libretro's box-art collection (for ROMs) and Wiki
 - **Uninstall:** delete `~/.local/share/gameshelf` (your library, covers and backups: keep a backup file if you might come back), `~/.config/gameshelf`, `~/.cache/gameshelf`, `~/.local/bin/gameshelf` and `~/.local/share/applications/gameshelf.desktop`.
 
 ## What's new
+- **1.22.1:** controllers whose stick reports "pushed" while idle (some 8BitDo pads) no longer move the selection by themselves, and Steam's virtual copy of your controller no longer makes presses count twice (couch mode, the overlay and the library).
 - **1.22:** a new couch mode for the living room: dashboard rows, full-screen game pages, controller search, power menu, screensaver and button hints that match your controller.
 - **1.21:** each new Windows game gets its own Wine setup, Force quit and the overlay work for Steam/Heroic/Lutris games too, Gameshelf explains why a game didn't start, and Proton can be picked on the game page.
 - **1.20:** an in-game overlay for the couch: hold Select + Start to resume, quit the game or go back to Gameshelf.

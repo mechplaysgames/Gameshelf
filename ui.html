@@ -4069,6 +4069,7 @@ function padScroll(dy) {
 }
 let padHeld = {},
   padRep = {};
+const padCentered = {};
 function pad() {
   const p = [...(navigator.getGamepads ? navigator.getGamepads() : [])].find(Boolean);
   const active = padActive();
@@ -4076,8 +4077,11 @@ function pad() {
     padWasActive = false;
   }
   const read = () => {
-    const b = (i) => p.buttons[i] && p.buttons[i].pressed,
-      ax = p.axes || [];
+    const b = (i) => p.buttons[i] && p.buttons[i].pressed;
+    // a stick only counts once it has rested in the middle: some pads (8BitDo) report 1.0 until first moved
+    const c = (padCentered[p.index] = padCentered[p.index] || []);
+    (p.axes || []).forEach((v, i) => { if (Math.abs(v) < 0.3) c[i] = true; });
+    const ax = (p.axes || []).map((v, i) => (c[i] ? v : 0));
     return {
       a: b(0),
       b: b(1),
