@@ -1,0 +1,662 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Gameshelf</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{--bg:#07090d;--txt:#f2f4f8;--mute:#9ba4b6;--dim:#6b7486;--accent:#ff9a4d;--accent2:#7c9cff;--card:#141822;--bad:#ff6b6b;
+  --u:clamp(10px,0.95vh,22px)}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--txt);font:calc(var(--u)*1.7)/1.35 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  overflow:hidden;user-select:none;cursor:none}
+body.mouse{cursor:default}
+img{display:block}
+/* backdrop: the focused game's art */
+#bd{position:fixed;inset:0;z-index:0}
+#bd div{position:absolute;inset:0;background:center/cover no-repeat;opacity:0;transition:opacity .6s ease}
+#bd div.on{opacity:1}
+#bd::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,#07090df2 0%,#07090dcc 38%,#07090d55 70%,#07090d99 100%),
+  linear-gradient(0deg,#07090d 0%,#07090d00 45%)}
+/* top bar */
+#top{position:fixed;top:0;left:0;right:0;height:calc(var(--u)*8);display:flex;align-items:center;gap:calc(var(--u)*1.2);padding:0 calc(var(--u)*5);z-index:5}
+.tab{padding:calc(var(--u)*.7) calc(var(--u)*1.8);border-radius:99px;color:var(--mute);font-weight:600;font-size:calc(var(--u)*1.9);border:3px solid transparent}
+.tab.on{color:var(--txt)}
+.tab.on::after{content:"";display:block;height:3px;border-radius:3px;background:var(--accent);margin-top:4px}
+#top .sp{flex:1}
+#clock{font-size:calc(var(--u)*2);font-weight:600;font-variant-numeric:tabular-nums}
+#recdot{color:#ff5050;font-weight:700;font-size:calc(var(--u)*1.6);display:none}
+.icon{width:calc(var(--u)*4.4);height:calc(var(--u)*4.4);border-radius:50%;display:grid;place-items:center;font-size:calc(var(--u)*2);border:3px solid transparent;color:var(--mute)}
+/* focus ring */
+.f{outline:none;transition:transform .14s ease,box-shadow .14s ease,border-color .14s}
+.f.foc{border-color:var(--txt)!important;color:var(--txt)}
+.card.f.foc{transform:scale(1.08);box-shadow:0 0 0 4px var(--txt),0 18px 40px #000d;z-index:2}
+.btn.f.foc{background:var(--txt);color:#0b0d12}
+/* main scroller */
+#main{position:fixed;inset:calc(var(--u)*8) 0 calc(var(--u)*6) 0;overflow:hidden;z-index:2}
+#scroll{position:absolute;left:0;right:0;top:0;transition:transform .25s ease}
+/* hero */
+.hero{height:calc(var(--u)*44);padding:calc(var(--u)*4) calc(var(--u)*5) 0;display:flex;flex-direction:column;justify-content:flex-end}
+.kicker{color:var(--accent);font-weight:700;letter-spacing:.08em;text-transform:uppercase;font-size:calc(var(--u)*1.5);margin-bottom:calc(var(--u)*1)}
+.hero .logo{max-width:min(46vw,calc(var(--u)*70));max-height:calc(var(--u)*16);object-fit:contain;object-position:left bottom;filter:drop-shadow(0 6px 20px #000c)}
+.hero h1{font-size:calc(var(--u)*6);margin:0;line-height:1.05;max-width:60vw;text-shadow:0 4px 30px #000}
+.meta{color:#cfd5e2;margin:calc(var(--u)*1.4) 0 calc(var(--u)*2);font-size:calc(var(--u)*1.8)}
+.meta b{color:var(--txt)}
+.btns{display:flex;gap:calc(var(--u)*1.4)}
+.btn{display:inline-flex;align-items:center;gap:calc(var(--u)*1);padding:calc(var(--u)*1.3) calc(var(--u)*3);border-radius:calc(var(--u)*1.2);
+  background:#ffffff1c;backdrop-filter:blur(8px);color:var(--txt);font-weight:700;font-size:calc(var(--u)*1.9);border:3px solid transparent;white-space:nowrap}
+.btn.primary{background:var(--accent);color:#1a0d06}
+.btn.danger.foc{background:var(--bad);color:#fff}
+/* rows */
+.row{padding:calc(var(--u)*2.4) 0 0}
+.row h2{margin:0 0 calc(var(--u)*1.1) calc(var(--u)*5);font-size:calc(var(--u)*2.1);font-weight:700;color:#dfe4ee}
+.strip{display:flex;gap:calc(var(--u)*1.6);padding:calc(var(--u)*1) calc(var(--u)*5) calc(var(--u)*1.6);overflow:hidden;scroll-behavior:smooth}
+.card{flex:0 0 auto;width:calc(var(--u)*17);aspect-ratio:2/3;border-radius:calc(var(--u)*1);overflow:hidden;position:relative;background:var(--card);border:3px solid transparent}
+.card img{width:100%;height:100%;object-fit:cover}
+.card .badge{position:absolute;left:8px;bottom:8px;right:8px;font-size:calc(var(--u)*1.25);font-weight:700;color:#fff;text-shadow:0 1px 6px #000}
+.card .run{position:absolute;top:8px;left:8px;background:#2ecc71;color:#06260f;font-weight:800;font-size:calc(var(--u)*1.2);padding:2px 8px;border-radius:99px}
+.card .rec{position:absolute;top:8px;right:8px;background:#ff3b3b;width:calc(var(--u)*1.4);height:calc(var(--u)*1.4);border-radius:50%;box-shadow:0 0 0 3px #0008}
+/* title card for games without a cover */
+.tcard{position:absolute;inset:0;display:flex;flex-direction:column;justify-content:space-between;padding:calc(var(--u)*1.4);
+  background:linear-gradient(160deg,var(--c1),var(--c2))}
+.tcard .p{font-size:calc(var(--u)*1.2);font-weight:800;letter-spacing:.08em;text-transform:uppercase;opacity:.85}
+.tcard .t{font-size:calc(var(--u)*2.1);font-weight:800;line-height:1.1;text-shadow:0 2px 10px #0006}
+/* library grid */
+.grid{display:grid;grid-template-columns:repeat(auto-fill,calc(var(--u)*17));gap:calc(var(--u)*2.2) calc(var(--u)*1.6);padding:calc(var(--u)*2) calc(var(--u)*7) calc(var(--u)*4) calc(var(--u)*5)}
+.ghead{padding:calc(var(--u)*3) calc(var(--u)*5) 0;display:flex;align-items:baseline;gap:calc(var(--u)*2)}
+.ghead h1{margin:0;font-size:calc(var(--u)*3.6)}
+.chips{display:flex;gap:calc(var(--u)*1);padding:calc(var(--u)*1.6) calc(var(--u)*5) 0;flex-wrap:wrap}
+.chip{padding:calc(var(--u)*.6) calc(var(--u)*1.6);border-radius:99px;background:#ffffff14;color:var(--mute);font-weight:600;border:3px solid transparent;font-size:calc(var(--u)*1.6)}
+.chip.on{background:var(--accent);color:#1a0d06}
+#letter{position:fixed;right:calc(var(--u)*2.4);top:50%;transform:translateY(-50%);font-size:calc(var(--u)*7);font-weight:900;color:#ffffff22;z-index:3;display:none}
+/* search */
+.search{display:grid;grid-template-columns:auto 1fr;gap:calc(var(--u)*4);padding:calc(var(--u)*3) calc(var(--u)*5)}
+.qbox{font-size:calc(var(--u)*3.2);font-weight:700;min-height:calc(var(--u)*5);border-bottom:3px solid var(--accent);margin-bottom:calc(var(--u)*2);white-space:nowrap;overflow:hidden}
+.qbox .ph{color:var(--dim)}
+.kb{display:grid;grid-template-columns:repeat(7,calc(var(--u)*5.6));gap:calc(var(--u)*.8)}
+.key{height:calc(var(--u)*5.6);border-radius:calc(var(--u)*.8);background:#ffffff14;display:grid;place-items:center;font-weight:700;font-size:calc(var(--u)*2);border:3px solid transparent}
+.key.wide{grid-column:span 2}
+.key.f.foc{background:var(--txt);color:#0b0d12}
+.results .grid{padding:0}
+/* game page */
+.gp{height:100%;display:grid;grid-template-columns:minmax(0,1fr) calc(var(--u)*46);gap:calc(var(--u)*5);padding:calc(var(--u)*3) calc(var(--u)*5)}
+.gp .left{display:flex;flex-direction:column;justify-content:flex-end;padding-bottom:calc(var(--u)*4)}
+.gp .side{align-self:end;padding-bottom:calc(var(--u)*4)}
+.gp .side img{width:100%;border-radius:calc(var(--u)*1.2);box-shadow:0 20px 60px #000c}
+.gp .desc{color:#c3cad8;max-width:60ch;display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden;margin:calc(var(--u)*1.6) 0 0;font-size:calc(var(--u)*1.7)}
+.stats{display:flex;gap:calc(var(--u)*4);margin:calc(var(--u)*2.4) 0 0}
+.stat .v{font-size:calc(var(--u)*2.6);font-weight:800}
+.stat .k{color:var(--mute);font-size:calc(var(--u)*1.4);text-transform:uppercase;letter-spacing:.06em}
+.parts{margin-top:calc(var(--u)*2);color:var(--mute);font-size:calc(var(--u)*1.5)}
+/* sheet (menus) */
+#sheet{position:fixed;inset:0;z-index:20;display:none;background:#000a;backdrop-filter:blur(10px)}
+#sheet.show{display:grid;place-items:center}
+.panel{width:min(calc(var(--u)*56),90vw);background:#121620ee;border:1px solid #ffffff1a;border-radius:calc(var(--u)*2);padding:calc(var(--u)*3)}
+.panel h3{margin:0 0 calc(var(--u)*2);font-size:calc(var(--u)*2.4)}
+.mi{display:flex;align-items:center;gap:calc(var(--u)*1.4);padding:calc(var(--u)*1.4) calc(var(--u)*1.8);border-radius:calc(var(--u)*1);font-weight:600;font-size:calc(var(--u)*1.9);border:3px solid transparent;margin:4px 0}
+.mi .r{margin-left:auto;color:var(--mute);font-weight:500}
+.mi.f.foc{background:var(--txt);color:#0b0d12}
+.mi.f.foc .r{color:#333}
+.mi.danger.f.foc{background:var(--bad);color:#fff}
+/* hints */
+#hints{position:fixed;left:0;right:0;bottom:0;height:calc(var(--u)*6);display:flex;justify-content:flex-end;align-items:center;gap:calc(var(--u)*3);padding:0 calc(var(--u)*5);z-index:5;color:var(--mute);font-size:calc(var(--u)*1.6);font-weight:600}
+.g{display:inline-grid;place-items:center;width:calc(var(--u)*2.8);height:calc(var(--u)*2.8);border-radius:50%;background:#ffffff1f;color:var(--txt);font-weight:800;font-size:calc(var(--u)*1.4);margin-right:calc(var(--u)*.7)}
+.g.pill{width:auto;padding:0 calc(var(--u)*1);border-radius:calc(var(--u)*.8)}
+.xa{background:#4caf50;color:#fff}.xb{background:#e53935;color:#fff}.xx{background:#1e88e5;color:#fff}.xy{background:#fbc02d;color:#222}
+/* toast */
+#toast{position:fixed;left:50%;bottom:calc(var(--u)*9);transform:translateX(-50%) translateY(20px);opacity:0;transition:.25s;z-index:30;
+  background:#1a1f2bee;padding:calc(var(--u)*1.4) calc(var(--u)*3);border-radius:99px;font-weight:600}
+#toast.show{opacity:1;transform:translateX(-50%)}
+/* screensaver */
+#saver{position:fixed;inset:0;z-index:50;background:#000;display:none}
+#saver.show{display:block}
+#saver .img{position:absolute;inset:-6%;background:center/cover no-repeat;opacity:0;transition:opacity 2.5s ease;filter:brightness(.45)}
+#saver .img.on{opacity:1;animation:pan 26s linear forwards}
+@keyframes pan{from{transform:scale(1.04) translate(-1.5%,-1%)}to{transform:scale(1.14) translate(1.5%,1%)}}
+#saver .clk{position:absolute;right:calc(var(--u)*6);bottom:calc(var(--u)*6);font-size:calc(var(--u)*9);font-weight:200;color:#fff;opacity:.8;font-variant-numeric:tabular-nums;transition:transform 60s linear}
+#saver .sub{font-size:calc(var(--u)*2);font-weight:500;opacity:.8;text-align:right}
+.empty{color:var(--mute);padding:calc(var(--u)*4) calc(var(--u)*5)}
+</style></head>
+<body>
+<div id="bd"><div></div><div></div></div>
+<div id="top">
+  <div class="tab f" data-tab="home">Home</div>
+  <div class="tab f" data-tab="library">Library</div>
+  <div class="tab f" data-tab="search">Search</div>
+  <div class="sp"></div>
+  <span id="recdot">● REC</span>
+  <span id="clock"></span>
+  <div class="icon f" id="powerbtn" title="Power">⏻</div>
+</div>
+<div id="main"><div id="scroll"></div></div>
+<div id="letter"></div>
+<div id="hints"></div>
+<div id="sheet"></div>
+<div id="toast"></div>
+<div id="saver"><div class="img"></div><div class="img"></div><div class="clk"><div id="sclock"></div><div class="sub" id="sdate"></div></div></div>
+<script>
+const TOKEN = "__TOKEN__";
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+async function api(path, body) {
+  const r = await fetch(path, body ? { method: "POST", headers: { "X-Token": TOKEN, "Content-Type": "application/json" }, body: JSON.stringify(body) }
+                                   : { headers: { "X-Token": TOKEN } });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || j.error) throw new Error(j.error || r.statusText);
+  return j;
+}
+const S = { games: [], view: "home", tab: "home", running: [], recording: null, cur: null, plat: "All", q: "", back: [],
+  sounds: localStorage.getItem("couch_sounds") === "1", saverMin: +(localStorage.getItem("couch_saver") || 5) };
+
+/* ---------- helpers ---------- */
+const fmtMin = (m) => !m ? "" : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? " " + (m % 60) + " min" : ""}`;
+function ago(t) {
+  if (!t) return "";
+  const d = (Date.now() / 1000 - t) / 86400;
+  return d < 1 ? "today" : d < 2 ? "yesterday" : d < 30 ? `${Math.floor(d)} days ago` : new Date(t * 1000).toLocaleDateString();
+}
+const PCOL = { "PlayStation": ["#2b4bb8", "#121c4a"], "PlayStation 2": ["#1d2f7a", "#0b1030"], "PlayStation 3": ["#1a1a2e", "#3d3d5c"],
+  "PC": ["#3a3f4c", "#161921"], "Nintendo 64": ["#2e7d32", "#0b2a0e"], "GameCube": ["#5e35b1", "#1e0f40"], "Super Nintendo": ["#6d4c9e", "#231637"],
+  "Game Boy Advance": ["#3949ab", "#151a45"], "Xbox": ["#2e7d32", "#0d220e"], "Xbox 360": ["#7cb342", "#1c2b0b"], "Nintendo Switch": ["#d32f2f", "#3a0b0b"] };
+function cardHTML(g, i) {
+  const [c1, c2] = PCOL[g.platform] || ["#37474f", "#11181c"];
+  const run = S.running.some((r) => r.id === g.id);
+  const art = g.cover ? `<img loading="lazy" src="${esc(g.cover)}" onerror="this.replaceWith(tcard(this.closest('.card')))">` : "";
+  return `<div class="card f" data-id="${esc(g.id)}" style="--c1:${c1};--c2:${c2}">${art || tcardHTML(g)}${run ? '<span class="run">PLAYING</span>' : ""}${S.recording === g.id ? '<span class="rec"></span>' : ""}</div>`;
+}
+const tcardHTML = (g) => `<div class="tcard"><span class="p">${esc(g.platform || "")}</span><span class="t">${esc(g.title)}</span></div>`;
+function tcard(card) {
+  const g = byId(card.dataset.id);
+  const d = document.createElement("div");
+  d.innerHTML = tcardHTML(g || { title: "", platform: "" });
+  return d.firstChild;
+}
+const byId = (id) => S.games.find((g) => g.id === id);
+const lib = () => S.games.filter((g) => g.installed && !g.hidden && g.primary !== false);
+
+/* ---------- backdrop ---------- */
+let bdi = 0, bdTimer = 0, bdUrl = "";
+function backdrop(g) {
+  clearTimeout(bdTimer);
+  bdTimer = setTimeout(() => {
+    const url = g && (g.hero || g.cover);
+    if (!url || url === bdUrl) return;
+    bdUrl = url;
+    const els = $$("#bd div");
+    const next = els[bdi = 1 - bdi];
+    next.style.backgroundImage = `url("${url}")`;
+    next.classList.add("on");
+    els[1 - bdi].classList.remove("on");
+  }, 180);
+}
+
+/* ---------- views ---------- */
+function setTab(t) {
+  S.tab = t;
+  S.back = [];
+  $$(".tab").forEach((x) => x.classList.toggle("on", x.dataset.tab === t));
+  show(t);
+}
+function show(view, opts = {}) {
+  S.view = view;
+  $("#letter").style.display = view === "library" ? "block" : "none";
+  ({ home: renderHome, library: renderLibrary, search: renderSearch, game: renderGame })[view](opts);
+  hints();
+  if (!opts.keepFocus) focusFirst();
+}
+function rows() {
+  const L = lib();
+  const out = [];
+  const played = L.filter((g) => g.last_played).sort((a, b) => b.last_played - a.last_played);
+  if (played.length) out.push(["Continue playing", played.slice(0, 15)]);
+  const series = L.filter((g) => g.parts || g.record_on).sort((a, b) => (b.last_recorded || 0) - (a.last_recorded || 0));
+  if (series.length) out.push(["Your series", series]);
+  const fav = L.filter((g) => g.favorite);
+  if (fav.length) out.push(["Favorites", fav]);
+  const added = [...L].filter((g) => g.added_at).sort((a, b) => b.added_at - a.added_at).slice(0, 15);
+  if (added.length) out.push(["Recently added", added]);
+  const plats = [...new Set(L.map((g) => g.platform))].sort((a, b) => (a === "PC") - (b === "PC") || a.localeCompare(b));
+  for (const p of plats) {
+    const list = L.filter((g) => g.platform === p).sort((a, b) => (b.last_played || 0) - (a.last_played || 0) || a.title.localeCompare(b.title));
+    out.push([p, list.slice(0, 40)]);
+  }
+  return out;
+}
+function heroGame() {
+  const run = S.running[0] && byId(S.running[0].id);
+  if (run) return [run, "Playing now"];
+  const last = lib().filter((g) => g.last_played).sort((a, b) => b.last_played - a.last_played)[0];
+  return last ? [last, "Continue playing"] : [lib()[0], "Your library"];
+}
+function heroHTML(g, kicker) {
+  if (!g) return `<div class="hero"><h1>Welcome</h1><div class="meta">Add games in the full Gameshelf (Start → Exit to desktop).</div></div>`;
+  const run = S.running.find((r) => r.id === g.id);
+  const bits = [];
+  if (run && run.since) bits.push(`<b>Playing for ${fmtMin(Math.floor((Date.now() / 1000 - run.since) / 60)) || "a moment"}</b>`);
+  const pt = g.group_playtime || g.playtime;
+  if (pt) bits.push(`${fmtMin(pt)} played`);
+  if (!run && g.last_played) bits.push(`last played ${ago(g.last_played)}`);
+  if (g.parts) bits.push(`${g.parts} part${g.parts > 1 ? "s" : ""} recorded`);
+  if (g.platform) bits.push(esc(g.platform));
+  const title = g.logo ? `<img class="logo" src="${esc(g.logo)}" alt="${esc(g.title)}" onerror="this.outerHTML='<h1>${esc(g.title).replace(/'/g, "")}</h1>'">` : `<h1>${esc(g.title)}</h1>`;
+  return `<div class="hero"><div class="kicker">${esc(kicker)}</div>${title}<div class="meta">${bits.join(" · ")}</div>
+    <div class="btns">${run ? `<div class="btn danger f" data-act="quit" data-id="${esc(g.id)}">⏹ Quit game</div>` :
+      `<div class="btn primary f" data-act="play" data-id="${esc(g.id)}">▶ ${g.last_played ? "Resume" : "Play"}</div>`}
+    <div class="btn f" data-act="open" data-id="${esc(g.id)}">Details</div></div></div>`;
+}
+function renderHome() {
+  const [hg, kick] = heroGame();
+  $("#scroll").innerHTML = heroHTML(hg, kick) + rows().map(([name, list]) =>
+    `<section class="row"><h2>${esc(name)}</h2><div class="strip">${list.map(cardHTML).join("")}</div></section>`).join("") + '<div style="height:20vh"></div>';
+  backdrop(hg);
+}
+function renderLibrary() {
+  const L = lib();
+  const plats = ["All", ...new Set(L.map((g) => g.platform))].sort((a, b) => (a === "All" ? -1 : b === "All" ? 1 : a.localeCompare(b)));
+  const list = L.filter((g) => S.plat === "All" || g.platform === S.plat).sort((a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: "base" }));
+  $("#scroll").innerHTML = `<div class="ghead"><h1>Library</h1><span style="color:var(--mute)">${list.length} games</span></div>
+    <div class="chips">${plats.map((p) => `<div class="chip f ${p === S.plat ? "on" : ""}" data-plat="${esc(p)}">${esc(p)}</div>`).join("")}</div>
+    <div class="grid">${list.map(cardHTML).join("")}</div>`;
+}
+const KEYS = [..."ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890"];
+function renderSearch() {
+  const q = S.q.trim().toLowerCase();
+  const res = q ? lib().filter((g) => g.title.toLowerCase().includes(q)).sort((a, b) => a.title.toLowerCase().indexOf(q) - b.title.toLowerCase().indexOf(q)) : [];
+  $("#scroll").innerHTML = `<div class="search"><div><div class="qbox">${S.q ? esc(S.q) : '<span class="ph">Type a game name</span>'}</div>
+    <div class="kb">${KEYS.map((k) => `<div class="key f" data-key="${k}">${k}</div>`).join("")}
+    <div class="key f wide" data-key=" ">Space</div><div class="key f wide" data-key="back">⌫</div><div class="key f wide" data-key="clear">Clear</div></div></div>
+    <div class="results">${q ? (res.length ? `<div class="grid" style="grid-template-columns:repeat(auto-fill,calc(var(--u)*15))">${res.slice(0, 40).map(cardHTML).join("")}</div>` : '<div class="empty">No games match.</div>') : '<div class="empty">Results show up here as you type.</div>'}</div></div>`;
+}
+async function renderGame(opts) {
+  const id = opts.id || (S.cur && S.cur.id);
+  const g0 = byId(id) || {};
+  let g = g0;
+  try { g = { ...g0, ...(await api("/api/game?id=" + encodeURIComponent(id))) }; } catch {}
+  S.cur = g;
+  const run = S.running.find((r) => r.id === g.id);
+  const pt = g.group_playtime || g.playtime;
+  const last = g.last_exit && g.last_exit.seconds >= 60 ? fmtMin(Math.round(g.last_exit.seconds / 60)) : "";
+  const title = g.logo ? `<img class="logo" style="max-width:min(50vw,calc(var(--u)*70));max-height:calc(var(--u)*16);object-fit:contain;object-position:left bottom" src="${esc(g.logo)}" onerror="this.outerHTML='<h1 style=&quot;font-size:calc(var(--u)*6);margin:0&quot;>${esc(g.title).replace(/'/g, "")}</h1>'">` : `<h1 style="font-size:calc(var(--u)*6);margin:0;line-height:1.05">${esc(g.title)}</h1>`;
+  const recs = (g.recordings || []).slice(0, 3).map((r) => esc(r.file.split("/").pop())).join("<br>");
+  $("#scroll").innerHTML = `<div class="gp" style="height:calc(100vh - var(--u)*14)"><div class="left">
+    <div class="kicker">${esc([g.platform, g.store, g.year].filter(Boolean).join(" · "))}</div>${title}
+    <div class="stats">${pt ? `<div class="stat"><div class="v">${fmtMin(pt)}</div><div class="k">Played</div></div>` : ""}
+      ${g.last_played ? `<div class="stat"><div class="v">${ago(g.last_played)}</div><div class="k">Last played</div></div>` : ""}
+      ${last ? `<div class="stat"><div class="v">${last}</div><div class="k">Last session</div></div>` : ""}
+      ${g.parts ? `<div class="stat"><div class="v">${g.parts}</div><div class="k">Parts recorded</div></div>` : ""}</div>
+    ${g.description ? `<p class="desc">${esc(g.description.replace(/<[^>]+>/g, " "))}</p>` : ""}
+    <div class="btns" style="margin-top:calc(var(--u)*3)">${run ? `<div class="btn danger f" data-act="quit" data-id="${esc(g.id)}">⏹ Quit game</div>` : `<div class="btn primary f" data-act="play" data-id="${esc(g.id)}">▶ Play</div>`}
+      <div class="btn f" data-act="fav" data-id="${esc(g.id)}">${g.favorite ? "★ Favorite" : "☆ Favorite"}</div>
+      <div class="btn f" data-act="rec" data-id="${esc(g.id)}">${g.record && g.record.on ? "● Recording on" : "○ Record with OBS"}</div>
+      <div class="btn f" data-act="more" data-id="${esc(g.id)}">More…</div></div>
+    ${recs ? `<div class="parts">Recent parts:<br>${recs}</div>` : ""}</div>
+    <div class="side">${g.cover ? `<img src="${esc(g.cover)}" onerror="this.remove()">` : ""}</div></div>`;
+  backdrop(g);
+  if (!opts.keepFocus) focusFirst();
+  hints();
+}
+
+/* ---------- focus / spatial navigation ---------- */
+let foc = null;
+function focusables() { return $$(".f").filter((e) => !e.closest("#sheet") || $("#sheet").classList.contains("show")).filter((e) => $("#sheet").classList.contains("show") ? e.closest("#sheet") : !e.closest("#sheet")); }
+function setFocus(el, quiet) {
+  if (!el) return;
+  if (foc) foc.classList.remove("foc");
+  foc = el;
+  el.classList.add("foc");
+  if (!quiet) tick("move");
+  // keep it on screen: rows scroll sideways, the page scrolls up/down
+  const strip = el.closest(".strip");
+  if (strip) strip.scrollTo({ left: el.offsetLeft - strip.clientWidth * 0.08, behavior: "smooth" });
+  const main = $("#main"), sc = $("#scroll");
+  if (main.contains(el) && !el.closest("#sheet")) {
+    const sec = el.closest(".row, .hero, .grid > *, .chips, .gp, .search") || el;
+    let top = 0, n = el.closest(".row") || el;
+    for (let x = n; x && x !== sc; x = x.offsetParent) top += x.offsetTop;
+    const cur = -parseFloat((sc.style.transform.match(/-?[\d.]+/) || [0])[0]);
+    const h = main.clientHeight, eh = n.offsetHeight;
+    let want = cur;
+    if (el.closest(".hero") || S.view === "game" || S.view === "search") want = 0;
+    else if (top - cur < h * 0.12 || top + eh - cur > h * 0.95) want = Math.max(0, top - h * (el.closest(".row") ? 0.42 : 0.3));
+    sc.style.transform = `translateY(${-want}px)`;
+  }
+  if (el.classList.contains("card")) {
+    const g = byId(el.dataset.id);
+    if (g) {
+      backdrop(g);
+      if (S.view === "library") $("#letter").textContent = (g.title[0] || "").toUpperCase();
+    }
+  }
+  if (el.dataset.tab && S.tab !== el.dataset.tab && !$("#sheet").classList.contains("show")) { /* move over tabs without switching */ }
+}
+function focusFirst() {
+  const first = $("#sheet.show .f") || $("#scroll .btn.primary.f, #scroll .btn.danger.f") || $("#scroll .f");
+  setFocus(first, true);
+}
+function rect(e) { return e.getBoundingClientRect(); }
+function move(dir) {
+  const list = focusables();
+  if (!foc || !document.body.contains(foc)) return focusFirst();
+  const a = rect(foc), ax = a.left + a.width / 2, ay = a.top + a.height / 2;
+  let best = null, bs = Infinity;
+  for (const e of list) {
+    if (e === foc) continue;
+    const b = rect(e);
+    if (!b.width) continue;
+    const bx = b.left + b.width / 2, by = b.top + b.height / 2, dx = bx - ax, dy = by - ay;
+    let s;
+    if (dir === "right") { if (b.left < a.right - a.width * 0.4 || Math.abs(dy) > Math.max(a.height, b.height) * 0.6) continue; s = dx + Math.abs(dy) * 3; }
+    else if (dir === "left") { if (b.right > a.left + a.width * 0.4 || Math.abs(dy) > Math.max(a.height, b.height) * 0.6) continue; s = -dx + Math.abs(dy) * 3; }
+    else if (dir === "down") { if (b.top < a.bottom - a.height * 0.3) continue; s = dy + Math.abs(dx) * 0.7; }
+    else { if (b.bottom > a.top + a.height * 0.3) continue; s = -dy + Math.abs(dx) * 0.7; }
+    if (s < bs) { bs = s; best = e; }
+  }
+  if (best) setFocus(best);
+  else if (dir === "up" && !$("#sheet").classList.contains("show") && !foc.closest("#top")) setFocus($(`.tab[data-tab="${S.tab}"]`));
+}
+async function press() {
+  const e = foc;
+  if (!e) return;
+  tick("ok");
+  if (e.dataset.tab) return setTab(e.dataset.tab);
+  if (e.id === "powerbtn") return powerMenu();
+  if (e.dataset.plat) { S.plat = e.dataset.plat; show("library", { keepFocus: true }); return setFocus($(`.chip[data-plat="${CSS.escape(S.plat)}"]`), true); }
+  if (e.dataset.key) {
+    const k = e.dataset.key;
+    S.q = k === "back" ? S.q.slice(0, -1) : k === "clear" ? "" : S.q + k.toLowerCase();
+    renderSearch();
+    return setFocus($(`.key[data-key="${CSS.escape(k)}"]`), true);
+  }
+  if (e.classList.contains("card")) return openGame(e.dataset.id);
+  if (e.dataset.menu) return menuAction(e.dataset.menu, e);
+  const id = e.dataset.id;
+  switch (e.dataset.act) {
+    case "play": return play(id);
+    case "quit": return quitGame(id, e);
+    case "open": return openGame(id);
+    case "fav": {
+      await api("/api/game/flag", { id, favorite: S.cur.favorite ? 0 : 1 });
+      await loadGames();
+      await renderGame({ id, keepFocus: true });
+      return refocus(`[data-act="fav"]`);
+    }
+    case "rec": {
+      const on = !(S.cur.record && S.cur.record.on);
+      await api("/api/game/record", { id, on, profile: (S.cur.record || {}).profile || "", series: (S.cur.record || {}).series || "" });
+      toast(on ? "OBS will record every time you play this" : "Recording off");
+      await renderGame({ id, keepFocus: true });
+      return refocus(`[data-act="rec"]`);
+    }
+    case "more": return moreMenu(id);
+  }
+}
+function refocus(sel) { setTimeout(() => setFocus($("#scroll " + sel), true), 60); }
+function openGame(id) {
+  S.back.push({ view: S.view, focusId: foc && foc.dataset.id, plat: S.plat });
+  S.cur = byId(id) || { id };
+  show("game", { id });
+}
+function back() {
+  if ($("#sheet").classList.contains("show")) return closeSheet();
+  tick("back");
+  if (S.view === "search" && S.q) { S.q = S.q.slice(0, -1); renderSearch(); return focusFirst(); }
+  const b = S.back.pop();
+  if (b) {
+    show(b.view, { keepFocus: true });
+    const el = b.focusId && $(`#scroll .card[data-id="${CSS.escape(b.focusId)}"]`);
+    return el ? setFocus(el, true) : focusFirst();
+  }
+  if (S.view !== "home") return setTab("home");
+}
+
+/* ---------- actions ---------- */
+async function play(id) {
+  const g = byId(id) || S.cur;
+  toast(`Starting ${g ? g.title : "the game"}…`);
+  try {
+    const r = await api("/api/launch", { id });
+    if (r.result === "already running") toast("It's already running");
+  } catch (e) { toast(e.message); }
+  setTimeout(status, 1500);
+}
+let armed = null;
+async function quitGame(id, el) {
+  if (armed !== id) {
+    armed = id;
+    el.textContent = "Press again to quit";
+    setTimeout(() => { if (armed === id) { armed = null; el.textContent = "⏹ Quit game"; } }, 3000);
+    return;
+  }
+  armed = null;
+  el.textContent = "Closing…";
+  try {
+    const r = await api("/api/game/stop", { id });
+    toast(r.result === "stopped" ? "Game closed" : r.result === "not running" ? "It already closed" : "It didn't close completely");
+  } catch (e) { toast(e.message); }
+  await status();
+  show(S.view, { id });
+}
+
+/* ---------- sheets: power and more ---------- */
+function sheet(title, items) {
+  $("#sheet").innerHTML = `<div class="panel"><h3>${esc(title)}</h3>${items.map((i) => `<div class="mi f ${i.danger ? "danger" : ""}" data-menu="${esc(i.k)}">${i.label}${i.right ? `<span class="r">${esc(i.right)}</span>` : ""}</div>`).join("")}</div>`;
+  $("#sheet").classList.add("show");
+  S.sheetFocus = foc;
+  setFocus($("#sheet .f"), true);
+  hints();
+}
+function closeSheet() {
+  $("#sheet").classList.remove("show");
+  $("#sheet").innerHTML = "";
+  setFocus(S.sheetFocus && document.body.contains(S.sheetFocus) ? S.sheetFocus : null, true) || focusFirst();
+  if (!foc || !document.body.contains(foc)) focusFirst();
+  hints();
+}
+function powerMenu() {
+  sheet("Power", [
+    { k: "sleep", label: "☾ Sleep" },
+    { k: "restart", label: "↻ Restart", danger: true },
+    { k: "shutdown", label: "⏻ Shut down", danger: true },
+    { k: "desktop", label: "🖥 Exit to desktop", right: "full Gameshelf" },
+    { k: "sounds", label: "♪ Menu sounds", right: S.sounds ? "On" : "Off" },
+    { k: "saver", label: "◐ Screensaver", right: S.saverMin ? `after ${S.saverMin} min` : "Off" },
+    { k: "close", label: "Cancel" },
+  ]);
+}
+function moreMenu(id) {
+  const run = S.running.find((r) => r.id === id);
+  sheet((byId(id) || S.cur || {}).title || "More", [
+    ...(run ? [{ k: "quit:" + id, label: "⏹ Quit game", danger: true }] : []),
+    { k: "full:" + id, label: "Open in full Gameshelf", right: "settings, logs, versions" },
+    { k: "close", label: "Close" },
+  ]);
+}
+let powerArmed = "";
+async function menuAction(k, el) {
+  if (k === "close") return closeSheet();
+  if (k === "sounds") { S.sounds = !S.sounds; localStorage.setItem("couch_sounds", S.sounds ? "1" : "0"); el.querySelector(".r").textContent = S.sounds ? "On" : "Off"; return; }
+  if (k === "saver") {
+    const opts = [5, 10, 20, 0];
+    S.saverMin = opts[(opts.indexOf(S.saverMin) + 1) % opts.length];
+    localStorage.setItem("couch_saver", S.saverMin);
+    el.querySelector(".r").textContent = S.saverMin ? `after ${S.saverMin} min` : "Off";
+    return;
+  }
+  if (k === "desktop") return (location.href = "/?desktop=1");
+  if (k.startsWith("full:")) return (location.href = "/?desktop=1&game=" + encodeURIComponent(k.slice(5)));
+  if (k.startsWith("quit:")) { closeSheet(); const b = $(`#scroll [data-act="quit"]`); if (b) { armed = k.slice(5); return quitGame(k.slice(5), b); } return; }
+  if (["sleep", "restart", "shutdown"].includes(k)) {
+    if (k !== "sleep" && powerArmed !== k) {
+      powerArmed = k;
+      el.firstChild.textContent = k === "restart" ? "↻ Press again to restart" : "⏻ Press again to shut down";
+      setTimeout(() => (powerArmed = ""), 3000);
+      return;
+    }
+    try { await api("/api/power", { action: k }); closeSheet(); toast(k === "sleep" ? "Going to sleep…" : k === "restart" ? "Restarting…" : "Shutting down…"); }
+    catch (e) { toast(e.message); }
+  }
+}
+
+/* ---------- hints (Xbox or PlayStation symbols) ---------- */
+let padKind = "xbox";
+function glyph(b) {
+  if (padKind === "ps") return `<span class="g">${{ a: "✕", b: "○", x: "□", y: "△" }[b] || b}</span>`;
+  return `<span class="g x${b}">${b.toUpperCase()}</span>`;
+}
+const pill = (t) => `<span class="g pill">${t}</span>`;
+function hints() {
+  const sheetOn = $("#sheet").classList.contains("show");
+  let h = [];
+  if (sheetOn) h = [[glyph("a"), "Select"], [glyph("b"), "Close"]];
+  else if (S.view === "search") h = [[glyph("a"), "Type"], [glyph("b"), "Delete"], [glyph("x"), "Clear"], [pill("LB / RB"), "Tabs"]];
+  else if (S.view === "game") h = [[glyph("a"), "Select"], [glyph("b"), "Back"], [pill("☰"), "Power"]];
+  else if (S.view === "library") h = [[glyph("a"), "Open"], [glyph("b"), "Back"], [pill("LT / RT"), "Letter"], [glyph("y"), "Search"], [pill("LB / RB"), "Tabs"], [pill("☰"), "Power"]];
+  else h = [[glyph("a"), "Open"], [glyph("x"), "Play"], [glyph("y"), "Search"], [pill("LB / RB"), "Tabs"], [pill("☰"), "Power"]];
+  $("#hints").innerHTML = h.map(([g, t]) => `<span>${g}${t}</span>`).join("");
+}
+
+/* ---------- sounds (off by default) ---------- */
+let actx = null;
+function tick(kind) {
+  if (!S.sounds) return;
+  try {
+    actx = actx || new AudioContext();
+    const o = actx.createOscillator(), gn = actx.createGain(), t = actx.currentTime;
+    const f = { move: 880, ok: 1320, back: 520 }[kind] || 880;
+    o.type = "sine"; o.frequency.setValueAtTime(f, t); if (kind === "ok") o.frequency.exponentialRampToValueAtTime(f * 1.4, t + 0.06);
+    gn.gain.setValueAtTime(kind === "move" ? 0.025 : 0.05, t); gn.gain.exponentialRampToValueAtTime(0.0001, t + (kind === "move" ? 0.05 : 0.12));
+    o.connect(gn).connect(actx.destination); o.start(t); o.stop(t + 0.15);
+  } catch {}
+}
+
+/* ---------- library letter jump ---------- */
+function jumpLetter(d) {
+  const cards = $$("#scroll .grid .card");
+  if (!cards.length) return;
+  const i = Math.max(0, cards.indexOf(foc));
+  const L0 = ((byId(cards[i].dataset.id) || {}).title || "")[0]?.toUpperCase();
+  let j = i;
+  while (j >= 0 && j < cards.length && (((byId(cards[j].dataset.id) || {}).title || "")[0]?.toUpperCase() === L0)) j += d;
+  if (d < 0 && j >= 0) { const L1 = ((byId(cards[j].dataset.id) || {}).title || "")[0]?.toUpperCase(); while (j > 0 && (((byId(cards[j - 1].dataset.id) || {}).title || "")[0]?.toUpperCase() === L1)) j--; }
+  j = Math.max(0, Math.min(cards.length - 1, j));
+  setFocus(cards[j]);
+}
+
+/* ---------- input: controller, keyboard, mouse ---------- */
+let idleAt = Date.now();
+function input(k) {
+  idleAt = Date.now();
+  if ($("#saver").classList.contains("show")) return hideSaver();
+  document.body.classList.remove("mouse");
+  switch (k) {
+    case "up": case "down": case "left": case "right": return move(k);
+    case "a": return press();
+    case "b": return back();
+    case "x":
+      if (S.view === "search") { S.q = ""; renderSearch(); return focusFirst(); }
+      if (foc && foc.classList.contains("card")) return play(foc.dataset.id);
+      return;
+    case "y": return setTab("search");
+    case "lb": case "rb": {
+      const tabs = ["home", "library", "search"];
+      return setTab(tabs[(tabs.indexOf(S.tab) + (k === "rb" ? 1 : 2)) % 3]);
+    }
+    case "lt": case "rt": if (S.view === "library") jumpLetter(k === "rt" ? 1 : -1); return;
+    case "start": return $("#sheet").classList.contains("show") ? closeSheet() : powerMenu();
+  }
+}
+document.addEventListener("keydown", (e) => {
+  const map = { ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right", Enter: "a", " ": "a", Escape: "b",
+                Backspace: "b", PageUp: "lt", PageDown: "rt", F1: "start" };
+  if (S.view === "search" && /^[a-z0-9]$/i.test(e.key)) { idleAt = Date.now(); S.q += e.key.toLowerCase(); renderSearch(); focusFirst(); return; }
+  if (S.view === "search" && e.key === "Backspace") { S.q = S.q.slice(0, -1); renderSearch(); focusFirst(); e.preventDefault(); return; }
+  const k = map[e.key];
+  if (k) { e.preventDefault(); input(k); }
+});
+document.addEventListener("mousemove", () => { idleAt = Date.now(); document.body.classList.add("mouse"); if ($("#saver").classList.contains("show")) hideSaver(); });
+document.addEventListener("click", (e) => {
+  const f = e.target.closest(".f");
+  if (f) { setFocus(f, true); press(); }
+  else if (e.target.closest("#saver")) hideSaver();
+});
+let prev = {}, rep = {};
+function padLoop() {
+  const now = performance.now();
+  for (const p of navigator.getGamepads ? navigator.getGamepads() : []) {
+    if (!p) continue;
+    padKind = /054c|playstation|dualsense|dualshock|wireless controller/i.test(p.id) ? "ps" : "xbox";
+    const b = (i) => !!(p.buttons[i] && (p.buttons[i].pressed || p.buttons[i].value > 0.5));
+    const st = { a: b(0), b: b(1), x: b(2), y: b(3), lb: b(4), rb: b(5), lt: b(6), rt: b(7), start: b(9),
+      up: b(12) || p.axes[1] < -0.55, down: b(13) || p.axes[1] > 0.55, left: b(14) || p.axes[0] < -0.55, right: b(15) || p.axes[0] > 0.55 };
+    const was = prev[p.index] || {};
+    for (const k of Object.keys(st)) {
+      if (!st[k]) { rep[p.index + k] = 0; continue; }
+      if (!was[k]) { input(k); rep[p.index + k] = now + 400; }
+      else if (["up", "down", "left", "right", "lt", "rt"].includes(k) && now >= rep[p.index + k]) { input(k); rep[p.index + k] = now + 120; }
+    }
+    prev[p.index] = st;
+  }
+  requestAnimationFrame(padLoop);
+}
+window.addEventListener("gamepadconnected", () => { hints(); });
+
+/* ---------- screensaver ---------- */
+let saverT = 0, saverI = 0;
+function showSaver() {
+  const imgs = lib().map((g) => g.hero || g.cover).filter(Boolean);
+  if (!imgs.length) return;
+  $("#saver").classList.add("show");
+  const step = () => {
+    const els = $$("#saver .img");
+    const el = els[saverI = 1 - saverI];
+    el.style.backgroundImage = `url("${imgs[Math.floor(Math.random() * imgs.length)]}")`;
+    el.classList.remove("on"); void el.offsetWidth; el.classList.add("on");
+    els[1 - saverI].classList.remove("on");
+    const c = $("#saver .clk");
+    c.style.transform = `translate(${-Math.random() * 40}vw, ${-Math.random() * 50}vh)`;      // move slowly: kind to OLED TVs
+  };
+  step();
+  saverT = setInterval(step, 20000);
+}
+function hideSaver() { clearInterval(saverT); $("#saver").classList.remove("show"); idleAt = Date.now(); }
+setInterval(() => {
+  if (S.saverMin && !S.running.length && !$("#saver").classList.contains("show") && Date.now() - idleAt > S.saverMin * 60000) showSaver();
+}, 10000);
+
+/* ---------- clock, status ---------- */
+function clock() {
+  const d = new Date();
+  const t = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  $("#clock").textContent = t;
+  $("#sclock").textContent = t;
+  $("#sdate").textContent = d.toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" });
+}
+async function status() {
+  try {
+    const st = await api("/api/status");
+    const was = JSON.stringify(S.running.map((r) => r.id));
+    S.running = st.running || [];
+    S.recording = (st.recording || {}).recording || null;
+    $("#recdot").style.display = S.recording ? "inline" : "none";
+    if (was !== JSON.stringify(S.running.map((r) => r.id)) && (S.view === "home" || S.view === "game") && !$("#sheet").classList.contains("show")) {
+      const focusAct = foc && foc.closest(".hero, .gp") ? null : foc && foc.dataset.id;
+      if (S.view === "home") { renderHome(); const el = focusAct && $(`#scroll .card[data-id="${CSS.escape(focusAct)}"]`); el ? setFocus(el, true) : focusFirst(); }
+    }
+  } catch {}
+}
+async function loadGames() {
+  const L = await api("/api/games");
+  S.games = Array.isArray(L) ? L : L.games || [];
+}
+(async () => {
+  clock();
+  setInterval(clock, 15000);
+  await Promise.all([loadGames().catch(() => {}), status()]);
+  setTab("home");
+  hints();
+  requestAnimationFrame(padLoop);
+  setInterval(status, 3000);
+  setInterval(() => loadGames().then(() => { if (S.view === "home" && foc && !foc.closest(".hero")) {} }).catch(() => {}), 120000);
+  const day = new Date().toDateString();     // once a day, ask Gameshelf to look again for covers it couldn't find
+  if (localStorage.getItem("couch_art_retry") !== day) { localStorage.setItem("couch_art_retry", day); api("/api/art/retry", {}).catch(() => {}); }
+})();
+</script>
+</body></html>

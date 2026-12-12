@@ -155,6 +155,9 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
             if u.path == "/":
                 page = ui_path.read_text().replace("__TOKEN__", TOKEN).replace("__VERSION__", VERSION)
                 return self.send(200, page, "text/html; charset=utf-8", {"Cache-Control": "no-store"})
+            if u.path == "/couch":        # couch mode: the living-room view
+                page = (HERE / "couch.html").read_text().replace("__TOKEN__", TOKEN)
+                return self.send(200, page, "text/html; charset=utf-8", {"Cache-Control": "no-store"})
             if u.path == "/overlay":      # the in-game overlay (opened by the controller combo)
                 page = (HERE / "overlay.html").read_text().replace("__TOKEN__", TOKEN)
                 return self.send(200, page, "text/html; charset=utf-8", {"Cache-Control": "no-store"})
@@ -350,6 +353,29 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
                 if active_profile().get("kids") and is_mature(db.get(b["id"]) or {"extra": "{}"}):
                     raise RuntimeError("That game isn't available in this profile")
                 return {"result": launcher.launch(b["id"])}
+            if path == "/api/power":         # couch mode's power menu
+                act = b.get("action")
+                cmd = {"sleep": ["systemctl", "suspend"], "restart": ["systemctl", "reboot"],
+                       "shutdown": ["systemctl", "poweroff"]}.get(act)
+                if not cmd:
+                    raise RuntimeError("Unknown power action")
+                if any(p.poll() is None for p in launcher.running.values()):
+                    raise RuntimeError("Quit the game first")
+                subprocess.Popen(cmd, start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                return {"ok": True}
+            if path == "/api/art/retry":     # look again for covers that weren't found (couch mode asks once a day)
+                n = 0
+                week = int(time.time()) - 7 * 86400
+                for g in db.all("installed=1 AND hidden=0 AND meta IN ('notfound','error')"):
+                    ex = json.loads(g.get("extra") or "{}")
+                    if (ex.get("art_retry") or 0) > week:
+                        continue
+                    ex["art_retry"] = int(time.time())
+                    db.update(g["id"], meta="pending", extra=json.dumps(ex))
+                    n += 1
+                if n:
+                    meta.wake.set()
+                return {"retrying": n}
             if path == "/api/game/own_prefix":
                 g = db.get(b.get("id", ""))
                 if not g:

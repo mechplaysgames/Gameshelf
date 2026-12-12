@@ -1941,6 +1941,7 @@ function couchStep(d) {
 }
 function toggleCouch(on) {
   on = on === undefined ? !document.body.classList.contains("couch") : on;
+  if (on && !S.deck && !new URLSearchParams(location.search).get("oldcouch")) return (location.href = "/couch");   // the living-room view
   document.body.classList.toggle("couch", on);
   if (on) {
     document.documentElement.requestFullscreen && document.documentElement.requestFullscreen().catch(() => {});
@@ -4200,7 +4201,12 @@ $("#size").oninput = (e) => {
   document.documentElement.style.setProperty("--card", e.target.value + "px");
   localStorage.setItem("gs_size", e.target.value);
 };
-if (new URLSearchParams(location.search).get("couch")) document.body.classList.add("couch");
+{
+  const qs = new URLSearchParams(location.search);
+  // couch mode is its own living-room page now (the Steam Deck keeps the compact one)
+  if (qs.get("couch") && !qs.get("deck") && !qs.get("oldcouch") && !/Valve|SteamOS|Steam Deck/i.test(navigator.userAgent)) location.replace("/couch");
+  else if (qs.get("couch")) document.body.classList.add("couch");
+}
 S.deck = !!new URLSearchParams(location.search).get("deck") || /Valve|SteamOS|Steam Deck/i.test(navigator.userAgent);
 if (S.deck) document.body.classList.add("deck");
 load().then(() => {
@@ -4218,6 +4224,8 @@ load().then(() => {
     .catch(() => {});
   loadProfiles();
   if (document.body.classList.contains("couch")) setTimeout(() => focusCard(0), 300);
+  const want = new URLSearchParams(location.search).get("game");      // "Open in full Gameshelf" from couch mode
+  if (want) openGame(want);
 });
 setInterval(poll, 3000);
 </script></body></html>

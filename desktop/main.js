@@ -130,6 +130,13 @@ function createWindow() {
     return { action: 'deny' };
   });
   win.webContents.on('will-navigate', (e, u) => { if (!u.startsWith(origin())) { e.preventDefault(); shell.openExternal(u); } });
+  win.webContents.on('did-navigate', (_e, u) => {       // couch mode is full screen; "Exit to desktop" leaves it
+    try {
+      const p = new URL(u);
+      if (p.pathname === '/couch' && !win.isFullScreen()) win.setFullScreen(true);
+      else if (p.searchParams.get('desktop') && win.isFullScreen()) win.setFullScreen(false);
+    } catch {}
+  });
   win.webContents.on('before-input-event', (e, i) => {
     if (i.type !== 'keyDown') return;
     if (i.key === 'F11') { win.setFullScreen(!win.isFullScreen()); e.preventDefault(); }

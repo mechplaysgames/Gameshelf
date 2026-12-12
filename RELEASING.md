@@ -19,6 +19,7 @@
 | `desktop/` | Gameshelf's own app window (Electron, tray icon). Built by `.github/workflows/desktop.yml` when it changes and published on the `desktop-app` pre-release; the updater downloads it from there |
 | `gs_diagnose.py` | why a game didn't start: plain-words explanations from its log |
 | `gs_pad.py` | listening for the overlay's controller combo (reads /dev/input) |
+| `couch.html` | couch mode: the living-room view at /couch |
 | `overlay.html` | the in-game overlay page, shown by the app window |
 | `gs_obs.py` | recording with OBS (a small obs-websocket client) and filing the videos |
 | `gs_emu.py` | DuckStation/PCSX2/RPCS3 up close: settings folders, disc IDs, settings checks, per-game settings |

@@ -131,6 +131,10 @@ def public(g: dict, full=False) -> dict:
     out["ps2_widescreen"] = _ex.get("ps2_widescreen") or "default"
     out["share_hide"] = bool(_ex.get("share_hide"))
     out["protondb_tier"] = (_ex.get("protondb") or {}).get("tier")
+    recs = _ex.get("recordings") or []
+    out["parts"] = len(recs)                                   # couch mode: "Your series"
+    out["last_recorded"] = recs[-1].get("time") if recs else None
+    out["record_on"] = bool((_ex.get("record") or {}).get("on"))
     ex0 = json.loads(g.get("extra") or "{}")
     out["update_available"] = bool(ex0.get("gh_latest") and ex0.get("gh_latest") != ex0.get("gh_tag"))
     for kind in ("cover", "hero", "logo"):

@@ -232,6 +232,17 @@ class Server(unittest.TestCase):
         self.assertEqual(r["record"], {"on": True, "profile": "No Commentary", "series": "My Series"})
         self.assertTrue(self.get("/api/game?id=" + urllib.parse.quote(gid))["record"]["on"])
 
+    def test_couch_page_power_and_art_retry(self):
+        page = urllib.request.urlopen(self.base + "/couch").read().decode()
+        self.assertIn("Continue playing", page)
+        self.assertNotIn("__TOKEN__", page)
+        with self.assertRaises(urllib.error.HTTPError):
+            self.get("/api/power", body={"action": "format-the-disk"})
+        self.assertIn("retrying", self.get("/api/art/retry", body={}))
+        g = self.get("/api/games")
+        g = g if isinstance(g, list) else g["games"]
+        self.assertIn("parts", g[0])
+
     def test_overlay_page(self):
         req = urllib.request.Request(self.base + "/overlay")
         page = urllib.request.urlopen(req).read().decode()

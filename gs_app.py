@@ -376,7 +376,7 @@ def open_window(couch=False):
     couch = couch or in_game_mode()
     q = [x for x in (("couch=1" if couch else ""), ("deck=1" if edition() == "deck" or on_deck_hardware() else "")) if x]
     url = f"http://127.0.0.1:{PORT}/" + ("?" + "&".join(q) if q else "")
-    app = desktop_app_command(url, couch)
+    app = desktop_app_command(f"http://127.0.0.1:{PORT}/couch" if couch else url, couch)
     if app:
         p = subprocess.Popen(app, start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
         try:

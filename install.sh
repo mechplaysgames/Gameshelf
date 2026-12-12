@@ -22,6 +22,7 @@ rm -rf "$app/__pycache__"
 install -m 644 "$here/ui.html" "$app/ui.html"
 install -m 644 "$here/phone.html" "$app/phone.html"
 install -m 644 "$here/overlay.html" "$app/overlay.html"
+install -m 644 "$here/couch.html" "$app/couch.html"
 install -m 644 "$here/gameshelf.svg" ~/.local/share/icons/hicolor/scalable/apps/gameshelf.svg
 [ -d "$here/deck" ] && mkdir -p "$app/deck" && cp -r "$here/deck/." "$app/deck/"
 [ -f "$here/EDITION" ] && install -m 644 "$here/EDITION" "$app/EDITION"
