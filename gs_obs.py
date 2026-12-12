@@ -22,6 +22,7 @@ from pathlib import Path
 from gs_util import HOME, flatpaks, load_config, log
 
 OBS_FLATPAK = "com.obsproject.Studio"
+CURRENT: "Recorder | None" = None        # the running recorder, for the overlay's "● Recording"
 
 
 def obs_config_dir() -> Path:
@@ -273,6 +274,8 @@ class Recorder:
         self.stop_ev = threading.Event()
 
     def start(self):
+        global CURRENT
+        CURRENT = self
         threading.Thread(target=self.run, daemon=True, name="obs-recorder").start()
         return self
 

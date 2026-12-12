@@ -8,7 +8,7 @@ from pathlib import Path
 import _env
 from gs_launch import Updater
 
-APP_FILES = ["gameshelf.py", "ui.html", "phone.html", "gameshelf.svg", "install.sh", "README.md"]
+APP_FILES = ["gameshelf.py", "ui.html", "phone.html", "overlay.html", "gameshelf.svg", "install.sh", "README.md"]
 
 
 def make_zip(dest: Path, version="99.0.0", tweak=None) -> Path:

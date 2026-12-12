@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Gameshelf Overlay</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{--bg:#0d0f14;--card:#171b24;--line:#2a3040;--txt:#e9ecf3;--mute:#9aa3b6;--accent:#7c9cff;--bad:#ff6b6b}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:transparent;color:var(--txt);font:16px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow:hidden;user-select:none}
+#dim{position:fixed;inset:0;background:#05070bcc;backdrop-filter:blur(6px);animation:in .15s ease-out}
+#panel{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(520px,92vw);background:var(--card);border:1px solid var(--line);
+  border-radius:18px;box-shadow:0 30px 80px #000c;padding:22px;animation:pop .16s ease-out}
+@keyframes in{from{opacity:0}}@keyframes pop{from{opacity:0;transform:translate(-50%,-46%)}}
+.head{display:flex;gap:14px;align-items:center;margin-bottom:16px}
+.head img{width:64px;height:86px;object-fit:cover;border-radius:8px;background:#0003}
+.head h1{font-size:20px;margin:0 0 4px}
+.meta{color:var(--mute);font-size:14px}
+.rec{color:#ff5d5d;font-weight:600}
+button{display:flex;width:100%;align-items:center;gap:12px;margin:8px 0;padding:14px 16px;border-radius:12px;border:2px solid var(--line);
+  background:#1f2431;color:var(--txt);font:600 17px system-ui,sans-serif;cursor:pointer;text-align:left}
+button .k{margin-left:auto;color:var(--mute);font-weight:500;font-size:13px}
+button.sel{border-color:var(--accent);background:#25304a}
+button.danger.sel{border-color:var(--bad);background:#3a1f25}
+button:disabled{opacity:.5}
+#msg{min-height:20px;color:var(--mute);font-size:14px;text-align:center;margin-top:6px}
+.none{text-align:center;color:var(--mute);padding:20px}
+</style></head>
+<body>
+<div id="dim" onclick="resume()"></div>
+<div id="panel"><div class="none">Loading…</div></div>
+<script>
+const TOKEN = "__TOKEN__";
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+async function api(path, body) {
+  const r = await fetch(path, body ? { method: "POST", headers: { "X-Token": TOKEN, "Content-Type": "application/json" }, body: JSON.stringify(body) }
+                                   : { headers: { "X-Token": TOKEN } });
+  const j = await r.json();
+  if (!r.ok || j.error) throw new Error(j.error || r.statusText);
+  return j;
+}
+let game = null, sel = 0, armed = false, busy = false;
+const fmt = (s) => { const m = Math.floor(s / 60); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`; };
+
+function resume() { window.close(); }          // the app hides the overlay and the game gets focus back
+function library() { location.href = "/?from=overlay"; }
+
+async function quit() {
+  if (!game || busy) return;
+  if (!game.can_quit) { $("#msg").textContent = "This game was started by another launcher: quit it from the game's own menu."; return; }
+  if (!armed) { armed = true; render(); setTimeout(() => { if (!busy) { armed = false; render(); } }, 3000); return; }
+  busy = true; render(); $("#msg").textContent = "Closing the game…";
+  try {
+    const r = await api("/api/game/stop", { id: game.id });
+    $("#msg").textContent = r.result === "still running" ? "It's not closing — try again" : "Game closed";
+    if (r.result !== "still running") setTimeout(library, 600);
+  } catch (e) { $("#msg").textContent = e.message; }
+  busy = false; armed = false; render();
+}
+
+function buttons() {
+  return [
+    { label: "▶ Resume", key: "B", act: resume },
+    { label: armed ? "⏹ Press again to quit" : "⏹ Quit game", key: armed ? "A" : "", act: quit, danger: true, off: !game || busy },
+    { label: "☰ Go to Gameshelf", key: "", act: library },
+  ];
+}
+function render() {
+  if (!game) {
+    $("#panel").innerHTML = `<div class="none">No game is running.</div>${btnHtml()}`;
+    return;
+  }
+  $("#panel").innerHTML = `<div class="head"><img src="/img?id=${encodeURIComponent(game.id)}&k=cover" onerror="this.style.display='none'">
+    <div><h1>${esc(game.title)}</h1><div class="meta">${game.since ? "Playing for " + fmt(Date.now() / 1000 - game.since) : "Playing"}
+    ${game.recording ? ' · <span class="rec">● Recording</span>' : ""}</div></div></div>${btnHtml()}<div id="msg"></div>`;
+}
+function btnHtml() {
+  return buttons().map((b, i) => `<button class="${i === sel ? "sel" : ""} ${b.danger ? "danger" : ""}" ${b.off ? "disabled" : ""}
+    onmouseenter="sel=${i};mark()" onclick="sel=${i};press()">${b.label}<span class="k">${b.key}</span></button>`).join("");
+}
+function mark() { document.querySelectorAll("#panel button").forEach((b, i) => b.classList.toggle("sel", i === sel)); }
+function move(d) { const n = buttons().length; sel = (sel + d + n) % n; if (armed && sel !== 1) { armed = false; render(); } mark(); }
+function press() { const b = buttons()[sel]; if (b && !b.off) b.act(); }
+
+document.addEventListener("keydown", (e) => {
+  if (e.key === "ArrowDown" || e.key === "Tab") { move(1); e.preventDefault(); }
+  else if (e.key === "ArrowUp") { move(-1); e.preventDefault(); }
+  else if (e.key === "Enter" || e.key === " ") { press(); e.preventDefault(); }
+  else if (e.key === "Escape" || e.key === "Backspace") resume();
+});
+
+// Controller: D-pad / left stick to move, A to choose, B or Start to resume
+let prev = {}, ready = false;
+setTimeout(() => (ready = true), 600);          // don't react to the combo that's still held down
+function padLoop() {
+  for (const p of navigator.getGamepads ? navigator.getGamepads() : []) {
+    if (!p) continue;
+    const b = (i) => !!(p.buttons[i] && p.buttons[i].pressed);
+    const st = { up: b(12) || p.axes[1] < -0.6, down: b(13) || p.axes[1] > 0.6, a: b(0), b: b(1), start: b(9) };
+    const was = prev[p.index] || {};
+    if (ready) {
+      if (st.up && !was.up) move(-1);
+      if (st.down && !was.down) move(1);
+      if (st.a && !was.a) press();
+      if ((st.b && !was.b) || (st.start && !was.start)) resume();
+    }
+    prev[p.index] = st;
+  }
+  requestAnimationFrame(padLoop);
+}
+requestAnimationFrame(padLoop);
+
+async function load() {
+  try {
+    const st = await api("/api/status");
+    const r = (st.running || [])[0] || null;
+    game = r && { ...r, recording: st.recording && st.recording.recording === r.id };
+  } catch { game = null; }
+  render();
+}
+load();
+setInterval(() => { if (game) { const m = $(".meta"); if (m && game.since) m.firstChild.textContent = "Playing for " + fmt(Date.now() / 1000 - game.since) + " "; } }, 15000);
+</script>
+</body></html>

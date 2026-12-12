@@ -232,6 +232,14 @@ class Server(unittest.TestCase):
         self.assertEqual(r["record"], {"on": True, "profile": "No Commentary", "series": "My Series"})
         self.assertTrue(self.get("/api/game?id=" + urllib.parse.quote(gid))["record"]["on"])
 
+    def test_overlay_page(self):
+        req = urllib.request.Request(self.base + "/overlay")
+        page = urllib.request.urlopen(req).read().decode()
+        self.assertIn("Gameshelf Overlay", page)
+        self.assertNotIn("__TOKEN__", page)
+        st = self.get("/api/status")
+        self.assertIn("recording", st)
+
     def test_force_quit(self):
         self.assertEqual(self.get("/api/game/stop", body={"id": "folder:/nowhere"})["result"], "not running")
         self.assertIn("forceQuit", self.page)

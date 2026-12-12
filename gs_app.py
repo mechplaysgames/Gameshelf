@@ -41,6 +41,7 @@ from gs_steam import (fill_steam_store_cache, owned_steam_appids, sync_steam)
 from gs_sources import (Library, wait_for_drives)
 from gs_watch import FolderWatcher
 from gs_obs import Recorder
+from gs_pad import PadWatcher
 from gs_view import running_games as _running_games
 from gs_online import (DB_REF, game_extras, game_news, protondb_eligible, protondb_tier, steam_features)
 from gs_metadata import (heal_missing_art, Metadata)
@@ -266,6 +267,10 @@ def serve():
     if load_config().get("watch_folders", True):
         FolderWatcher(rescan_now).start()
     Recorder(db, lambda: _running_games(launcher), launcher.note).start()   # OBS recording for games you switched it on for
+    ocfg = load_config()
+    if ocfg.get("overlay", True):          # hold Select + Start in a game: the overlay (resume / quit / back to Gameshelf)
+        PadWatcher(open_overlay, should_listen=lambda: bool(_running_games(launcher)),
+                   combo=ocfg.get("overlay_combo", "select+start"), hold=float(ocfg.get("overlay_hold", 1.0))).start()
     srv.serve_forever()
 
 
@@ -348,6 +353,16 @@ def desktop_app_command(url: str, couch: bool = False) -> list[str] | None:
     if (DATA_DIR / "desktop/failed").exists():
         return None
     return [str(DESKTOP_APP), f"--url={url}"] + (["--couch"] if couch else [])
+
+
+def open_overlay():
+    """Show the in-game overlay on top of the game (needs Gameshelf's app window)."""
+    app = desktop_app_command(f"http://127.0.0.1:{PORT}/")
+    if not app:
+        log("overlay: Gameshelf's app window isn't installed, so the overlay can't open")
+        return False
+    subprocess.Popen(app + ["--overlay"], start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return True
 
 
 def open_window(couch=False):

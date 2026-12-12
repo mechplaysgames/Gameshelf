@@ -52,7 +52,7 @@ class Updating(unittest.TestCase):
             shutil.rmtree(dest)
 
     def test_ui_files_ship(self):
-        for f in ("ui.html", "phone.html", "gameshelf.svg"):
+        for f in ("ui.html", "phone.html", "overlay.html", "gameshelf.svg"):
             self.assertTrue((REPO / f).exists(), f)
 
 

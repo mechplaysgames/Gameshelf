@@ -17,6 +17,8 @@
 | `gs_tuning.py` | making Windows games run well: Proton/umu, performance toggles, game fixes, runtimes, troubleshooting |
 | `gs_emulators.py` | emulators: health check and fixes, widescreen/HD settings |
 | `desktop/` | Gameshelf's own app window (Electron, tray icon). Built by `.github/workflows/desktop.yml` when it changes and published on the `desktop-app` pre-release; the updater downloads it from there |
+| `gs_pad.py` | listening for the overlay's controller combo (reads /dev/input) |
+| `overlay.html` | the in-game overlay page, shown by the app window |
 | `gs_obs.py` | recording with OBS (a small obs-websocket client) and filing the videos |
 | `gs_emu.py` | DuckStation/PCSX2/RPCS3 up close: settings folders, disc IDs, settings checks, per-game settings |
 | `gs_saves.py` | save backups (Ludusavi) and cloud copies (rclone) |

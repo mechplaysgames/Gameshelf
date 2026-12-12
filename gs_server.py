@@ -57,6 +57,7 @@ from gs_emulators import (
 from gs_saves import (BACKUP_DIR, cloud_connect, cloud_info, cloud_upload, ludusavi_cmd, save_backup)
 from gs_launch import (vtuple)
 from gs_emu import (game_settings, save_game_settings)
+import gs_obs
 from gs_obs import (obs_state, safe_name)
 from gs_installs import (check_project_update, find_recomps, heroic_install, install_project_update, install_recomp)
 from gs_system import (all_screenshots, debug_info, pick_path, screenshots, set_autostart)
@@ -153,6 +154,9 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
             q = dict(urllib.parse.parse_qsl(u.query))
             if u.path == "/":
                 page = ui_path.read_text().replace("__TOKEN__", TOKEN).replace("__VERSION__", VERSION)
+                return self.send(200, page, "text/html; charset=utf-8", {"Cache-Control": "no-store"})
+            if u.path == "/overlay":      # the in-game overlay (opened by the controller combo)
+                page = (HERE / "overlay.html").read_text().replace("__TOKEN__", TOKEN)
                 return self.send(200, page, "text/html; charset=utf-8", {"Cache-Control": "no-store"})
             if u.path == "/api/ping":
                 return self.send(200, {"ok": True, "app": APP})
@@ -255,8 +259,10 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
                 return self.send(200, {**lib.status, "meta_pending": pend, "meta_current": meta.current, "version": VERSION,
                                        "update": {**updater.state, "just_updated": note}, "events": launcher.events[-5:],
                                        "running": [{"id": i, "title": (db.get(i) or {}).get("title", ""),
-                                                    "can_quit": i in launcher.running and launcher.running[i].poll() is None}
+                                                    "can_quit": i in launcher.running and launcher.running[i].poll() is None,
+                                                    "since": (getattr(launcher, "started", {}) or {}).get(i)}
                                                    for i in running_games(launcher)],
+                                       "recording": dict(gs_obs.CURRENT.status) if gs_obs.CURRENT else {},
                                        "rev": db.rev()})       # goes up whenever anything in the library changes
             if u.path == "/api/storage":
                 return self.send(200, sizes.report())

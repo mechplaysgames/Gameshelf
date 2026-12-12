@@ -71,6 +71,7 @@ class Launcher:
         self.db = db
         self.running: dict[str, subprocess.Popen] = {}
         self.tags: dict[str, str] = {}      # game id -> marker put in the game's environment (see stop)
+        self.started: dict[str, float] = {}  # game id -> when it was launched (for the overlay)
         self.events: list[dict] = []
 
     def note(self, msg: str):
@@ -235,6 +236,9 @@ class Launcher:
         if not hasattr(self, "tags"):
             self.tags = {}
         self.tags[gid] = tag
+        if not hasattr(self, "started"):
+            self.started = {}
+        self.started[gid] = time.time()
         self.last_proc = p
         self.last_launch, self.last_launch_id = time.time(), gid
         start = int(time.time())
@@ -348,7 +352,7 @@ def vtuple(v: str) -> tuple:
 
 
 class Updater(threading.Thread):
-    FILES = ("gameshelf.py", "ui.html", "phone.html", "gameshelf.svg", "install.sh", "README.md")
+    FILES = ("gameshelf.py", "ui.html", "phone.html", "overlay.html", "gameshelf.svg", "install.sh", "README.md")
 
     def __init__(self, launcher: "Launcher"):
         super().__init__(daemon=True)
