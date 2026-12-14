@@ -29,6 +29,63 @@ MODES = {
 }
 
 
+# --------------------------------------------------------------------------- #
+# Controllers a browser doesn't recognise (Chromium shows them with mapping "", its raw layout)
+# --------------------------------------------------------------------------- #
+# Chromium on Linux reads controllers through the kernel's joystick device (/dev/input/js*), whose numbering is
+# fixed: axes in event-code order, then buttons in code order from BTN_JOYSTICK (0x120) up, then 0x100-0x11f.
+# From the controller's capabilities Gameshelf works out which raw button and axis is which, and the pages turn
+# them into the standard layout (padmap.js).
+BTN = {"a": 0x130, "b": 0x131, "x": 0x133, "y": 0x134, "lb": 0x136, "rb": 0x137, "lt": 0x138, "rt": 0x139,
+       "select": 0x13A, "start": 0x13B, "guide": 0x13C, "ls": 0x13D, "rs": 0x13E,
+       "up": 0x220, "down": 0x221, "left": 0x222, "right": 0x223}
+ABS_X, ABS_Y, ABS_Z, ABS_RX, ABS_RY, ABS_RZ, ABS_GAS, ABS_BRAKE, ABS_HAT0X, ABS_HAT0Y = 0, 1, 2, 3, 4, 5, 9, 10, 0x10, 0x11
+KEY_MAX, BTN_MISC, BTN_JOYSTICK = 0x2FF, 0x100, 0x120
+
+
+def joydev_order(key_caps: str, abs_caps: str) -> tuple[list[int], list[int]]:
+    """(event codes of the buttons, event codes of the axes) in the order the joystick device numbers them."""
+    axes = [c for c in range(0x40) if has_key(abs_caps, c)]
+    keys = [c for c in range(BTN_JOYSTICK, KEY_MAX + 1) if has_key(key_caps, c)] + \
+           [c for c in range(BTN_MISC, BTN_JOYSTICK) if has_key(key_caps, c)]
+    return keys, axes
+
+
+def raw_layout(key_caps: str, abs_caps: str) -> dict:
+    """Which raw button / axis number is A, B, the D-pad, the sticks... for one controller."""
+    keys, axes = joydev_order(key_caps, abs_caps)
+    b = {name: keys.index(code) for name, code in BTN.items() if code in keys}
+    ax = lambda code: axes.index(code) if code in axes else None  # noqa: E731
+    a = {"lx": ax(ABS_X), "ly": ax(ABS_Y)}
+    if ABS_RX in axes:                            # Xbox-style: right stick on RX/RY, triggers on Z/RZ
+        a.update(rx=ax(ABS_RX), ry=ax(ABS_RY), lt=ax(ABS_Z), rt=ax(ABS_RZ))
+    else:                                         # many others: right stick on Z/RZ, triggers on brake/gas
+        a.update(rx=ax(ABS_Z), ry=ax(ABS_RZ), lt=ax(ABS_BRAKE), rt=ax(ABS_GAS))
+    a.update(hatx=ax(ABS_HAT0X), haty=ax(ABS_HAT0Y))
+    return {"buttons": b, "axes": {k: v for k, v in a.items() if v is not None}, "nbuttons": len(keys), "naxes": len(axes)}
+
+
+def layouts(root: Path = Path("/sys/class/input")) -> dict[str, dict]:
+    """{"2dc8:310b": layout} for every real controller connected now."""
+    out = {}
+    for d in sorted(root.glob("event*")):
+        dev = d / "device"
+        try:
+            keys = (dev / "capabilities/key").read_text()
+            if not has_key(keys, BTN_GAMEPAD):
+                continue
+            vid = int((dev / "id/vendor").read_text().strip(), 16)
+            pid = int((dev / "id/product").read_text().strip(), 16)
+            absc = (dev / "capabilities/abs").read_text() if (dev / "capabilities/abs").exists() else "0"
+        except (OSError, ValueError):
+            continue
+        k = f"{vid:04x}:{pid:04x}"
+        if (vid, pid) in STEAM_VIRTUAL or k in out:
+            continue
+        out[k] = {**raw_layout(keys, absc), "name": (dev / "name").read_text().strip() if (dev / "name").exists() else ""}
+    return out
+
+
 def controllers(root: Path = Path("/sys/class/input")) -> list[dict]:
     """Gamepads the system sees right now: name, vendor/product IDs, and whether it's Steam's virtual copy."""
     out, seen = [], set()

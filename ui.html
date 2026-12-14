@@ -1119,6 +1119,7 @@ body.kids .kidshide {
 <div class="toast" id="toast"></div>
 <div id="runbar" style="display:none;position:fixed;left:50%;transform:translateX(-50%);top:64px;z-index:30;background:#1d2330;border:1px solid var(--accent);border-radius:30px;padding:8px 10px 8px 16px;gap:10px;align-items:center;box-shadow:0 10px 30px #000a"><span></span><button class="btn sm" id="runquit" style="display:none" onclick="forceQuit(this.dataset.id,this)">⏹ Force quit</button><button class="btn sm" onclick="S.padOverride=runKey();this.parentNode.style.display='none'">Use controller anyway</button></div>
 
+<script src="/padmap.js"></script>
 <script>
 const TOKEN = "__TOKEN__";
 const S = {
@@ -4178,17 +4179,19 @@ let padHeld = {},
   padRep = {};
 const padCentered = {};
 function pad() {
-  const p = [...(navigator.getGamepads ? navigator.getGamepads() : [])].find(Boolean);
+  const p = [...(navigator.getGamepads ? navigator.getGamepads() : [])].find((x) => x && (!window.GSPad || GSPad.read(x)));
   const active = padActive();
   if (p && !active) {
     padWasActive = false;
   }
   const read = () => {
-    const b = (i) => p.buttons[i] && p.buttons[i].pressed;
+    // the controller in the standard layout (also ones the browser doesn't recognise, via padmap.js)
+    const q = (window.GSPad && GSPad.read(p)) || { buttons: [], axes: [] };
+    const b = (i) => !!q.buttons[i];
     // a stick only counts once it has rested in the middle: some pads (8BitDo) report 1.0 until first moved
     const c = (padCentered[p.index] = padCentered[p.index] || []);
-    (p.axes || []).forEach((v, i) => { if (Math.abs(v) < 0.3) c[i] = true; });
-    const ax = (p.axes || []).map((v, i) => (c[i] ? v : 0));
+    (q.axes || []).forEach((v, i) => { if (Math.abs(v) < 0.3) c[i] = true; });
+    const ax = (q.axes || []).map((v, i) => (c[i] ? v : 0));
     return {
       a: b(0),
       b: b(1),

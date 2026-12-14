@@ -132,6 +132,7 @@ img{display:block}
 <div id="sheet"></div>
 <div id="toast"></div>
 <div id="saver"><div class="img"></div><div class="img"></div><div class="clk"><div id="sclock"></div><div class="sub" id="sdate"></div></div></div>
+<script src="/padmap.js"></script>
 <script>
 const TOKEN = "__TOKEN__";
 const $ = (s, r = document) => r.querySelector(s);
@@ -604,7 +605,9 @@ let diagLeft = 40;
 const padSnap = () =>
   [...(navigator.getGamepads ? navigator.getGamepads() : [])].filter(Boolean).map((p) => ({
     id: p.id.slice(0, 60), mapping: p.mapping, connected: p.connected, seen: Math.round(p.timestamp),
-    pressed: p.buttons.map((b, i) => (b.pressed ? i : null)).filter((x) => x !== null), axes: p.axes.slice(0, 4).map((a) => +a.toFixed(2)) }));
+    pressed: p.buttons.map((b, i) => (b.pressed ? i : null)).filter((x) => x !== null), axes: p.axes.slice(0, 4).map((a) => +a.toFixed(2)),
+    nb: p.buttons.length, na: p.axes.length,
+    std: (() => { const q = window.GSPad && GSPad.read(p); return q ? q.buttons.map((v, i) => (v ? i : null)).filter((x) => x !== null) : null; })() }));
 function diag(kind, extra) {
   if (diagLeft-- <= 0) return;
   api("/api/couch/diag", { kind, focus: document.hasFocus(), visible: document.visibilityState, view: S.view, pads: padSnap(), ...(extra || {}) }).catch(() => {});
@@ -627,20 +630,23 @@ function padLoop() {
 function padTick() {
   const now = performance.now();
   for (const p of navigator.getGamepads ? navigator.getGamepads() : []) {
-    if (!p || p.mapping !== "standard") continue;
+    if (!p) continue;
+    if (!firstPress[p.index] && p.buttons.some((x) => x.pressed)) {
+      firstPress[p.index] = 1;
+      diag("first-press", { pad: p.id.slice(0, 60), layout: !!(window.GSPad && GSPad.read(p)) });
+    }
+    // the controller in the standard layout (also ones the browser doesn't recognise, via padmap.js)
+    const q = window.GSPad ? GSPad.read(p) : p.mapping === "standard" ? { buttons: p.buttons.map((x) => x.pressed || x.value > 0.5), axes: p.axes } : null;
+    if (!q) continue;
     if (!/28de/i.test(p.id)) padKind = /054c|playstation|dualsense|dualshock|wireless controller \(/i.test(p.id) ? "ps" : "xbox";
-    const b = (i) => !!(p.buttons[i] && (p.buttons[i].pressed || p.buttons[i].value > 0.5));
+    const b = (i) => !!q.buttons[i];
     // a stick only counts once it has been seen resting in the middle (some pads report 1.0 until first moved)
     const c = (centered[p.index] = centered[p.index] || [false, false]);
-    for (const i of [0, 1]) if (Math.abs(p.axes[i] || 0) < 0.3) c[i] = true;
-    const ax = (i) => (c[i] ? p.axes[i] || 0 : 0);
+    for (const i of [0, 1]) if (Math.abs(q.axes[i] || 0) < 0.3) c[i] = true;
+    const ax = (i) => (c[i] ? q.axes[i] || 0 : 0);
     const st = { a: b(0), b: b(1), x: b(2), y: b(3), lb: b(4), rb: b(5), lt: b(6), rt: b(7), start: b(9),
       up: b(12) || ax(1) < -0.55, down: b(13) || ax(1) > 0.55, left: b(14) || ax(0) < -0.55, right: b(15) || ax(0) > 0.55 };
     const was = prev[p.index] || {};
-    if (!firstPress[p.index] && p.buttons.some((x) => x.pressed)) {
-      firstPress[p.index] = 1;
-      diag("first-press", { pad: p.id.slice(0, 60) });
-    }
     for (const k of Object.keys(st)) {
       if (!st[k]) { rep[p.index + k] = 0; continue; }
       if (!was[k]) { padInput(k, now, p.index); rep[p.index + k] = now + 400; }

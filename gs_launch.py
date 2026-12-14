@@ -571,7 +571,7 @@ def selftest_new_version(app: Path, timeout: int = 120) -> str | None:
 
 
 class Updater(threading.Thread):
-    FILES = ("gameshelf.py", "ui.html", "phone.html", "overlay.html", "couch.html", "gameshelf.svg", "install.sh", "README.md")
+    FILES = ("gameshelf.py", "ui.html", "phone.html", "overlay.html", "couch.html", "padmap.js", "gameshelf.svg", "install.sh", "README.md")
 
     def __init__(self, launcher: "Launcher"):
         super().__init__(daemon=True)

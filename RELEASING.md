@@ -22,6 +22,7 @@
 | `gs_pad.py` | listening for the overlay's controller combo (reads /dev/input), and opening couch mode when a controller turns on (reads /sys) |
 | `couch.html` | couch mode: the living-room view at /couch |
 | `overlay.html` | the in-game overlay page, shown by the app window |
+| `padmap.js` | shared by the pages: reads a controller in the standard layout, including controllers the browser doesn't recognise (their raw layout comes from `gs_controllers.layouts`) |
 | `gs_obs.py` | recording with OBS (a small obs-websocket client) and filing the videos |
 | `gs_emu.py` | DuckStation/PCSX2/RPCS3 up close: settings folders, disc IDs, settings checks, per-game settings |
 | `gs_saves.py` | save backups (Ludusavi) and cloud copies (rclone) |

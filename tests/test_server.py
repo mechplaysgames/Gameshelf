@@ -305,6 +305,13 @@ class Server(unittest.TestCase):
         page = urllib.request.urlopen(self.base + "/couch").read().decode()
         self.assertIn("requestAnimationFrame(padLoop);        // first", page)
 
+    def test_controller_layouts_and_padmap_for_every_page(self):
+        js = urllib.request.urlopen(self.base + "/padmap.js").read().decode()
+        self.assertIn("window.GSPad", js)
+        self.assertIsInstance(json.loads(urllib.request.urlopen(self.base + "/api/controllers/layouts").read()), dict)
+        for page in ("/", "/couch", "/overlay"):
+            self.assertIn('<script src="/padmap.js"></script>', urllib.request.urlopen(self.base + page).read().decode(), page)
+
     def test_linking_and_splitting_versions(self):
         from urllib.parse import quote
         r = self.get("/api/games")

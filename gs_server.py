@@ -163,6 +163,11 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
             if u.path == "/overlay":      # the in-game overlay (opened by the controller combo)
                 page = (HERE / "overlay.html").read_text().replace("__TOKEN__", TOKEN)
                 return self.send(200, page, "text/html; charset=utf-8", {"Cache-Control": "no-store"})
+            if u.path == "/padmap.js":    # turns controllers the browser doesn't recognise into the standard layout
+                return self.send(200, (HERE / "padmap.js").read_text(), "text/javascript; charset=utf-8", {"Cache-Control": "no-store"})
+            if u.path == "/api/controllers/layouts":     # raw button order of each controller (nothing private)
+                from gs_controllers import layouts  # noqa: PLC0415
+                return self.send(200, layouts())
             if u.path == "/api/ping":
                 return self.send(200, {"ok": True, "app": APP})
             if u.path == "/shot":         # only serves files that are in that game's own screenshot list

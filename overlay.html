@@ -26,6 +26,7 @@ button:disabled{opacity:.5}
 <body>
 <div id="dim" onclick="resume()"></div>
 <div id="panel"><div class="none">Loading…</div></div>
+<script src="/padmap.js"></script>
 <script>
 const TOKEN = "__TOKEN__";
 const $ = (s) => document.querySelector(s);
@@ -98,10 +99,11 @@ function once(k, pad, fn) {                    // Steam's virtual copy of the co
 }
 function padLoop() {
   for (const p of navigator.getGamepads ? navigator.getGamepads() : []) {
-    if (!p || p.mapping !== "standard") continue;
-    const b = (i) => !!(p.buttons[i] && p.buttons[i].pressed);
-    if (Math.abs(p.axes[1] || 0) < 0.3) centered[p.index] = true;      // ignore a stick until it has rested in the middle
-    const ay = centered[p.index] ? p.axes[1] || 0 : 0;
+    const q = p && (window.GSPad ? GSPad.read(p) : p.mapping === "standard" ? { buttons: p.buttons.map((x) => x.pressed), axes: p.axes } : null);
+    if (!q) continue;                     // (also controllers the browser doesn't recognise, via padmap.js)
+    const b = (i) => !!q.buttons[i];
+    if (Math.abs(q.axes[1] || 0) < 0.3) centered[p.index] = true;      // ignore a stick until it has rested in the middle
+    const ay = centered[p.index] ? q.axes[1] || 0 : 0;
     const st = { up: b(12) || ay < -0.6, down: b(13) || ay > 0.6, a: b(0), b: b(1), start: b(9) };
     const was = prev[p.index] || {};
     if (ready) {
