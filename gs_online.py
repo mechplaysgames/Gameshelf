@@ -241,6 +241,8 @@ def steam_features(d: dict) -> dict:
         feats.append("online_coop")
     if 28 in cats:
         feats.append("controller")
+    elif 18 in cats:
+        feats.append("controller_partial")
     genres = {x.get("description", "").lower() for x in d.get("genres") or []}
     desc = set((d.get("content_descriptors") or {}).get("ids") or [])
     try:
@@ -248,7 +250,7 @@ def steam_features(d: dict) -> dict:
     except (TypeError, ValueError):
         age = 0
     mature = age >= 16 or bool(desc & {1, 3, 4, 5}) or bool(genres & {"violent", "gore", "sexual content", "nudity"})
-    return {"features": feats, "age": age, "mature": mature, "t": int(time.time())}
+    return {"features": feats, "age": age, "mature": mature, "t": int(time.time()), "v": 2}
 
 
 def game_features(ex: dict) -> list[str]:

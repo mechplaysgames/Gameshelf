@@ -617,6 +617,7 @@ def _issue(level, text, fix=""):
 
 
 def _check_duckstation(conf: Path, games: list[dict], add):
+    _player1_issue("DuckStation", conf / "settings.ini", add)
     st = ini_read(conf / "settings.ini")
     bios_dir = st.get("BIOS", {}).get("SearchDirectory") or str(conf / "bios")
     bd = Path(bios_dir) if os.path.isabs(bios_dir) else (conf / bios_dir)
@@ -643,7 +644,26 @@ def _check_duckstation(conf: Path, games: list[dict], add):
                        "Open the game's page → Emulator settings and set Picture shape to “As the game made it”."))
 
 
+def _player1_issue(name: str, ini: Path, add):
+    try:
+        from gs_controllers import controllers  # noqa: PLC0415
+        ctrls = controllers()
+    except Exception:  # noqa: BLE001
+        return
+    visible = len([c for c in ctrls if not c["virtual"]]) or len(ctrls)
+    if not visible or not ini.exists():
+        return
+    text = ini.read_text(errors="replace")
+    m = re.search(r"^\[Pad1\]\n((?:(?!\[).*\n?)*)", text, re.M)
+    idx = {int(x) for x in re.findall(r"SDL-(\d+)/", m.group(1))} if m else set()
+    if idx and min(idx) >= visible:
+        add(_issue("warn", f"{name}'s Player 1 is set to controller #{min(idx) + 1}, but games see {visible} controller"
+                           f"{'s' if visible > 1 else ''} (Steam's copy of your controller is hidden from them).",
+                   "Gameshelf moves Player 1 to your controller the next time you start a game from it."))
+
+
 def _check_pcsx2(conf: Path, games: list[dict], add):
+    _player1_issue("PCSX2", conf / "inis/PCSX2.ini", add)
     st = ini_read(conf / "inis/PCSX2.ini")
     gs = st.get("EmuCore/GS", {})
     if gs.get("AspectRatio") == "Stretch":

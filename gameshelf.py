@@ -17,7 +17,7 @@ import sys
 from pathlib import Path
 
 # The version lives here (the release workflow and older updaters read it from this line).
-VERSION = "1.22.1"
+VERSION = "1.23.0"
 
 # The app itself is split across the gs_*.py files next to this one (lower ones build on higher ones):
 #   gs_util      paths, config, small helpers, platform list and Steam Deck detection
@@ -29,6 +29,7 @@ VERSION = "1.22.1"
 #   gs_online    info from the web: ProtonDB, HowLongToBeat, Steam news, co-op/age tags, cover choices
 #   gs_metadata  covers, artwork and descriptions
 #   gs_tuning    making Windows games run well: Proton/umu, performance toggles, game fixes, runtimes, troubleshooting
+#   gs_controllers controllers: Steam's copy hidden, controller modes, emulator Player 1, support info
 #   gs_diagnose  why a game didn't start, from the end of its log
 #   gs_pad       the in-game overlay's controller combo (Select + Start), read from /dev/input
 #   gs_obs       recording with OBS (obs-websocket) and filing the videos as numbered parts

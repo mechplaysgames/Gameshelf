@@ -1511,7 +1511,8 @@ function renderGrid() {
 async function openGame(id) {
   const [g] = await Promise.all([api("/api/game?id=" + encodeURIComponent(id)),
     S.obsProfiles ? null : api("/api/obs").then((o) => (S.obsProfiles = o.profiles)).catch(() => (S.obsProfiles = [])),
-    S.protons ? null : api("/api/protons").then((p) => (S.protons = p)).catch(() => (S.protons = []))]);
+    S.protons ? null : api("/api/protons").then((p) => (S.protons = p)).catch(() => (S.protons = [])),
+    S.ctl && Date.now() - S.ctl.t < 30000 ? null : api("/api/controllers").then((c) => (S.ctl = { ...c, t: Date.now() })).catch(() => {})]);
   S.cur = g;
   const hero = g.hero || g.header || g.cover || "";
   const d = $("#detail");
@@ -1594,6 +1595,16 @@ async function play(id) {
   } catch (e) {
     S.running = [];
     toast(e.message + (/emulator/i.test(e.message) ? " (see ⚙ Settings → Emulators)" : ""), 1);
+  }
+}
+async function setCtl(k, v) {
+  try {
+    await api("/api/game/update", { id: S.cur.id, [k]: v });
+    toast(k === "controller_mode" ? "Controller mode saved: it applies the next time you start the game" : "Saved");
+    await load();
+    openGame(S.cur.id);
+  } catch (e) {
+    toast(e.message, 1);
   }
 }
 async function setProton(v) {
@@ -1794,7 +1805,21 @@ function detailExtras(g) {
       <p class="hint" style="margin:-4px 0 10px">“GE-Proton (latest)” keeps itself up to date. Automatic tries the next version by itself if the game crashes at startup.</p>
       <div class="row"><span style="flex:1">Wine setup: ${wp.custom ? "the prefix you picked" : wp.shared ? "shared with your other Windows games" : "its own, separate from other games"}<br><small style="color:var(--mute)">${esc(wp.path)}</small></span>${wp.shared ? `<button class="btn sm" title="Copies the shared prefix, so saves and settings come along. Fixes and installs for this game then stop affecting the others." onclick="ownPrefix(this)">Give it its own</button>` : ""}</div></div>`
     : "";
-  return lastExitLine(g) + vers + upd + st + rec + emu + wine + saves + '<div id="ach"></div><div id="shots"></div>';
+  const CS = { full: ["🎮", "Full controller support", ""], partial: ["◐", "Partial controller support", "Some menus or features may need a mouse or keyboard."],
+    none: ["⌨", "Keyboard and mouse only", "Play it with a keyboard and mouse, or map your controller to keys with Steam Input."] };
+  const cs = CS[g.controller] || ["?", "Controller support unknown", "Gameshelf couldn't find out yet."];
+  const pads = (S.ctl && S.ctl.controllers) || [];
+  const real = pads.filter((c) => !c.virtual), copy = pads.some((c) => c.virtual);
+  const isWin = !!g.wine_prefix;
+  const ctl = `<div class="sec" id="ctlsec"><h5>Controller</h5>
+    <div class="row"><span style="font-size:22px">${cs[0]}</span><span style="flex:1"><b>${cs[1]}</b>${cs[2] ? `<br><small style="color:var(--mute)">${cs[2]}</small>` : ""}</span>
+      <select class="in" style="max-width:190px" title="Correct it if Gameshelf got it wrong" onchange="setCtl('controller_support', this.value)">
+        <option value="">As detected</option><option value="full" ${g.features_manual && g.features_manual.controller === true ? "selected" : ""}>Works with a controller</option>
+        <option value="none" ${g.features_manual && g.features_manual.controller === false ? "selected" : ""}>Keyboard & mouse only</option></select></div>
+    ${isWin ? `<label class="f" style="margin-top:10px"><span>Controller mode</span><select class="in" onchange="setCtl('controller_mode', this.value)">${Object.entries((S.ctl && S.ctl.modes) || { auto: "Automatic" }).map(([k, v]) => `<option value="${k}" ${(g.controller_mode || "auto") === k ? "selected" : ""}>${esc(v)}</option>`).join("")}</select></label>
+      <p class="hint" style="margin:-4px 0 6px">Automatic works for most games. Xbox: for games that only understand Xbox controllers. PlayStation: PlayStation button prompts, light bar and haptics. DualShock 4 mode: for games that know the PS4 pad but not the DualSense. Steam's layout: uses Steam's copy of your controller and its key mappings.</p>` : ""}
+    <small style="color:var(--mute)">${real.length ? "Connected: " + real.map((c) => esc(c.name)).join(", ") + (copy ? " · Steam's copy of your controller is hidden from games Gameshelf starts, so presses don't count twice" : "") : "No controller connected right now."}</small></div>`;
+  return lastExitLine(g) + vers + upd + st + ctl + rec + emu + wine + saves + '<div id="ach"></div><div id="shots"></div>';
 }
 function dropColl(i) {
   const c = [...(S.cur.collections || [])];

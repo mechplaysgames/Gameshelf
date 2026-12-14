@@ -17,6 +17,7 @@
 | `gs_tuning.py` | making Windows games run well: Proton/umu, performance toggles, game fixes, runtimes, troubleshooting |
 | `gs_emulators.py` | emulators: health check and fixes, widescreen/HD settings |
 | `desktop/` | Gameshelf's own app window (Electron, tray icon). Built by `.github/workflows/desktop.yml` when it changes and published on the `desktop-app` pre-release; the updater downloads it from there |
+| `gs_controllers.py` | controllers: hiding Steam's virtual copy, controller modes, emulator Player 1, controller support info |
 | `gs_diagnose.py` | why a game didn't start: plain-words explanations from its log |
 | `gs_pad.py` | listening for the overlay's controller combo (reads /dev/input) |
 | `couch.html` | couch mode: the living-room view at /couch |

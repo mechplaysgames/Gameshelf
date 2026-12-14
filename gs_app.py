@@ -127,14 +127,30 @@ class Background(threading.Thread):
         for g in self.db.all("hidden=0"):
             if n >= 120 or not g.get("steam_appid") or g["source"] == "rom":
                 continue
-            if json.loads(g.get("extra") or "{}").get("steamf"):
-                continue
+            if (json.loads(g.get("extra") or "{}").get("steamf") or {}).get("v", 1) >= 2:
+                continue                  # (v2 adds partial controller support)
             try:
                 d = http_get(f"https://store.steampowered.com/api/appdetails?appids={g['steam_appid']}&l=english", timeout=15)
                 data = (d.get(str(g["steam_appid"])) or {}).get("data")
                 set_extra(self.db, g["id"], steamf=steam_features(data) if data else {"features": [], "t": int(time.time())})
             except Exception as e:  # noqa: BLE001
                 report("steam features:", g["title"], e)
+            n += 1
+            time.sleep(2)
+        # controller support for games Steam's store doesn't cover: PCGamingWiki
+        from gs_controllers import pcgw_controller  # noqa: PLC0415
+        n = 0
+        for g in self.db.all("hidden=0 AND installed=1"):
+            if n >= 60 or g["source"] == "rom" or g.get("steam_appid"):
+                continue
+            ex = json.loads(g.get("extra") or "{}")
+            if time.time() - (ex.get("pcgw_ctl") or {}).get("t", 0) < 60 * 86400:
+                continue
+            try:
+                set_extra(self.db, g["id"], pcgw_ctl=pcgw_controller(g["title"]))
+            except Exception as e:  # noqa: BLE001
+                report("controller support:", g["title"], e)
+                set_extra(self.db, g["id"], pcgw_ctl={"support": "unknown", "t": int(time.time())})
             n += 1
             time.sleep(2)
 

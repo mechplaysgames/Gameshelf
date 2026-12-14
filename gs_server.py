@@ -207,6 +207,9 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
                 body = json.dumps(overlay_profile(db, out)).encode()
                 GAMES_CACHE.update(key=key, body=body)
                 return self.send(200, body, extra_headers=hdrs)
+            if u.path == "/api/controllers":
+                from gs_controllers import MODES, controllers  # noqa: PLC0415
+                return self.send(200, {"controllers": controllers(), "modes": MODES})
             if u.path == "/api/obs":
                 return self.send(200, obs_state())
             if u.path == "/api/game/emu":
@@ -458,6 +461,18 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
                 for k in ("args", "prefix", "proton"):
                     if k in b:
                         extra[k] = b[k]
+                if "controller_mode" in b:
+                    from gs_controllers import MODES  # noqa: PLC0415
+                    if b["controller_mode"] not in MODES:
+                        raise RuntimeError("Unknown controller mode")
+                    extra["controller_mode"] = b["controller_mode"]
+                if "controller_support" in b:     # you know better: full / none / "" (as detected)
+                    fm = extra.get("features_manual") or {}
+                    if b["controller_support"] in ("full", "none"):
+                        fm["controller"] = b["controller_support"] == "full"
+                    else:
+                        fm.pop("controller", None)
+                    extra["features_manual"] = fm
                 if b.get("reset_proton"):
                     extra.pop("proton_auto", None)
                 upd["extra"] = json.dumps(extra)

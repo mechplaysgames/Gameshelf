@@ -135,6 +135,9 @@ def public(g: dict, full=False) -> dict:
     out["parts"] = len(recs)                                   # couch mode: "Your series"
     out["last_recorded"] = recs[-1].get("time") if recs else None
     out["record_on"] = bool((_ex.get("record") or {}).get("on"))
+    from gs_controllers import support_of  # noqa: PLC0415
+    out["controller"] = support_of(g, _ex)                      # full / partial / none / None
+    out["controller_mode"] = _ex.get("controller_mode") or "auto"
     ex0 = json.loads(g.get("extra") or "{}")
     out["update_available"] = bool(ex0.get("gh_latest") and ex0.get("gh_latest") != ex0.get("gh_tag"))
     for kind in ("cover", "hero", "logo"):

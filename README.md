@@ -46,6 +46,13 @@ Click **＋ Add game** to add anything else: an `.exe`, an AppImage, a ROM, or a
 - **Save backups:** Gameshelf backs up a game's saves before every launch using [Ludusavi](https://github.com/mtkennerly/ludusavi), which you can install in one click from ⚙ Settings → Saves. Backups go to `~/Games/Save Backups`.
 - **Organizing:** mark games as Playing, Backlog, Beaten or Dropped, add them to your own collections, and press 🎲 when you can't decide what to play. Beaten games get a green ✔ on their cover, and **Filters → Hide beaten games** in the sidebar takes them out of your library views (they stay on the ✔ Beaten shelf, and searching `beaten` still finds them).
 - **Playtime:** tracked for every game, including ones you start from Steam, Heroic or Lutris directly.
+- **Controllers:**
+  - **No more double controllers:** while Steam is running it makes a virtual copy of your controller, so games started outside Steam see two. That causes double presses, the wrong Player 1, or a controller that does nothing. Gameshelf hides Steam's copy from every game and emulator it starts, as long as a real controller is connected (using SDL's ignore list, which Proton, Wine and the emulators all follow).
+  - **Controller mode per Windows game** (game page → Controller): Automatic; Xbox (for games that only understand Xbox controllers; PlayStation pads are converted); PlayStation (native PS button prompts, light bar and haptics); DualShock 4 mode (a DualSense shown to the game as a PS4 pad); or Steam's layout (Steam's copy with its key mappings). The PlayStation options use GE-Proton 11-4 or newer.
+  - **Emulators keep Player 1 on your controller:** if PCSX2's or DuckStation's Player 1 is bound to a controller number that doesn't exist once Steam's copy is hidden (like `SDL-1` with one controller), Gameshelf moves it to your controller before the game starts, keeping a copy of the old settings (`*.before-controller-fix`). The Emulator check points it out too.
+  - **Controller support on every game:** full, partial, or keyboard and mouse only, from Steam's store data, or for games Steam doesn't cover, from the game's PCGamingWiki page. Console games count as full. You can correct it on the game page.
+  - **Couch mode knows:** a "🎮 Works with a controller" filter in the Library, controller-friendly games first in each system's row, a ⌨ or ◐ mark on games that need a keyboard, and a heads-up before launching a keyboard-only game.
+  - `"controller_fixes": false` in config.json turns the launch-time changes off.
 - **Couch mode:** a clean, full-screen living-room view for the TV, driven by a controller (or the arrow keys).
   - **Home:** a big "Continue playing" banner with your last game's artwork and **Resume** (or **Quit game** while one is running), then rows like a console dashboard: Continue playing, Your series (games you record), Favorites, Recently added, and one row per system. The background follows the game you're on.
   - **Library:** every game A–Z with a filter per system; LT/RT jump to the next letter.
@@ -114,6 +121,7 @@ These come from Steam's store, libretro's box-art collection (for ROMs) and Wiki
 - **Uninstall:** delete `~/.local/share/gameshelf` (your library, covers and backups: keep a backup file if you might come back), `~/.config/gameshelf`, `~/.cache/gameshelf`, `~/.local/bin/gameshelf` and `~/.local/share/applications/gameshelf.desktop`.
 
 ## What's new
+- **1.23:** controllers: Steam's virtual copy hidden from games Gameshelf starts, a controller mode per Windows game (Xbox / PlayStation / DualShock 4 / Steam's layout), emulator Player 1 kept on your controller, and controller support (full / partial / keyboard only) on every game, in couch mode too.
 - **1.22.1:** controllers whose stick reports "pushed" while idle (some 8BitDo pads) no longer move the selection by themselves, and Steam's virtual copy of your controller no longer makes presses count twice (couch mode, the overlay and the library).
 - **1.22:** a new couch mode for the living room: dashboard rows, full-screen game pages, controller search, power menu, screensaver and button hints that match your controller.
 - **1.21:** each new Windows game gets its own Wine setup, Force quit and the overlay work for Steam/Heroic/Lutris games too, Gameshelf explains why a game didn't start, and Proton can be picked on the game page.
@@ -139,7 +147,7 @@ Every release is listed on the [Releases page](https://github.com/mechplaysgames
 Gameshelf is built with AI: most of the code is written by Claude, an AI model made by Anthropic. I decide what it should do, use it every day on my own Bazzite PC, and report every bug I hit until it's fixed.
 
 To keep that honest and maintainable:
-- **Tests:** over 180 automated tests run on a throwaway fake home folder. They cover library scanning, launching, Steam shortcuts, cleanup safety, upgrades between versions, updates, backups, version matching, the folder watcher, force quit, emulator settings, OBS recording, the app window, the overlay, quitting external games, launch diagnosis and couch mode. GitHub runs them on every change, and a release is only published if they all pass.
+- **Tests:** over 180 automated tests run on a throwaway fake home folder. They cover library scanning, launching, Steam shortcuts, cleanup safety, upgrades between versions, updates, backups, version matching, the folder watcher, force quit, emulator settings, OBS recording, the app window, the overlay, quitting external games, launch diagnosis, couch mode and controllers. GitHub runs them on every change, and a release is only published if they all pass.
 - **Safe updates:** after installing an update, Gameshelf checks that the new version starts. If it doesn't, the previous version is put back automatically.
 - **Open code:** all of it is here, split into small modules (see [RELEASING.md](RELEASING.md) for the map). Read it, run it, fork it.
 

@@ -52,6 +52,7 @@ img{display:block}
 .card img{width:100%;height:100%;object-fit:cover}
 .card .badge{position:absolute;left:8px;bottom:8px;right:8px;font-size:calc(var(--u)*1.25);font-weight:700;color:#fff;text-shadow:0 1px 6px #000}
 .card .run{position:absolute;top:8px;left:8px;background:#2ecc71;color:#06260f;font-weight:800;font-size:calc(var(--u)*1.2);padding:2px 8px;border-radius:99px}
+.card .kb{position:absolute;right:8px;bottom:8px;background:#000b;color:#fff;font-size:calc(var(--u)*1.5);padding:2px 8px;border-radius:8px}
 .card .rec{position:absolute;top:8px;right:8px;background:#ff3b3b;width:calc(var(--u)*1.4);height:calc(var(--u)*1.4);border-radius:50%;box-shadow:0 0 0 3px #0008}
 /* title card for games without a cover */
 .tcard{position:absolute;inset:0;display:flex;flex-direction:column;justify-content:space-between;padding:calc(var(--u)*1.4);
@@ -160,7 +161,8 @@ function cardHTML(g, i) {
   const [c1, c2] = PCOL[g.platform] || ["#37474f", "#11181c"];
   const run = S.running.some((r) => r.id === g.id);
   const art = g.cover ? `<img loading="lazy" src="${esc(g.cover)}" onerror="this.replaceWith(tcard(this.closest('.card')))">` : "";
-  return `<div class="card f" data-id="${esc(g.id)}" style="--c1:${c1};--c2:${c2}">${art || tcardHTML(g)}${run ? '<span class="run">PLAYING</span>' : ""}${S.recording === g.id ? '<span class="rec"></span>' : ""}</div>`;
+  const kb = g.controller === "none" ? '<span class="kb" title="Keyboard and mouse">⌨</span>' : g.controller === "partial" ? '<span class="kb" title="Partial controller support">◐</span>' : "";
+  return `<div class="card f" data-id="${esc(g.id)}" style="--c1:${c1};--c2:${c2}">${art || tcardHTML(g)}${run ? '<span class="run">PLAYING</span>' : ""}${S.recording === g.id ? '<span class="rec"></span>' : ""}${kb}</div>`;
 }
 const tcardHTML = (g) => `<div class="tcard"><span class="p">${esc(g.platform || "")}</span><span class="t">${esc(g.title)}</span></div>`;
 function tcard(card) {
@@ -215,7 +217,8 @@ function rows() {
   if (added.length) out.push(["Recently added", added]);
   const plats = [...new Set(L.map((g) => g.platform))].sort((a, b) => (a === "PC") - (b === "PC") || a.localeCompare(b));
   for (const p of plats) {
-    const list = L.filter((g) => g.platform === p).sort((a, b) => (b.last_played || 0) - (a.last_played || 0) || a.title.localeCompare(b.title));
+    const pad = (g) => (g.controller === "none" ? 2 : g.controller === "partial" ? 1 : 0);      // controller-friendly games first
+    const list = L.filter((g) => g.platform === p).sort((a, b) => pad(a) - pad(b) || (b.last_played || 0) - (a.last_played || 0) || a.title.localeCompare(b.title));
     out.push([p, list.slice(0, 40)]);
   }
   return out;
@@ -250,8 +253,10 @@ function renderHome() {
 }
 function renderLibrary() {
   const L = lib();
-  const plats = ["All", ...new Set(L.map((g) => g.platform))].sort((a, b) => (a === "All" ? -1 : b === "All" ? 1 : a.localeCompare(b)));
-  const list = L.filter((g) => S.plat === "All" || g.platform === S.plat).sort((a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: "base" }));
+  const CTL = "🎮 Works with a controller";
+  const plats = ["All", CTL, ...[...new Set(L.map((g) => g.platform))].sort((a, b) => a.localeCompare(b))];
+  const list = L.filter((g) => S.plat === "All" || (S.plat === CTL ? g.controller === "full" : g.platform === S.plat))
+    .sort((a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: "base" }));
   $("#scroll").innerHTML = `<div class="ghead"><h1>Library</h1><span style="color:var(--mute)">${list.length} games</span></div>
     <div class="chips">${plats.map((p) => `<div class="chip f ${p === S.plat ? "on" : ""}" data-plat="${esc(p)}">${esc(p)}</div>`).join("")}</div>
     <div class="grid">${list.map(cardHTML).join("")}</div>`;
@@ -281,7 +286,8 @@ async function renderGame(opts) {
     <div class="stats">${pt ? `<div class="stat"><div class="v">${fmtMin(pt)}</div><div class="k">Played</div></div>` : ""}
       ${g.last_played ? `<div class="stat"><div class="v">${ago(g.last_played)}</div><div class="k">Last played</div></div>` : ""}
       ${last ? `<div class="stat"><div class="v">${last}</div><div class="k">Last session</div></div>` : ""}
-      ${g.parts ? `<div class="stat"><div class="v">${g.parts}</div><div class="k">Parts recorded</div></div>` : ""}</div>
+      ${g.parts ? `<div class="stat"><div class="v">${g.parts}</div><div class="k">Parts recorded</div></div>` : ""}
+      ${g.controller ? `<div class="stat"><div class="v">${{ full: "🎮 Full", partial: "◐ Partial", none: "⌨ None" }[g.controller]}</div><div class="k">Controller support</div></div>` : ""}</div>
     ${g.description ? `<p class="desc">${esc(g.description.replace(/<[^>]+>/g, " "))}</p>` : ""}
     <div class="btns" style="margin-top:calc(var(--u)*3)">${run ? `<div class="btn danger f" data-act="quit" data-id="${esc(g.id)}">⏹ Quit game</div>` : `<div class="btn primary f" data-act="play" data-id="${esc(g.id)}">▶ Play</div>`}
       <div class="btn f" data-act="fav" data-id="${esc(g.id)}">${g.favorite ? "★ Favorite" : "☆ Favorite"}</div>
@@ -408,8 +414,15 @@ function back() {
 }
 
 /* ---------- actions ---------- */
-async function play(id) {
+async function play(id, sure) {
   const g = byId(id) || S.cur;
+  if (!sure && g && g.controller === "none") {
+    S.pendingPlay = id;
+    return sheet(`${g.title} needs a keyboard and mouse`, [
+      { k: "playanyway", label: "▶ Launch anyway", right: "if you've mapped keys in Steam" },
+      { k: "close", label: "Cancel" },
+    ]);
+  }
   toast(`Starting ${g ? g.title : "the game"}…`);
   try {
     const r = await api("/api/launch", { id });
@@ -472,6 +485,7 @@ function moreMenu(id) {
 let powerArmed = "";
 async function menuAction(k, el) {
   if (k === "close") return closeSheet();
+  if (k === "playanyway") { closeSheet(); return play(S.pendingPlay, true); }
   if (k === "sounds") { S.sounds = !S.sounds; localStorage.setItem("couch_sounds", S.sounds ? "1" : "0"); el.querySelector(".r").textContent = S.sounds ? "On" : "Off"; return; }
   if (k === "saver") {
     const opts = [5, 10, 20, 0];

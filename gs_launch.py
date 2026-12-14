@@ -215,6 +215,25 @@ class Launcher:
         if L0.get("type") in ("file", "rom", "command"):
             perf = {**(cfg.get("perf_defaults") or {}), **(extra0.get("perf") or {})}
             cmd = apply_perf(cmd, env, perf)
+        if cfg.get("controller_fixes", True) and L0.get("type") in ("file", "rom", "command"):
+            try:                              # Steam's controller copy hidden, the game's controller mode, Player 1
+                from gs_controllers import apply_to_command, controller_env, controllers, fix_player1  # noqa: PLC0415
+                ctrls = controllers()
+                cenv, cnote = controller_env(extra0.get("controller_mode") or "auto", ctrls,
+                                             windows="PROTONPATH" in env or "WINEPREFIX" in env)
+                env.update(cenv)
+                cmd = apply_to_command(cmd, cenv)
+                if L0.get("type") == "rom" and L0.get("platform") in ("ps1", "ps2"):
+                    from gs_emu import setup as emu_setup  # noqa: PLC0415
+                    s = emu_setup(L0["platform"], cfg)
+                    visible = len([c for c in ctrls if not c["virtual"]]) if "SDL_GAMECONTROLLER_IGNORE_DEVICES" in cenv else len(ctrls)
+                    if s.get("config") and fix_player1(s["config"] / ("inis/PCSX2.ini" if s["emu"] == "pcsx2" else "settings.ini"),
+                                                       "Pad1", visible):
+                        cnote += ("; " if cnote else "") + f"{s['name']} Player 1 moved to your controller"
+                if cnote:
+                    log("controllers:", g["title"], "-", cnote)
+            except Exception as e:  # noqa: BLE001
+                log("controllers:", repr(e))
         if cfg.get("backup_before_launch") and extra0.get("backup", True) and g["source"] != "rom" and ludusavi_cmd():
             try:
                 save_backup(g)        # finish the backup before the game can touch its saves
@@ -226,7 +245,8 @@ class Launcher:
         logpath = DATA_DIR / "logs" / (re.sub(r"[^A-Za-z0-9]+", "_", gid)[-80:] + ".log")
         logf = open(logpath, "w")
         logf.write(f"# {g['title']} - {time.strftime('%Y-%m-%d %H:%M:%S')}\n# {' '.join(shlex.quote(c) for c in cmd)}\n")
-        for k in ("GAMEID", "PROTONPATH", "WINEPREFIX", "MANGOHUD", "DXVK_HDR", *{e for v in FIXES.values() for e in v[2]}):
+        for k in ("GAMEID", "PROTONPATH", "WINEPREFIX", "MANGOHUD", "DXVK_HDR", "SDL_GAMECONTROLLER_IGNORE_DEVICES", "PROTON_PREFER_SDL",
+                  "PROTON_SONY_HIDRAW_XINPUT", "PROTON_SONY_DUALSENSE_AS_DUALSHOCK4", *{e for v in FIXES.values() for e in v[2]}):
             if k in env:
                 logf.write(f"# {k}={env[k]}\n")
         logf.flush()
