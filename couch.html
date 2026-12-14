@@ -599,7 +599,32 @@ function padInput(k, now, pad) {
   lastIn[k] = { pad, t: now };
   input(k);
 }
+/* ---------- controller report for Gameshelf's log (what this window gets from controllers) ---------- */
+let diagLeft = 40;
+const padSnap = () =>
+  [...(navigator.getGamepads ? navigator.getGamepads() : [])].filter(Boolean).map((p) => ({
+    id: p.id.slice(0, 60), mapping: p.mapping, connected: p.connected, seen: Math.round(p.timestamp),
+    pressed: p.buttons.map((b, i) => (b.pressed ? i : null)).filter((x) => x !== null), axes: p.axes.slice(0, 4).map((a) => +a.toFixed(2)) }));
+function diag(kind, extra) {
+  if (diagLeft-- <= 0) return;
+  api("/api/couch/diag", { kind, focus: document.hasFocus(), visible: document.visibilityState, view: S.view, pads: padSnap(), ...(extra || {}) }).catch(() => {});
+}
+window.addEventListener("error", (e) => diag("error", { message: String(e.message || e.error).slice(0, 300), where: `${e.lineno}:${e.colno}` }));
+window.addEventListener("unhandledrejection", (e) => diag("error", { message: String(e.reason && (e.reason.stack || e.reason)).slice(0, 300) }));
+window.addEventListener("gamepaddisconnected", (e) => diag("disconnected", { pad: e.gamepad.id.slice(0, 60) }));
+window.addEventListener("focus", () => diag("focus"));
+window.addEventListener("blur", () => diag("blur"));
+const firstPress = {};
+let padErrors = 0;
 function padLoop() {
+  requestAnimationFrame(padLoop);        // first, so one bad press can never stop the controller for good
+  try {
+    padTick();
+  } catch (e) {
+    if (padErrors++ < 3) diag("pad-error", { message: String(e && (e.stack || e)).slice(0, 400) });
+  }
+}
+function padTick() {
   const now = performance.now();
   for (const p of navigator.getGamepads ? navigator.getGamepads() : []) {
     if (!p || p.mapping !== "standard") continue;
@@ -612,6 +637,10 @@ function padLoop() {
     const st = { a: b(0), b: b(1), x: b(2), y: b(3), lb: b(4), rb: b(5), lt: b(6), rt: b(7), start: b(9),
       up: b(12) || ax(1) < -0.55, down: b(13) || ax(1) > 0.55, left: b(14) || ax(0) < -0.55, right: b(15) || ax(0) > 0.55 };
     const was = prev[p.index] || {};
+    if (!firstPress[p.index] && p.buttons.some((x) => x.pressed)) {
+      firstPress[p.index] = 1;
+      diag("first-press", { pad: p.id.slice(0, 60) });
+    }
     for (const k of Object.keys(st)) {
       if (!st[k]) { rep[p.index + k] = 0; continue; }
       if (!was[k]) { padInput(k, now, p.index); rep[p.index + k] = now + 400; }
@@ -619,9 +648,8 @@ function padLoop() {
     }
     prev[p.index] = st;
   }
-  requestAnimationFrame(padLoop);
 }
-window.addEventListener("gamepadconnected", () => { hints(); });
+window.addEventListener("gamepadconnected", (e) => { diag("connected", { pad: e.gamepad.id.slice(0, 60) }); hints(); });
 
 /* ---------- screensaver ---------- */
 let saverT = 0, saverI = 0;
@@ -672,12 +700,15 @@ async function loadGames() {
   S.games = Array.isArray(L) ? L : L.games || [];
 }
 (async () => {
+  requestAnimationFrame(padLoop);        // the controller works from the start, whatever else is still loading
+  setTimeout(() => diag("opened"), 2000);
+  setTimeout(() => diag("after-20s"), 20000);
+  setTimeout(() => diag("after-60s"), 60000);
   clock();
   setInterval(clock, 15000);
   await Promise.all([loadGames().catch(() => {}), status()]);
   setTab("home");
   hints();
-  requestAnimationFrame(padLoop);
   setInterval(status, 3000);
   setInterval(() => loadGames().then(() => { if (S.view === "home" && foc && !foc.closest(".hero")) {} }).catch(() => {}), 120000);
   const day = new Date().toDateString();     // once a day, ask Gameshelf to look again for covers it couldn't find

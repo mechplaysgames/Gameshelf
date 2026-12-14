@@ -31,6 +31,7 @@ from gs_util import (
     HERE,
     HOME,
     load_config,
+    log,
     PLATFORMS,
     pretty_folder,
     reset_flatpaks,
@@ -627,6 +628,9 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
                         ex["gh_repo"] = info["repo"]
                     db.update(g["id"], extra=json.dumps(ex))
                 return info
+            if path == "/api/couch/diag":      # what couch mode's window gets from controllers, for the log
+                log("couch:", json.dumps(b, separators=(",", ":"))[:900])
+                return {"ok": True}
             if path == "/api/game/vault":
                 g = db.get(b.get("id", ""))
                 if not g:

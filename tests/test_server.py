@@ -297,6 +297,14 @@ class Server(unittest.TestCase):
         self.assertIs(self.get("/api/settings")["couch_on_controller"], False)
         self.get("/api/settings", body={"couch_on_controller": True})
 
+    def test_couch_mode_reports_what_it_gets_from_controllers(self):
+        r = self.get("/api/couch/diag", body={"kind": "opened", "focus": True, "pads": [{"id": "8BitDo", "seen": 0}]})
+        self.assertEqual(r, {"ok": True})
+        time.sleep(0.2)
+        self.assertIn('couch: {"kind":"opened"', self.logfile.read_text())
+        page = urllib.request.urlopen(self.base + "/couch").read().decode()
+        self.assertIn("requestAnimationFrame(padLoop);        // first", page)
+
     def test_linking_and_splitting_versions(self):
         from urllib.parse import quote
         r = self.get("/api/games")
