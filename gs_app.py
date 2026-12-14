@@ -41,7 +41,7 @@ from gs_steam import (fill_steam_store_cache, owned_steam_appids, sync_steam)
 from gs_sources import (Library, wait_for_drives)
 from gs_watch import FolderWatcher
 from gs_obs import Recorder
-from gs_pad import PadWatcher
+from gs_pad import PadArrival, PadWatcher
 from gs_view import running_games as _running_games
 from gs_online import (DB_REF, game_extras, game_news, protondb_eligible, protondb_tier, steam_features)
 from gs_metadata import (heal_missing_art, Metadata)
@@ -69,6 +69,82 @@ fills in covers, artwork and info. Click Play and it launches the right way for 
   gameshelf serve      run the background service in the foreground (for debugging)
   gameshelf scan       rescan all sources once and exit
 """
+
+SELFTEST_PAGES = ("/", "/couch", "/overlay", "/api/status", "/api/games", "/api/tools")
+
+
+def selftest() -> int:
+    """The updater runs this on a new version before switching to it, against a copy of your library and settings:
+    the web server starts (no background jobs) and the main pages load. 0 = it works."""
+    import urllib.request
+    import gs_server  # noqa: PLC0415
+    if os.environ.get("GAMESHELF_SELFTEST") != "1":
+        print("selftest is run by the updater on a copy of your library")
+        return 2
+    db = DB()
+    cfg = load_config()
+    if cfg.get("meta_version") != VERSION:
+        migrate(db, cfg.get("meta_version"), VERSION)        # the library upgrade this version would do
+    launcher = Launcher(db)
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(db, Library(db), Metadata(db), launcher, Updater(launcher), Sizes(db)))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    port = srv.server_address[1]
+    bad = []
+    for page in SELFTEST_PAGES:
+        try:
+            req = urllib.request.Request(f"http://127.0.0.1:{port}{page}", headers={"X-Token": gs_server.TOKEN})
+            with urllib.request.urlopen(req, timeout=60) as r:
+                body = r.read()
+                if page.startswith("/api/"):
+                    json.loads(body)
+                elif b"<html" not in body[:2000].lower():
+                    bad.append(f"{page}: not a page")
+        except Exception as e:  # noqa: BLE001
+            bad.append(f"{page}: {e}")
+    srv.shutdown()
+    if bad:
+        print("; ".join(bad), file=sys.stderr)
+        return 1
+    print("ok")
+    return 0
+
+
+UPDATE_GRACE = 30 * 60      # a version that crashes within half an hour of being installed is put back
+
+
+def rollback_after_crash(e: BaseException) -> bool:
+    """Gameshelf failed to start right after an update: put the previous version back. True if it did."""
+    import errno
+    from gs_launch import PREVIOUS, previous_version, roll_back  # noqa: PLC0415
+    if isinstance(e, OSError) and e.errno == errno.EADDRINUSE:
+        return False                  # another Gameshelf is already running - not this version's fault
+    try:
+        note = json.loads((DATA_DIR / "update.json").read_text())
+    except (OSError, ValueError):
+        return False
+    if note.get("to") != VERSION or note.get("ok") or time.time() - float(note.get("time") or 0) > UPDATE_GRACE:
+        return False
+    if not previous_version(PREVIOUS):
+        return False
+    try:
+        roll_back(f"{VERSION} didn't start: {e!r}")
+    except Exception as e2:  # noqa: BLE001
+        report("couldn't go back to the previous version:", e2)
+        return False
+    return True
+
+
+def mark_update_ok(wait: float = 60):
+    """This version has been running fine for a minute: an update to it is no longer put back automatically."""
+    time.sleep(wait)
+    f = DATA_DIR / "update.json"
+    try:
+        note = json.loads(f.read_text())
+    except (OSError, ValueError):
+        return
+    if note.get("to") == VERSION and not note.get("ok"):
+        note["ok"] = True
+        f.write_text(json.dumps(note))
 
 
 class Background(threading.Thread):
@@ -207,6 +283,7 @@ def serve():
         migrate(db, cfg.get("meta_version"), VERSION)
         update_config(meta_version=VERSION)
     srv = ThreadingHTTPServer(("127.0.0.1", PORT), make_handler(db, lib, meta, launcher, updater, sizes))
+    threading.Thread(target=mark_update_ok, daemon=True, name="update-ok").start()
     updater.start()
     Background(db, sizes, lib, launcher).start()
     threading.Thread(target=ensure_app_files, daemon=True).start()
@@ -257,8 +334,19 @@ def serve():
     threading.Thread(target=steam_owned_names, daemon=True).start()
     log(f"{APP} {VERSION} on http://127.0.0.1:{PORT}")
     # the first scan waits (up to 2 minutes) for drives that mount a little after login
-    threading.Thread(target=lambda: (wait_for_drives(db, load_config().get("folders")), lib.scan(), meta.start()),
-                     daemon=True).start()
+    def first_scan():
+        wait_for_drives(db, load_config().get("folders"))
+        lib.scan()
+        meta.start()
+        if not load_config().get("disc_ids_checked"):       # 1.24: once, now that every drive is there
+            try:
+                from gs_migrate import drop_misread_disc_ids  # noqa: PLC0415
+                _n, complete = drop_misread_disc_ids(db)
+                if complete:                  # a drive that isn't there yet: look again next start
+                    update_config(disc_ids_checked=True)
+            except Exception as e:  # noqa: BLE001
+                report("checking learned disc IDs:", e)
+    threading.Thread(target=first_scan, daemon=True).start()
 
     def periodic():
         n = 0
@@ -294,6 +382,10 @@ def serve():
     if ocfg.get("overlay", True):          # hold Select + Start in a game: the overlay (resume / quit / back to Gameshelf)
         PadWatcher(open_overlay, should_listen=lambda: bool(_running_games(launcher)),
                    combo=ocfg.get("overlay_combo", "select+start"), hold=float(ocfg.get("overlay_hold", 1.0))).start()
+    if not in_game_mode():           # Game Mode is already a couch view
+        def couch_ok() -> bool:      # switched on (checked each time, so the setting works right away), nothing being played
+            return load_config().get("couch_on_controller", True) and not _running_games(launcher)
+        PadArrival(lambda: open_window(couch=True), should_open=couch_ok).start()
     srv.serve_forever()
 
 
@@ -414,7 +506,17 @@ def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     cmd = argv[0] if argv else "open"
     if cmd == "serve":
-        return serve()
+        try:
+            return serve()
+        except (KeyboardInterrupt, SystemExit):
+            raise
+        except BaseException as e:
+            if rollback_after_crash(e):        # a fresh update that won't start: run the previous version instead
+                log("starting the previous version")
+                os.execv(sys.executable, [sys.executable, str(HERE / "gameshelf.py"), "serve"])
+            raise
+    if cmd == "selftest":
+        return selftest()
     if cmd == "scan":
         lib = Library(DB()); lib.scan()
         print(json.dumps(lib.status, indent=2))

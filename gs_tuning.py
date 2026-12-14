@@ -168,6 +168,10 @@ def apply_perf(cmd: list[str], env: dict, perf: dict) -> list[str]:
     elif perf.get("hdr"):
         env["DXVK_HDR"] = "1"
         env["PROTON_ENABLE_HDR"] = "1"
+        if os.environ.get("WAYLAND_DISPLAY"):          # HDR outside gamescope needs a Wayland window (KDE Plasma 6)
+            env["ENABLE_HDR_WSI"] = "1"                # NVIDIA: the Vulkan HDR layer
+            if "PROTONPATH" in env:
+                env["PROTON_ENABLE_WAYLAND"] = "1"     # Proton's own Wayland driver; without it the game can't see HDR
     if perf.get("gamemode") and tools["gamemode"]:
         cmd = ["gamemoderun"] + cmd
     return cmd

@@ -30,6 +30,7 @@ from gs_util import (
     PLATFORMS,
     report,
     retroarch_core,
+    update_config,
     UPDATE_REPO,
     VERSION,
     which_any,
@@ -234,18 +235,29 @@ class Launcher:
                     log("controllers:", g["title"], "-", cnote)
             except Exception as e:  # noqa: BLE001
                 log("controllers:", repr(e))
-        if cfg.get("backup_before_launch") and extra0.get("backup", True) and g["source"] != "rom" and ludusavi_cmd():
+        if cfg.get("backup_before_launch") and extra0.get("backup", True) and g["source"] != "rom" and L0.get("type") != "rom" \
+                and ludusavi_cmd():
             try:
                 save_backup(g)        # finish the backup before the game can touch its saves
             except Exception as e:  # noqa: BLE001
                 report("backup skipped:", e)
+        vault_before = None
+        if L0.get("type") == "rom" and L0.get("platform") in ("ps1", "ps2", "ps3"):
+            try:                      # PS1/PS2/PS3 saves: a versioned backup in the save vault, then note what's there
+                import gs_vault  # noqa: PLC0415
+                if cfg.get("backup_before_launch") and extra0.get("backup", True):
+                    r = gs_vault.backup(g, "launch", cfg)
+                    log("save vault:", g["title"], "-", "backed up" if r.get("made") else r.get("why"))
+                vault_before = gs_vault.signature(gs_vault.scope(g, cfg)["paths"])
+            except Exception as e:  # noqa: BLE001
+                report("save vault: backup skipped:", e)
         log("launch:", g["title"], "→", " ".join(shlex.quote(c) for c in cmd),
             f"[GAMEID={env.get('GAMEID')} PROTON={env.get('GAMESHELF_PROTON_NAME')}]" if "PROTONPATH" in env else "")
         (DATA_DIR / "logs").mkdir(parents=True, exist_ok=True)
         logpath = DATA_DIR / "logs" / (re.sub(r"[^A-Za-z0-9]+", "_", gid)[-80:] + ".log")
         logf = open(logpath, "w")
         logf.write(f"# {g['title']} - {time.strftime('%Y-%m-%d %H:%M:%S')}\n# {' '.join(shlex.quote(c) for c in cmd)}\n")
-        for k in ("GAMEID", "PROTONPATH", "WINEPREFIX", "MANGOHUD", "DXVK_HDR", "SDL_GAMECONTROLLER_IGNORE_DEVICES", "PROTON_PREFER_SDL",
+        for k in ("GAMEID", "PROTONPATH", "WINEPREFIX", "MANGOHUD", "DXVK_HDR", "PROTON_ENABLE_WAYLAND", "ENABLE_HDR_WSI", "SDL_GAMECONTROLLER_IGNORE_DEVICES", "PROTON_PREFER_SDL",
                   "PROTON_SONY_HIDRAW_XINPUT", "PROTON_SONY_DUALSENSE_AS_DUALSHOCK4", *{e for v in FIXES.values() for e in v[2]}):
             if k in env:
                 logf.write(f"# {k}={env[k]}\n")
@@ -304,6 +316,18 @@ class Launcher:
                                 cur = self.db.get(gid)
                     except Exception as e:  # noqa: BLE001
                         log("couldn't read the disc ID from the emulator's log:", repr(e))
+                if cur and vault_before is not None:
+                    try:      # which saves did it change? those are this game's own (what a restore puts back)
+                        import gs_vault  # noqa: PLC0415
+                        after = gs_vault.signature(gs_vault.scope(cur)["paths"])
+                        new = gs_vault.learn(cur, vault_before, after)
+                        if new is not None:
+                            ex = json.loads(cur.get("extra") or "{}")
+                            ex["vault_items"] = new
+                            self.db.update(gid, extra=json.dumps(ex))
+                            cur = self.db.get(gid)
+                    except Exception as e:  # noqa: BLE001
+                        log("save vault: couldn't check which saves changed:", repr(e))
                 if cur and proton and not pinned:
                     self.learn(cur, proton, pname, rc, secs)
                 self.running.pop(gid, None)
@@ -480,6 +504,72 @@ def vtuple(v: str) -> tuple:
     return tuple(int(x) for x in re.findall(r"\d+", v or "")[:3]) or (0,)
 
 
+PREVIOUS = HERE.parent / "app.previous"     # the version before the last update (kept by install_zip)
+ROLLBACK_AWARE = (1, 24, 0)                 # versions from here on skip an update that was rolled back
+
+
+def _version_in(app: Path) -> str | None:
+    try:
+        m = re.search(r'^VERSION = "([^"]+)"', (app / "gameshelf.py").read_text(), re.M)
+    except OSError:
+        return None
+    return m.group(1) if m else None
+
+
+def previous_version(prev: Path = PREVIOUS) -> str | None:
+    """The version you can go back to (older than this one), or None."""
+    v = _version_in(prev)
+    return v if v and vtuple(v) < vtuple(VERSION) else None
+
+
+def roll_back(reason: str, prev_dir: Path = PREVIOUS, app: Path = HERE) -> str:
+    """Put the previous version back and don't install this one again by itself. Returns the version now installed.
+    (Gameshelf has to restart to run it.)"""
+    prev = previous_version(prev_dir)
+    if not prev:
+        raise RuntimeError("There's no earlier version to go back to")
+    Updater.restore(prev_dir, app, "going back")
+    paused = vtuple(prev) < ROLLBACK_AWARE      # it doesn't know to skip this version: stop automatic updates instead
+    update_config(skip_version=VERSION, **({"auto_update": False} if paused else {}))
+    (DATA_DIR / "update.json").write_text(json.dumps({"from": VERSION, "to": prev, "rolled_back": VERSION, "why": reason[:300],
+                                                      "auto_paused": paused, "time": int(time.time()), "ok": True}))
+    log(f"went back from {VERSION} to {prev}: {reason}")
+    return prev
+
+
+def selftest_new_version(app: Path, timeout: int = 120) -> str | None:
+    """Run the new version's self-test on a copy of your library and settings (nothing real is touched).
+    Returns None if it passed, or what went wrong."""
+    import tempfile
+    from gs_util import CONFIG_FILE, DB_FILE  # noqa: PLC0415
+    with tempfile.TemporaryDirectory(prefix="gameshelf-selftest-") as tmp:
+        t = Path(tmp)
+        data, conf, cache = t / "data", t / "config", t / "cache"
+        (data / "gameshelf").mkdir(parents=True)
+        (conf / "gameshelf").mkdir(parents=True)
+        if DB_FILE.exists():                   # a consistent copy, even while Gameshelf is writing to it
+            import sqlite3  # noqa: PLC0415
+            src = sqlite3.connect(f"file:{DB_FILE}?mode=ro", uri=True, timeout=30)
+            dst = sqlite3.connect(data / "gameshelf" / DB_FILE.name)
+            try:
+                src.backup(dst)
+            finally:
+                dst.close()
+                src.close()
+        if CONFIG_FILE.exists():
+            shutil.copy2(CONFIG_FILE, conf / "gameshelf" / CONFIG_FILE.name)
+        env = {**os.environ, "XDG_DATA_HOME": str(data), "XDG_CONFIG_HOME": str(conf), "XDG_CACHE_HOME": str(cache),
+               "GAMESHELF_SELFTEST": "1"}
+        try:
+            r = subprocess.run([sys.executable, str(app / "gameshelf.py"), "selftest"], env=env, capture_output=True,
+                               text=True, timeout=timeout, cwd=str(t))
+        except subprocess.TimeoutExpired:
+            return "it didn't finish starting within two minutes"
+        if r.returncode != 0:
+            return (r.stderr or r.stdout).strip()[-400:] or f"exit code {r.returncode}"
+    return None
+
+
 class Updater(threading.Thread):
     FILES = ("gameshelf.py", "ui.html", "phone.html", "overlay.html", "couch.html", "gameshelf.svg", "install.sh", "README.md")
 
@@ -513,7 +603,8 @@ class Updater(threading.Thread):
             return None
         return best, f"https://codeload.github.com/{repo}/zip/refs/tags/{best}"
 
-    def check(self, install=True) -> dict:
+    def check(self, install=True, force=False) -> dict:
+        """force: install even a version that was rolled back before (you asked for it with "Check for updates now")."""
         cfg = load_config()
         repo = cfg.get("update_repo") or UPDATE_REPO
         self.state.update(busy=True, error=None)
@@ -525,7 +616,12 @@ class Updater(threading.Thread):
                 return self.state
             tag, url = found
             self.state["latest"] = tag.lstrip("v")
-            if vtuple(tag) > vtuple(VERSION) and install:
+            skip = cfg.get("skip_version")
+            self.state["skipped"] = skip if skip and tag.lstrip("v") == skip else None
+            if vtuple(tag) > vtuple(VERSION) and install and self.state["skipped"] and not force:
+                log(f"update {tag} skipped - it was rolled back because it didn't work; waiting for the next version")
+                self.desktop_update(repo)
+            elif vtuple(tag) > vtuple(VERSION) and install:
                 self.install(tag, url)
             elif install:
                 self.desktop_update(repo)
@@ -652,6 +748,10 @@ class Updater(threading.Thread):
                 run = subprocess.run([sys.executable, str(app / "gameshelf.py"), "help"], capture_output=True, text=True, timeout=120)
                 if run.returncode != 0:
                     raise RuntimeError("the new version didn't start: " + (run.stderr or run.stdout)[-400:])
+                # does it work? its web server on a copy of your library, loading the main pages
+                why = selftest_new_version(app)
+                if why:
+                    raise RuntimeError("the new version failed its check: " + why)
             except Exception:
                 self.restore(backup, app)
                 raise
@@ -661,9 +761,9 @@ class Updater(threading.Thread):
         return new_ver.group(1)
 
     @staticmethod
-    def restore(backup: Path, app: Path):
-        """Put the previous version back (after a failed update)."""
-        log("update failed - putting the previous version back")
+    def restore(backup: Path, app: Path, why: str = "update failed"):
+        """Put the previous version back (after a failed update, or when you go back)."""
+        log(f"{why} - putting the previous version back")
         for p in app.iterdir():
             if p.is_file() and not (backup / p.name).exists():
                 p.unlink()

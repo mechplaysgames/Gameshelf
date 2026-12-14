@@ -19,13 +19,14 @@
 | `desktop/` | Gameshelf's own app window (Electron, tray icon). Built by `.github/workflows/desktop.yml` when it changes and published on the `desktop-app` pre-release; the updater downloads it from there |
 | `gs_controllers.py` | controllers: hiding Steam's virtual copy, controller modes, emulator Player 1, controller support info |
 | `gs_diagnose.py` | why a game didn't start: plain-words explanations from its log |
-| `gs_pad.py` | listening for the overlay's controller combo (reads /dev/input) |
+| `gs_pad.py` | listening for the overlay's controller combo (reads /dev/input), and opening couch mode when a controller turns on (reads /sys) |
 | `couch.html` | couch mode: the living-room view at /couch |
 | `overlay.html` | the in-game overlay page, shown by the app window |
 | `gs_obs.py` | recording with OBS (a small obs-websocket client) and filing the videos |
 | `gs_emu.py` | DuckStation/PCSX2/RPCS3 up close: settings folders, disc IDs, settings checks, per-game settings |
 | `gs_saves.py` | save backups (Ludusavi) and cloud copies (rclone) |
-| `gs_launch.py` | launching games and the self-updater |
+| `gs_vault.py` | the save vault: versioned PS1/PS2/PS3 save backups before each launch, putting back one game's saves |
+| `gs_launch.py` | launching games and the self-updater (self-test before switching, going back to the previous version) |
 | `gs_installs.py` | installing and updating games: recomps, GitHub projects, Heroic installs |
 | `gs_system.py` | autostart, debug info, screenshots, file picker |
 | `gs_view.py` | how games are grouped (versions) and shaped for the UI |

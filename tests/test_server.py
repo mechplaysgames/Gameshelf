@@ -257,6 +257,46 @@ class Server(unittest.TestCase):
         for r in self.get("/api/status")["running"]:
             self.assertIn("can_quit", r)
 
+    def test_save_vault_for_an_emulator_game(self):
+        iso = _env.write(self.home / "Emulation/roms/ps2/Jak and Daxter - The Precursor Legacy (USA).iso")
+        jak = self.get("/api/game/add", body={"file": str(iso), "platform": "ps2", "title": "Jak and Daxter"})
+        self.assertEqual(jak["save_vault"], "ps2")
+        r = self.get("/api/game/vault", body={"id": jak["id"], "action": "backup"})
+        self.assertIn("no emulator is set up for PS2", r["message"])
+        old = self.get("/api/settings").get("emulators") or {}
+        self.get("/api/settings", body={"emulators": {**old, "ps2": f"{self.home}/Applications/pcsx2-Qt.AppImage {{rom}}"}})
+        conf = self.home / ".config/PCSX2"                   # the PCSX2 AppImage's settings
+        _env.write(conf / "inis/PCSX2.ini", "[MemoryCards]\nSlot1_Enable = true\nSlot1_Filename = Folder.ps2\n")
+        _env.write(conf / "memcards/Folder.ps2/BASCUS-97124JAK/data", b"jak-v1")
+        info = self.get("/api/game/vault?id=" + urllib.parse.quote(jak["id"]))
+        self.assertEqual((info["platform"], info["snapshots"]), ("ps2", []))
+        r = self.get("/api/game/vault", body={"id": jak["id"], "action": "backup"})
+        self.assertEqual(r["message"], "Saves backed up")
+        snap = r["snapshots"][0]["id"]
+        _env.write(conf / "memcards/Folder.ps2/BASCUS-97124JAK/data", b"jak-broken")
+        # the disc ID isn't known (an empty test image), so nothing is this game's yet: it takes "everything"
+        self.assertEqual(self.get("/api/game/vault", body={"id": jak["id"], "action": "plan", "snap": snap})["put_back"], [])
+        pl = self.get("/api/game/vault", body={"id": jak["id"], "action": "plan", "snap": snap, "everything": True})
+        self.assertEqual(pl["put_back"], ["Folder.ps2 › BASCUS-97124JAK"])
+        r = self.get("/api/game/vault", body={"id": jak["id"], "action": "restore", "snap": snap, "everything": True})
+        self.assertIn("Saves put back", r["message"])
+        self.assertEqual((conf / "memcards/Folder.ps2/BASCUS-97124JAK/data").read_bytes(), b"jak-v1")
+        self.assertEqual(len(r["snapshots"]), 2)             # + the saves from just before, to undo it
+        self.get("/api/settings", body={"emulators": old})   # leave the shared test server as it was
+
+    def test_going_back_needs_an_older_version(self):
+        st = self.get("/api/status")["update"]
+        self.assertIn("previous", st)
+        self.assertIsNone(st["previous"])
+        with self.assertRaises(urllib.error.HTTPError) as e:
+            self.get("/api/update/rollback", body={})
+        self.assertIn("no earlier version", json.loads(e.exception.read())["error"])
+
+    def test_couch_on_controller_setting_saves(self):
+        self.get("/api/settings", body={"couch_on_controller": False})
+        self.assertIs(self.get("/api/settings")["couch_on_controller"], False)
+        self.get("/api/settings", body={"couch_on_controller": True})
+
     def test_linking_and_splitting_versions(self):
         from urllib.parse import quote
         r = self.get("/api/games")

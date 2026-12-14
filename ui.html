@@ -1780,10 +1780,14 @@ function detailExtras(g) {
     ? `<div class="sec"><h5>Updates · ${esc(g.gh_repo)}</h5><div class="row"><span style="flex:1">${g.gh_latest ? (g.gh_latest !== g.gh_tag ? `<b style="color:var(--ok)">${esc(g.gh_latest)} is available</b>${g.gh_tag ? ` (you have ${esc(g.gh_tag)})` : ""}` : `Up to date (${esc(g.gh_tag)})`) : "Not checked yet"}</span>
     <button class="btn sm" onclick="projCheck()">Check</button>${g.gh_latest && g.gh_latest !== g.gh_tag ? '<button class="btn sm primary" onclick="projInstall()">Update now</button>' : ""}</div></div>`
     : "";
+  const autoBk = (!S.settings || S.settings.backup_before_launch !== false) && g.backup !== false;
   const saves =
-    g.source !== "rom"
-      ? `<div class="sec"><h5>Saves</h5><div class="row"><span style="flex:1;color:var(--mute)">${S.tools && S.tools.ludusavi ? (g.backup !== false ? "Backed up automatically before each launch" : "Automatic backups off for this game") : "Install Ludusavi in ⚙ Settings → Saves to back up saves"}</span>
-    ${S.tools && S.tools.ludusavi ? `<button class="btn sm" onclick="backup(false)">Back up now</button><button class="btn sm" onclick="backup(true)">Restore</button>` : ""}</div></div>`
+    g.save_vault
+      ? `<div class="sec" id="vaultsec"><h5>Saves</h5><div class="row"><span style="flex:1;color:var(--mute)">${autoBk ? "Backed up before each launch · the last 10 versions are kept" : "Automatic backups off for this game"}</span>
+    <button class="btn sm" onclick="vaultBackup(this)">Back up now</button><button class="btn sm" onclick="vaultShow()">Restore…</button></div><div id="vaultlist"></div></div>`
+      : g.source !== "rom"
+      ? `<div class="sec"><h5>Saves</h5><div class="row"><span style="flex:1;color:var(--mute)">${S.tools && S.tools.ludusavi ? (autoBk ? "Backed up automatically before each launch" : "Automatic backups off for this game") : "Not backed up yet: save backups for PC games use Ludusavi, which isn't installed"}</span>
+    ${S.tools && S.tools.ludusavi ? `<button class="btn sm" onclick="backup(false)">Back up now</button><button class="btn sm" onclick="backup(true)">Restore</button>` : `<button class="btn sm primary" onclick="installLudusavi(this)">Install Ludusavi (~10 MB)</button>`}</div></div>`
       : "";
   const emu = g.source === "rom" && ["ps1", "ps2", "ps3"].includes(g.platform)
     ? `<div class="sec" id="emuset"><h5>Emulator settings</h5><p class="hint" style="margin:0 0 6px">This game's own settings in its emulator: resolution, picture shape${g.platform === "ps3" ? ", patches" : ""} and more.</p><button class="btn sm" onclick="emuSettings()">⚙ Show settings</button></div>`
@@ -1863,6 +1867,62 @@ async function projInstall() {
     toast(e.message, 1);
   }
 }
+async function vaultShow() {
+  const box = $("#vaultlist");
+  if (!box) return;
+  box.innerHTML = '<p class="hint" style="margin:8px 0 0">Loading backups…</p>';
+  try {
+    const v = await api("/api/game/vault?id=" + encodeURIComponent(S.cur.id));
+    vaultRender(v);
+  } catch (e) {
+    box.innerHTML = `<p class="hint" style="margin:8px 0 0">${esc(e.message)}</p>`;
+  }
+}
+function vaultRender(v) {
+  const box = $("#vaultlist");
+  if (!box) return;
+  const own = v.own && v.own.length
+    ? `This game's saves: ${v.own.map(esc).join(", ")}`
+    : "Gameshelf hasn't seen this game's saves yet. After you've saved in it once, they're recognised.";
+  const rows = (v.snapshots || [])
+    .map((s) => `<div class="row" style="margin-top:6px"><span style="flex:1">${new Date(s.time * 1000).toLocaleString()} <small style="color:var(--mute)">· ${esc(s.label)} · ${fmtBytes(s.size)}</small></span><button class="btn sm" onclick="vaultRestore('${esc(s.id)}')">Put back</button></div>`)
+    .join("");
+  box.innerHTML = `<p class="hint" style="margin:8px 0 0">${own}</p>${rows || '<p class="hint" style="margin:6px 0 0">No backups yet — one is made the next time you play.</p>'}<p class="hint" style="margin:6px 0 0">Kept in ${esc(v.folder || "")}</p>`;
+}
+async function vaultBackup(btn) {
+  btn.disabled = true;
+  try {
+    const r = await api("/api/game/vault", { id: S.cur.id, action: "backup" });
+    toast(r.message);
+    if ($("#vaultlist") && $("#vaultlist").innerHTML) vaultRender(r);
+  } catch (e) {
+    toast(e.message, 1);
+  }
+  btn.disabled = false;
+}
+async function vaultRestore(snap) {
+  try {
+    let everything = false;
+    let p = await api("/api/game/vault", { id: S.cur.id, action: "plan", snap });
+    if (!p.put_back.length && !p.remove.length) {
+      if (!confirm("Gameshelf doesn't know which of these saves are this game's yet.\n\nPut back EVERYTHING in this backup? That includes other games' saves on the same memory cards, which go back to how they were then too.")) return;
+      everything = true;
+      p = await api("/api/game/vault", { id: S.cur.id, action: "plan", snap, everything });
+    }
+    const lines = [
+      ...p.put_back.map((x) => "• put back: " + x),
+      ...p.remove.map((x) => "• take away (it didn't exist yet then): " + x),
+    ];
+    const warn = p.shared.length ? `\n\n⚠ ${p.shared.join(", ")} ${p.shared.length > 1 ? "are shared memory cards" : "is a shared memory card"}: other games' saves on it go back to how they were then too.` : "";
+    if (!confirm(`Put these saves back?\n\n${lines.join("\n")}${warn}\n\nYour current saves are backed up first, so you can undo this.`)) return;
+    toast("Putting saves back…");
+    const r = await api("/api/game/vault", { id: S.cur.id, action: "restore", snap, everything });
+    toast(r.message);
+    vaultRender(r);
+  } catch (e) {
+    toast(e.message, 1);
+  }
+}
 async function backup(restore) {
   if (restore && !confirm("Restore the last backup? This overwrites your current saves for this game.")) return;
   toast(restore ? "Restoring…" : "Backing up…");
@@ -1893,6 +1953,8 @@ function perfBlock(g) {
   const cb = (k, l, ok) =>
     `<label class="toggle" style="padding:4px 0;${ok ? "" : "opacity:.45"}"><input type="checkbox" id="pf_${k}" ${on(k)} ${ok ? "" : "disabled"}> ${l}</label>`;
   return `<div class="sec"><h5>Performance</h5><div class="grid2">${cb("mangohud", "MangoHud (FPS overlay)", t.mangohud)}${cb("gamemode", "GameMode (CPU boost)", t.gamemode)}${cb("gamescope", "Gamescope (fullscreen wrapper)", t.gamescope)}${cb("fsr", "FSR upscaling (needs Gamescope)", t.gamescope)}${cb("hdr", "HDR", true)}</div>
+   ${t.gamemode ? "" : '<p class="hint" style="margin:4px 0 0">GameMode isn\'t installed on this PC, so that switch can\'t do anything.</p>'}
+   <p class="hint" style="margin:4px 0 0">HDR works best with Gamescope on. Without it, Windows games use Proton's Wayland mode, which can stop Sunshine and the Steam overlay from getting controller input.</p>
    ${
      S.deck
        ? `<div class="row" style="margin-top:8px;flex-wrap:wrap"><span class="csub">Frame-rate limit (saves battery):</span>${[
@@ -2480,14 +2542,16 @@ async function openSettings() {
      )
      .join("")}</div>
    <label class="toggle" style="padding-left:0"><input type="checkbox" id="ss_gs" ${!s.steam_sync || s.steam_sync.add_gameshelf !== false ? "checked" : ""}> Also add Gameshelf itself (opens in couch mode)</label>
-   <p class="hint">Close Steam before syncing (Steam menu → Exit); it reads the list when it starts again.</p><button class="btn primary" onclick="syncSteam(this)">Sync to Steam now</button></div>
+   <p class="hint">Close Steam before syncing (Steam menu → Exit); it reads the list when it starts again.</p><button class="btn primary" onclick="syncSteam(this)">Sync to Steam now</button>
+    <h5 style="margin:22px 0 8px;color:var(--mute);letter-spacing:.8px;text-transform:uppercase;font-size:12px">Couch mode</h5>
+    <label class="toggle" style="padding-left:0"><input type="checkbox" id="s_couchpad" ${s.couch_on_controller !== false ? "checked" : ""}> Open couch mode when I turn on a controller <span style="color:var(--mute)">(not while a game is running)</span></label></div>
  <div class="etab" style="display:none"><p class="hint" style="margin:0 0 12px">Save backups use <b>Ludusavi</b>, which knows where thousands of games keep their saves (including inside Proton prefixes). Backups go to <code>~/Games/Save Backups</code>.</p>
    <p>Ludusavi: ${S.tools && S.tools.ludusavi ? '<b style="color:var(--ok)">installed</b>' : '<b>not installed</b> <button class="btn sm primary" onclick="installLudusavi(this)">Install (Flatpak, ~10 MB)</button>'}</p>
    <label class="toggle" style="padding-left:0"><input type="checkbox" id="s_bk" ${s.backup_before_launch !== false ? "checked" : ""}> Back up a game's saves every time I launch it</label>
    <button class="btn" onclick="api('/api/backups/open',{})">Open backups folder</button>
    <h5 style="margin:22px 0 8px;color:var(--mute);letter-spacing:.8px;text-transform:uppercase;font-size:12px">Default performance options</h5>
    <label class="toggle" style="padding-left:0"><input type="checkbox" id="pd_mh" ${s.perf_defaults && s.perf_defaults.mangohud ? "checked" : ""}> MangoHud on for every game</label>
-   <label class="toggle" style="padding-left:0"><input type="checkbox" id="pd_gm" ${!s.perf_defaults || s.perf_defaults.gamemode !== false ? "checked" : ""}> GameMode on for every game</label><div id="cloud"></div></div>
+   <label class="toggle" style="padding-left:0;${S.tools && !S.tools.gamemode ? "opacity:.45" : ""}"><input type="checkbox" id="pd_gm" ${!s.perf_defaults || s.perf_defaults.gamemode !== false ? "checked" : ""} ${S.tools && !S.tools.gamemode ? "disabled" : ""}> GameMode on for every game${S.tools && !S.tools.gamemode ? " (not installed on this PC)" : ""}</label><div id="cloud"></div></div>
  <div class="etab" style="display:none" id="phone"></div>
  ${S.deck ? '<div class="etab" style="display:none" id="deckp"></div>' : ""}
  <div class="etab" style="display:none"><p class="hint" style="margin:0 0 12px">One file with everything you've set yourself: favorites, hidden games, statuses, collections, ratings, notes, play time and history, names and covers you picked, game fixes and performance settings, profiles, your wishlist and your settings. Restore it here or on another PC or Steam Deck - games that aren't installed there yet are restored when they show up. Folders and emulators stay as they are on each machine.</p>
@@ -2497,7 +2561,10 @@ async function openSettings() {
    <label class="toggle" style="padding-left:0"><input type="checkbox" id="s_auto" ${s.auto_update !== false ? "checked" : ""}> Install updates automatically</label>
    <label class="toggle" style="padding-left:0"><input type="checkbox" id="s_autostart" ${s.autostart !== false ? "checked" : ""}> Start Gameshelf in the background when I log in <span style="color:var(--mute)">(instant window, playtime tracking, updates)</span></label>
    <p class="hint" style="margin-top:6px">Gameshelf checks for a new version when it starts and every 6 hours, installs it quietly, and restarts itself (never while a game you launched from here is running).</p>
-   <button class="btn" onclick="checkUpdate(this)">Check for updates now</button> <button class="btn" onclick="copyDebug()">Copy debug info</button> <span class="hint" id="upd_msg"></span></div>
+   <button class="btn" onclick="checkUpdate(this)">Check for updates now</button> <button class="btn" onclick="copyDebug()">Copy debug info</button> <span class="hint" id="upd_msg"></span>
+   <p class="hint" style="margin-top:10px">Each update is tested on a copy of your library before it's installed. If it still won't start afterwards, Gameshelf goes back to the version you had.</p>
+   ${S.upd && S.upd.skip_version ? `<p class="hint">${esc(S.upd.skip_version)} was rolled back, so it won't be installed by itself. “Check for updates now” tries it again.</p>` : ""}
+   ${S.upd && S.upd.previous ? `<p style="margin-top:10px">Something wrong since the last update? <button class="btn sm" onclick="rollBack(this, '${esc(S.upd.previous)}')">Go back to ${esc(S.upd.previous)}</button></p>` : ""}</div>
  </div><footer><button class="btn" onclick="closeModal()">Cancel</button><button class="btn primary" onclick="saveSettings()">Save</button></footer>`);
 }
 function fset(i, k, v) {
@@ -2554,6 +2621,7 @@ async function saveSettings() {
     steamgriddb_key: $("#s_sgdb").value.trim(),
     auto_hide_nongames: $("#s_ng").checked,
     recap: $("#s_recap").checked,
+    couch_on_controller: $("#s_couchpad").checked,
     drop: { enabled: $("#s_drop_en").checked, path: $("#s_drop_path").value.trim() },
   };
   await api("/api/settings", body);
@@ -2647,6 +2715,17 @@ async function rescan() {
   setTimeout(load, 3000);
 }
 
+async function rollBack(btn, prev) {
+  if (!confirm(`Go back to Gameshelf ${prev}?\n\nGameshelf restarts on ${prev}, and ${S.version} won't be installed again by itself. Your library and settings stay as they are.`)) return;
+  btn.disabled = true;
+  try {
+    await api("/api/update/rollback", {});
+    toast(`Going back to ${prev}… Gameshelf restarts in a moment.`);
+  } catch (e) {
+    toast(e.message, 1);
+    btn.disabled = false;
+  }
+}
 async function checkUpdate(btn) {
   btn.disabled = true;
   $("#upd_msg").textContent = " Checking…";
@@ -3879,10 +3958,13 @@ async function poll() {
       return;
     }
     S.version = s.version;
+    S.upd = s.update || {};
     const ju = s.update && s.update.just_updated;
     if (ju && !S._toldUpdate) {
       S._toldUpdate = 1;
-      toast(`Gameshelf updated to ${ju.to} ✨`);
+      if (!ju.rolled_back) toast(`Gameshelf updated to ${ju.to} ✨`);
+      else if ((ju.why || "").startsWith("you asked")) toast(`Back on Gameshelf ${ju.to}. ${ju.rolled_back} won't be installed again by itself.`);
+      else toast(`Gameshelf ${ju.rolled_back} didn't start properly, so it went back to ${ju.to}.${ju.auto_paused ? " Automatic updates are paused until you turn them back on." : ""}`, 1);
       api("/api/update/seen", {});
     }
     const busy = s.scanning || s.meta_pending > 0;

@@ -138,6 +138,12 @@ def public(g: dict, full=False) -> dict:
     from gs_controllers import support_of  # noqa: PLC0415
     out["controller"] = support_of(g, _ex)                      # full / partial / none / None
     out["controller_mode"] = _ex.get("controller_mode") or "auto"
+    try:
+        _L = json.loads(g.get("launch") or "{}")
+    except ValueError:
+        _L = {}
+    # PS1/PS2/PS3 games: their saves are kept in Gameshelf's save vault (gs_vault), not by Ludusavi
+    out["save_vault"] = _L.get("platform") if _L.get("type") == "rom" and _L.get("platform") in ("ps1", "ps2", "ps3") else None
     ex0 = json.loads(g.get("extra") or "{}")
     out["update_available"] = bool(ex0.get("gh_latest") and ex0.get("gh_latest") != ex0.get("gh_tag"))
     for kind in ("cover", "hero", "logo"):

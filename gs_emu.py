@@ -445,10 +445,32 @@ def learn_disc_id(g: dict, started: float = 0) -> dict | None:
             t = log.read_text(errors="replace")
         except OSError:
             return None
-        ms, mc = re.search(r"Serial:\s*([A-Z]{4}-\d{5})", t), re.search(r"CRC:\s*([0-9A-F]{8})", t)
-        if ms:
-            return {"serial": ms.group(1), "crc": mc.group(1) if mc else None}
+        return ps2_id_from_log(t, L.get("file") or "")
     return None
+
+
+def ps2_id_from_log(text: str, game_file: str) -> dict | None:
+    """The disc ID PCSX2 reported for THIS game's disc. PCSX2's log says "Disc changed to <file name>." each time a
+    disc opens; only the Serial/CRC after a line naming this game's own file count (the log can be from another game)."""
+    name = Path(_first_image(game_file) or game_file).name
+    names = {Path(game_file).name, name} - {""}
+    mine, serial, crc = False, None, None
+    for ln in text.splitlines():
+        m = re.search(r"Disc changed to (.+?)\.\s*$", ln)
+        if m:
+            mine = m.group(1).strip() in names
+            if mine:
+                serial = crc = None              # the newest boot of this disc wins
+            continue
+        if not mine:
+            continue
+        ms = re.search(r"Serial:\s*([A-Z]{4}-\d{5})", ln)
+        mc = re.search(r"CRC:\s*([0-9A-F]{8})", ln)
+        if ms and not serial:
+            serial = ms.group(1)
+        if mc and not crc:
+            crc = mc.group(1)
+    return {"serial": serial, "crc": crc} if serial else None
 
 
 def disc_id(g: dict, db=None) -> dict | None:

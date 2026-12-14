@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import shutil
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from gs_db import set_extra
@@ -174,6 +175,41 @@ def reidentify_coverless_folders(db: DB):
         db.update(g["id"], meta="pending")
 
 
+def drop_misread_disc_ids(db: DB) -> tuple[int, bool]:
+    """1.24.0: a PS2 disc ID learned from PCSX2's log could belong to the game played before it (the log didn't say
+    which disc). Drop learned IDs that another game's own disc image also has - they're learned again, correctly,
+    the next time the game is played. Returns (how many were dropped, whether every disc file could be looked at)."""
+    from gs_emu import read_disc_id  # noqa: PLC0415
+    games = []
+    for g in db.all("source IN ('rom','manual')"):
+        try:
+            L = json.loads(g.get("launch") or "{}")
+            ex = json.loads(g.get("extra") or "{}")
+        except ValueError:
+            continue
+        if L.get("type") == "rom" and L.get("platform") == "ps2" and (ex.get("disc") or {}).get("serial"):
+            games.append((g, L, ex))
+    readable = {}
+    for g, L, _ex in games:
+        try:
+            did = read_disc_id("ps2", L.get("file") or "")
+        except Exception:  # noqa: BLE001
+            did = None
+        readable[g["id"]] = (did or {}).get("serial")
+    dropped = 0
+    for g, _L, ex in games:
+        ser = ex["disc"]["serial"]
+        if readable[g["id"]]:
+            continue                       # read from its own image: right by definition
+        if any(other["id"] != g["id"] and readable[other["id"]] == ser for other, _l, _e in games):
+            ex.pop("disc", None)
+            db.update(g["id"], extra=json.dumps(ex))
+            dropped += 1
+            log(f"disc ID of {g['title']} was another game's ({ser}) - it'll be read again next time you play it")
+    complete = all(Path(L.get("file") or "").exists() for _g, L, _e in games)
+    return dropped, complete
+
+
 # (version, step) — oldest first. A step runs when you update from a version older than its own.
 STEPS = [
     ((1, 2, 2), redo_automatic_matches),
@@ -189,6 +225,7 @@ STEPS = [
     ((1, 12, 6), move_art_out_of_cache),
     ((1, 13, 1), reidentify_coverless_folders),
 ]
+# drop_misread_disc_ids reads disc images, so it runs once after the first scan instead (drives are mounted by then)
 
 
 def migrate(db: DB, from_version: str | None, to_version: str) -> list[str]:

@@ -17,7 +17,7 @@ import sys
 from pathlib import Path
 
 # The version lives here (the release workflow and older updaters read it from this line).
-VERSION = "1.23.0"
+VERSION = "1.24.0"
 
 # The app itself is split across the gs_*.py files next to this one (lower ones build on higher ones):
 #   gs_util      paths, config, small helpers, platform list and Steam Deck detection
@@ -31,11 +31,12 @@ VERSION = "1.23.0"
 #   gs_tuning    making Windows games run well: Proton/umu, performance toggles, game fixes, runtimes, troubleshooting
 #   gs_controllers controllers: Steam's copy hidden, controller modes, emulator Player 1, support info
 #   gs_diagnose  why a game didn't start, from the end of its log
-#   gs_pad       the in-game overlay's controller combo (Select + Start), read from /dev/input
+#   gs_pad       the in-game overlay's controller combo (Select + Start), and couch mode when a controller turns on
 #   gs_obs       recording with OBS (obs-websocket) and filing the videos as numbered parts
 #   gs_emu       DuckStation/PCSX2/RPCS3 up close: settings folders, disc IDs, settings checks, per-game settings
 #   gs_emulators emulators: health check and fixes, widescreen/HD settings
 #   gs_saves     save backups (Ludusavi) and cloud copies (rclone)
+#   gs_vault     the save vault: PS1/PS2/PS3 save backups before each launch, put back one game's saves at a time
 #   gs_launch    launching games and the self-updater
 #   gs_installs  installing and updating games: recomps, GitHub projects, Heroic installs
 #   gs_system    autostart, debug info, screenshots, file picker

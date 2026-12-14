@@ -77,5 +77,79 @@ class Watching(unittest.TestCase):
             os.close(out)
 
 
+class CouchOnController(unittest.TestCase):
+    """Turning a controller on opens couch mode (not at start-up, not for Steam's copy, not on a quick drop-out)."""
+
+    def setUp(self):
+        self.now = [100.0]
+        self.pads = []
+        self.opened = []
+        self.allowed = [True]
+        from gs_pad import PadArrival
+        self.w = PadArrival(lambda: self.opened.append(self.now[0]), should_open=lambda: self.allowed[0],
+                            list_pads=lambda: list(self.pads), away=20, cooldown=300, clock=lambda: self.now[0])
+
+    def step(self, secs=2):
+        self.now[0] += secs
+        return self.w.tick()
+
+    PAD = {"id": "0x2dc8/0x310b", "name": "8BitDo Ultimate 2", "virtual": False}
+    STEAM = {"id": "0x28de/0x11ff", "name": "Microsoft X-Box 360 pad 0", "virtual": True}
+
+    def test_a_controller_already_on_at_start_doesnt_count(self):
+        self.pads = [self.PAD]
+        self.assertFalse(self.step())
+        self.assertFalse(self.step())
+        self.assertEqual(self.opened, [])
+
+    def test_turning_it_on_opens_couch_mode_once(self):
+        self.step()
+        self.pads = [self.PAD, self.STEAM]
+        self.assertTrue(self.step())
+        self.assertFalse(self.step())
+        self.assertEqual(len(self.opened), 1)
+
+    def test_steams_virtual_copy_alone_does_nothing(self):
+        self.step()
+        self.pads = [self.STEAM]
+        self.assertFalse(self.step())
+
+    def test_a_quick_drop_out_isnt_turning_it_on(self):
+        self.pads = [self.PAD]
+        self.step()
+        self.pads = []
+        self.step(5)
+        self.pads = [self.PAD]
+        self.assertFalse(self.step(5))
+        self.pads = []
+        self.step(5)
+        self.pads = [self.PAD]
+        self.assertTrue(self.step(30))           # off for 30 s, then on: that's picking it up
+
+    def test_waits_a_while_before_opening_again(self):
+        self.step()
+        self.pads = [self.PAD]
+        self.assertTrue(self.step())
+        self.pads = []
+        self.step(30)
+        self.pads = [self.PAD]
+        self.assertFalse(self.step(30))          # within 5 minutes
+        self.pads = []
+        self.step(300)
+        self.pads = [self.PAD]
+        self.assertTrue(self.step(30))
+
+    def test_not_while_a_game_runs_or_when_switched_off(self):
+        self.step()
+        self.allowed[0] = False
+        self.pads = [self.PAD]
+        self.assertFalse(self.step())
+        self.pads = []
+        self.step(30)
+        self.allowed[0] = True
+        self.pads = [self.PAD]
+        self.assertTrue(self.step(30))           # a refusal doesn't start the wait
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -72,6 +72,74 @@ class Combo:
         return False
 
 
+class PadArrival:
+    """Calls on_arrive() when a real controller is turned on or plugged in (not Steam's virtual copy), so Gameshelf can
+    open couch mode. Reads the system's device list (/sys), so it needs no extra permissions.
+
+    Controllers already connected when Gameshelf starts don't count, nor does a controller that drops out for less than
+    `away` seconds (a wireless hiccup). After opening, it waits `cooldown` seconds before doing it again."""
+
+    def __init__(self, on_arrive, should_open=lambda: True, list_pads=None, interval: float = 2.0, away: float = 20.0,
+                 cooldown: float = 300.0, clock=time.monotonic):
+        if list_pads is None:
+            from gs_controllers import controllers  # noqa: PLC0415
+            list_pads = controllers
+        self.on_arrive, self.should_open, self.list_pads = on_arrive, should_open, list_pads
+        self.interval, self.away, self.cooldown, self.clock = interval, away, cooldown, clock
+        self.present: set[str] | None = None        # None until the first look
+        self.gone_at: dict[str, float] = {}
+        self.last_open = -1e18
+        self.stop_ev = threading.Event()
+
+    @staticmethod
+    def _key(c: dict) -> str:
+        return f"{c.get('id')}|{c.get('name')}"
+
+    def real(self) -> set[str]:
+        return {self._key(c) for c in self.list_pads() if not c.get("virtual")}
+
+    def tick(self) -> bool:
+        """One look at the controllers. True if couch mode was opened."""
+        now = self.clock()
+        cur = self.real()
+        if self.present is None:                    # what's there at start-up doesn't count
+            self.present = cur
+            return False
+        for k in self.present - cur:
+            self.gone_at[k] = now
+        arrived = [k for k in cur - self.present if k not in self.gone_at or now - self.gone_at[k] >= self.away]
+        for k in cur - self.present:
+            self.gone_at.pop(k, None)
+        self.present = cur
+        if not arrived or now - self.last_open < self.cooldown:
+            return False
+        try:
+            if not self.should_open():
+                return False
+            self.last_open = now
+            log("controller turned on:", arrived[0].split("|", 1)[-1], "- opening couch mode")
+            self.on_arrive()
+            return True
+        except Exception as e:  # noqa: BLE001
+            log("couch mode on controller:", repr(e))
+            return False
+
+    def start(self):
+        threading.Thread(target=self.run, daemon=True, name="pad-arrival").start()
+        return self
+
+    def stop(self):
+        self.stop_ev.set()
+
+    def run(self):
+        while not self.stop_ev.is_set():
+            try:
+                self.tick()
+            except Exception as e:  # noqa: BLE001
+                log("couch mode on controller:", repr(e))
+            self.stop_ev.wait(self.interval)
+
+
 class PadWatcher:
     """Calls on_combo() when the combo is held on any controller and should_listen() says yes (a game is running)."""
 

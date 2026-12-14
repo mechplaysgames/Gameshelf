@@ -55,9 +55,10 @@ from gs_emulators import (
     setup_all_emulators,
 )
 from gs_saves import (BACKUP_DIR, cloud_connect, cloud_info, cloud_upload, ludusavi_cmd, save_backup)
-from gs_launch import (vtuple)
+from gs_launch import (previous_version, vtuple)
 from gs_emu import (game_settings, save_game_settings)
 import gs_obs
+import gs_vault
 from gs_obs import (obs_state, safe_name)
 from gs_installs import (check_project_update, find_recomps, heroic_install, install_project_update, install_recomp)
 from gs_system import (all_screenshots, debug_info, pick_path, screenshots, set_autostart)
@@ -256,6 +257,9 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
                         for gid, ps in all_screenshots(db, fresh=q.get("fresh") == "1").items() if gid in games]
                 rows.sort(key=lambda r: -max(s["t"] for s in r["shots"]))
                 return self.send(200, rows)
+            if u.path == "/api/game/vault":     # PS1/PS2/PS3 save backups for the game page
+                g = db.get(q.get("id", ""))
+                return self.send(200, gs_vault.info(g) if g else {"platform": None, "snapshots": []})
             if u.path == "/api/achievements":
                 g = db.get(q.get("id", ""))
                 return self.send(200, (game_achievements(g) or {}) if g else {})
@@ -267,7 +271,8 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
                 pend = len(db.all("meta='pending'"))
                 note = _jload(DATA_DIR / "update.json", None)
                 return self.send(200, {**lib.status, "meta_pending": pend, "meta_current": meta.current, "version": VERSION,
-                                       "update": {**updater.state, "just_updated": note}, "events": launcher.events[-5:],
+                                       "update": {**updater.state, "just_updated": note, "previous": previous_version(),
+                                                  "skip_version": load_config().get("skip_version")}, "events": launcher.events[-5:],
                                        "running": [{"id": i, "title": (db.get(i) or {}).get("title", ""),
                                                     "can_quit": (i in launcher.running and launcher.running[i].poll() is None)
                                                     or i in (getattr(getattr(launcher, "watcher", None), "active", None) or {}),
@@ -554,7 +559,8 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
             if path == "/api/settings":
                 update_config(**{k: b[k] for k in ("sources", "folders", "emulators", "steamgriddb_key", "proton", "wineprefix",
                                                    "show_uninstalled", "hide_beaten", "auto_update", "perf_defaults", "backup_before_launch",
-                                                   "steam_sync", "autostart", "drop", "auto_hide_nongames", "recap", "battery_saver") if k in b})
+                                                   "steam_sync", "autostart", "drop", "auto_hide_nongames", "recap", "battery_saver",
+                                                   "couch_on_controller") if k in b})
                 if b.get("auto_hide_nongames"):
                     threading.Thread(target=hide_non_games, args=(db,), daemon=True).start()
                 if "autostart" in b:
@@ -567,9 +573,17 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
             if path == "/api/update/check":
                 st = updater.check(install=False)
                 if st.get("latest") and vtuple(st["latest"]) > vtuple(VERSION):
-                    threading.Thread(target=updater.check, daemon=True).start()
+                    # you asked: install it even if it's a version that was rolled back before
+                    threading.Thread(target=lambda: updater.check(force=True), daemon=True).start()
                     return {**st, "installing": True}
                 return st
+            if path == "/api/update/rollback":     # go back to the version before the last update
+                import gs_launch  # noqa: PLC0415
+                if running_games(launcher):
+                    raise RuntimeError("Close the game that's running first")
+                prev = gs_launch.roll_back("you asked to go back")
+                threading.Thread(target=lambda: (time.sleep(1.5), updater.restart()), daemon=True).start()
+                return {"ok": True, "version": prev}
             if path == "/api/update/auto":     # the window was opened: check if we haven't recently
                 if load_config().get("auto_update", True) and time.time() - updater.state.get("checked", 0) > 1800 \
                         and not updater.state.get("busy") and os.access(HERE, os.W_OK):
@@ -613,6 +627,27 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
                         ex["gh_repo"] = info["repo"]
                     db.update(g["id"], extra=json.dumps(ex))
                 return info
+            if path == "/api/game/vault":
+                g = db.get(b.get("id", ""))
+                if not g:
+                    raise RuntimeError("Game not found")
+                act = b.get("action")
+                if act == "backup":
+                    r = gs_vault.backup(g, "manual")
+                    return {"message": "Saves backed up" if r.get("made") else
+                            ("Already backed up - nothing changed since the last backup" if r.get("why", "").startswith("unchanged")
+                             else f"Nothing to back up ({r.get('why')})"), **gs_vault.info(g)}
+                if act in ("plan", "restore"):
+                    pl = gs_vault.plan(g, str(b.get("snap", "")), bool(b.get("everything")))
+                    if act == "plan":
+                        return {k: [gs_vault.describe(x) for x in pl[k]] for k in ("put_back", "remove", "shared")}
+                    if running_games(launcher):
+                        raise RuntimeError("Close the game that's running first - saves can't be put back while a game is open")
+                    r = gs_vault.restore(g, str(b.get("snap", "")), bool(b.get("everything")))
+                    n = len(r["restored"]) + len(r["removed"])
+                    return {"message": f"Saves put back ({n} item{'s' if n != 1 else ''}). Your saves from just before are kept as a backup too.",
+                            **gs_vault.info(g)}
+                raise RuntimeError("Unknown save vault action")
             if path == "/api/game/backup":
                 return {"message": save_backup(db.get(b["id"]), restore=bool(b.get("restore")))}
             if path == "/api/ludusavi/install":
