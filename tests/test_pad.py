@@ -151,5 +151,82 @@ class CouchOnController(unittest.TestCase):
         self.assertTrue(self.step(30))           # a refusal doesn't start the wait
 
 
+class PickedUpAfterQuiet(unittest.TestCase):
+    """A receiver keeps the controller "connected" while it's off: the first press after a quiet spell opens couch mode."""
+
+    def setUp(self):
+        self.now = [1000.0]
+        self.woke = []
+        self.w = P.PadWatcher(lambda: None, devices=lambda: [], on_wake=self.woke.append, quiet=300,
+                              info=lambda path: ("8BitDo", False), clock=lambda: self.now[0])
+        self.w.names[7], self.w.heard[7] = ("8BitDo Ultimate 2", False), self.now[0]      # opened just now
+        self.w.names[8], self.w.heard[8] = ("Microsoft X-Box 360 pad 0", True), self.now[0]
+
+    def press(self, fd, after):
+        self.now[0] += after
+        self.w.pressed(fd)
+
+    def test_presses_while_playing_dont_count(self):
+        for _ in range(20):
+            self.press(7, 30)                          # used every 30 s
+        self.assertEqual(self.woke, [])
+
+    def test_first_press_after_five_quiet_minutes(self):
+        self.press(7, 10)
+        self.press(7, 301)
+        self.assertEqual(self.woke, ["8BitDo Ultimate 2"])
+        self.press(7, 1)
+        self.assertEqual(len(self.woke), 1)
+
+    def test_left_on_since_gameshelf_started_then_picked_up(self):
+        self.press(7, 600)                             # never pressed since it was opened 10 minutes ago
+        self.assertEqual(self.woke, ["8BitDo Ultimate 2"])
+
+    def test_steams_copy_never_counts(self):
+        self.press(8, 900)
+        self.assertEqual(self.woke, [])
+
+    def test_wake_goes_through_the_same_checks_as_turning_it_on(self):
+        from gs_pad import PadArrival
+        now, opened, allowed = [0.0], [], [True]
+        a = PadArrival(lambda: opened.append(now[0]), should_open=lambda: allowed[0], list_pads=lambda: [],
+                       cooldown=300, clock=lambda: now[0])
+        self.assertTrue(a.wake("8BitDo"))
+        now[0] = 100
+        self.assertFalse(a.wake("8BitDo"))             # within 5 minutes of the last time
+        now[0] = 1000
+        allowed[0] = False
+        self.assertFalse(a.wake("8BitDo"))             # a game is running / switched off
+        allowed[0] = True
+        self.assertTrue(a.wake("8BitDo"))
+        self.assertEqual(opened, [0.0, 1000])
+
+    def test_hat_dpad_and_button_presses_count_but_releases_dont(self):
+        fifo = str(_env.HOME / "fake-pad-2")
+        if os.path.exists(fifo):
+            os.unlink(fifo)
+        os.mkfifo(fifo)
+        hits = []
+        w = P.PadWatcher(lambda: None, devices=lambda: [fifo], rescan=0.1, on_wake=hits.append, quiet=0.2,
+                         info=lambda path: ("pad", False))
+        w.start()
+        time.sleep(0.3)
+        out = os.open(fifo, os.O_WRONLY)
+        try:
+            time.sleep(0.3)
+            os.write(out, ev(P.BTN_START, 0))                                   # a release: no
+            time.sleep(0.3)
+            self.assertEqual(hits, [])
+            os.write(out, P.EVENT.pack(0, 0, P.EV_ABS, 0x11, -1))              # D-pad up (hat): yes
+            for _ in range(20):
+                if hits:
+                    break
+                time.sleep(0.05)
+            self.assertEqual(hits, ["pad"])
+        finally:
+            w.stop()
+            os.close(out)
+
+
 if __name__ == "__main__":
     unittest.main()

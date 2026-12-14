@@ -19,7 +19,7 @@
 | `desktop/` | Gameshelf's own app window (Electron, tray icon). Built by `.github/workflows/desktop.yml` when it changes and published on the `desktop-app` pre-release; the updater downloads it from there |
 | `gs_controllers.py` | controllers: hiding Steam's virtual copy, controller modes, emulator Player 1, controller support info |
 | `gs_diagnose.py` | why a game didn't start: plain-words explanations from its log |
-| `gs_pad.py` | listening for the overlay's controller combo (reads /dev/input), and opening couch mode when a controller turns on (reads /sys) |
+| `gs_pad.py` | listening for the overlay's controller combo (reads /dev/input), and opening couch mode when a controller turns on (reads /sys) or is picked up after a quiet spell |
 | `couch.html` | couch mode: the living-room view at /couch |
 | `overlay.html` | the in-game overlay page, shown by the app window |
 | `padmap.js` | shared by the pages: reads a controller in the standard layout, including controllers the browser doesn't recognise (their raw layout comes from `gs_controllers.layouts`) |

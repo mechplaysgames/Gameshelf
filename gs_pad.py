@@ -89,6 +89,7 @@ class PadArrival:
         self.present: set[str] | None = None        # None until the first look
         self.gone_at: dict[str, float] = {}
         self.last_open = -1e18
+        self.lock = threading.Lock()
         self.stop_ev = threading.Event()
 
     @staticmethod
@@ -107,22 +108,41 @@ class PadArrival:
             return False
         for k in self.present - cur:
             self.gone_at[k] = now
-        arrived = [k for k in cur - self.present if k not in self.gone_at or now - self.gone_at[k] >= self.away]
+            log("controller off or unplugged:", k.split("|", 1)[-1])
+        arrived = []
         for k in cur - self.present:
-            self.gone_at.pop(k, None)
+            gone = self.gone_at.pop(k, None)
+            if gone is not None and now - gone < self.away:
+                log(f"controller back after {now - gone:.0f} s (a drop-out, not turning it on):", k.split("|", 1)[-1])
+            else:
+                arrived.append(k)
         self.present = cur
-        if not arrived or now - self.last_open < self.cooldown:
+        if not arrived:
             return False
-        try:
-            if not self.should_open():
+        return self._open(arrived[0].split("|", 1)[-1], "turned on")
+
+    def wake(self, name: str) -> bool:
+        """A controller was used after being quiet for a while (its receiver keeps it "connected" while it's off,
+        so turning it on doesn't show up as a new controller): that's picking it up too."""
+        return self._open(name, "picked up")
+
+    def _open(self, name: str, how: str) -> bool:
+        now = self.clock()
+        with self.lock:
+            if now - self.last_open < self.cooldown:
+                log(f"controller {how}: {name} - couch mode was opened {now - self.last_open:.0f} s ago, not again yet")
                 return False
-            self.last_open = now
-            log("controller turned on:", arrived[0].split("|", 1)[-1], "- opening couch mode")
-            self.on_arrive()
-            return True
-        except Exception as e:  # noqa: BLE001
-            log("couch mode on controller:", repr(e))
-            return False
+            try:
+                if not self.should_open():
+                    log(f"controller {how}: {name} - not opening couch mode (switched off, or a game is running)")
+                    return False
+                self.last_open = now
+                log(f"controller {how}: {name} - opening couch mode")
+                self.on_arrive()
+                return True
+            except Exception as e:  # noqa: BLE001
+                log("couch mode on controller:", repr(e))
+                return False
 
     def start(self):
         threading.Thread(target=self.run, daemon=True, name="pad-arrival").start()
@@ -140,15 +160,35 @@ class PadArrival:
             self.stop_ev.wait(self.interval)
 
 
+def device_info(path: str) -> tuple[str, bool]:
+    """(name, is it Steam's virtual copy) of /dev/input/eventN, from /sys."""
+    d = Path("/sys/class/input") / Path(path).name / "device"
+    try:
+        name = (d / "name").read_text().strip()
+        vid, pid = int((d / "id/vendor").read_text(), 16), int((d / "id/product").read_text(), 16)
+    except (OSError, ValueError):
+        return Path(path).name, False
+    return name, (vid, pid) == (0x28DE, 0x11FF)
+
+
+EV_ABS = 0x03
+ABS_HATS = range(0x10, 0x18)
+
+
 class PadWatcher:
-    """Calls on_combo() when the combo is held on any controller and should_listen() says yes (a game is running)."""
+    """Calls on_combo() when the combo is held on any controller and should_listen() says yes (a game is running).
+    Also calls on_wake(name) when a real controller is used after `quiet` seconds without a press (picking it up)."""
 
     def __init__(self, on_combo, should_listen=lambda: True, combo: str = "select+start", hold: float = 1.0,
-                 devices=gamepads, rescan: float = 5.0):
+                 devices=gamepads, rescan: float = 5.0, on_wake=None, quiet: float = 300.0, info=device_info,
+                 clock=time.monotonic):
         self.on_combo, self.should_listen, self.devices, self.rescan = on_combo, should_listen, devices, rescan
         self.combo_buttons = COMBOS.get(combo, COMBOS["select+start"])
         self.hold = hold
+        self.on_wake, self.quiet, self.info, self.clock = on_wake, quiet, info, clock
         self.fds: dict[int, tuple[str, Combo]] = {}
+        self.names: dict[int, tuple[str, bool]] = {}
+        self.heard: dict[int, float] = {}         # fd -> last press (or when it was opened)
         self.stop_ev = threading.Event()
         self.warned = False
 
@@ -171,12 +211,28 @@ class PadWatcher:
                 denied += 1
                 continue
             self.fds[fd] = (path, Combo(self.combo_buttons, self.hold))
+            self.names[fd] = self.info(path)
+            self.heard[fd] = self.clock()             # what happened before Gameshelf was watching doesn't count
         if denied and not self.fds and not self.warned:
             self.warned = True
             log("overlay combo: can't read the controllers (no permission to /dev/input) - the overlay won't open from the controller")
 
+    def pressed(self, fd: int):
+        """A real press (a button down, or the D-pad pushed) on this controller."""
+        now = self.clock()
+        last = self.heard.get(fd, now)
+        self.heard[fd] = now
+        name, virtual = self.names.get(fd, ("", False))
+        if self.on_wake and not virtual and now - last >= self.quiet:
+            try:
+                self.on_wake(name)
+            except Exception as e:  # noqa: BLE001
+                log("couch mode on controller:", repr(e))
+
     def _close(self, fd):
         self.fds.pop(fd, None)
+        self.names.pop(fd, None)
+        self.heard.pop(fd, None)
         try:
             os.close(fd)
         except OSError:
@@ -213,6 +269,8 @@ class PadWatcher:
                     _s, _us, typ, code, val = EVENT.unpack_from(data, off)
                     if typ == EV_KEY:
                         combo.feed(code, val, now)
+                    if (typ == EV_KEY and val == 1) or (typ == EV_ABS and code in ABS_HATS and val != 0):
+                        self.pressed(fd)
             for _path, combo in list(self.fds.values()):
                 if combo.check(now):
                     try:

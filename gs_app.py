@@ -379,13 +379,19 @@ def serve():
         log("per-game prefixes:", repr(e))
     Recorder(db, lambda: _running_games(launcher), launcher.note).start()   # OBS recording for games you switched it on for
     ocfg = load_config()
-    if ocfg.get("overlay", True):          # hold Select + Start in a game: the overlay (resume / quit / back to Gameshelf)
-        PadWatcher(open_overlay, should_listen=lambda: bool(_running_games(launcher)),
-                   combo=ocfg.get("overlay_combo", "select+start"), hold=float(ocfg.get("overlay_hold", 1.0))).start()
+    arrival = None
     if not in_game_mode():           # Game Mode is already a couch view
         def couch_ok() -> bool:      # switched on (checked each time, so the setting works right away), nothing being played
             return load_config().get("couch_on_controller", True) and not _running_games(launcher)
-        PadArrival(lambda: open_window(couch=True), should_open=couch_ok).start()
+        arrival = PadArrival(lambda: open_window(couch=True), should_open=couch_ok).start()
+    overlay_on = ocfg.get("overlay", True)
+    if overlay_on or arrival:
+        # reads the controllers: hold Select + Start in a game for the overlay (resume / quit / back to Gameshelf), and
+        # the first press after 5 quiet minutes opens couch mode (receivers keep a controller "connected" while it's off)
+        PadWatcher(open_overlay if overlay_on else (lambda: None),
+                   should_listen=lambda: overlay_on and bool(_running_games(launcher)),
+                   combo=ocfg.get("overlay_combo", "select+start"), hold=float(ocfg.get("overlay_hold", 1.0)),
+                   on_wake=arrival.wake if arrival else None).start()
     srv.serve_forever()
 
 
