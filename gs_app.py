@@ -339,6 +339,12 @@ def serve():
         wait_for_drives(db, load_config().get("folders"))
         lib.scan()
         meta.start()
+        def ge_proton():               # each new GE-Proton, before a game has to wait ~2 minutes to download it
+            import gs_ge  # noqa: PLC0415
+            while True:
+                gs_ge.prefetch()
+                time.sleep(6 * 3600)
+        threading.Thread(target=ge_proton, daemon=True, name="ge-proton").start()
         try:                          # small copies of every cover, so the library and couch mode scroll lightly
             import gs_thumbs  # noqa: PLC0415
             gs_thumbs.tidy()

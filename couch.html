@@ -620,6 +620,17 @@ window.addEventListener("focus", () => diag("focus"));
 window.addEventListener("blur", () => diag("blur"));
 const firstPress = {};
 let padErrors = 0;
+/* a short message at the bottom of the screen (it was never defined: "toast" was the <div id="toast"> element,
+   so every message - and Play, which shows one first - stopped with an error) */
+let toastT = 0;
+function toast(msg) {
+  const t = $("#toast");
+  if (!t) return;
+  t.textContent = msg;
+  t.classList.add("show");
+  clearTimeout(toastT);
+  toastT = setTimeout(() => t.classList.remove("show"), 4000);
+}
 /* Covers as small copies sized for the card (a card is 17 units wide; `scale` for the focused card's zoom or the
    game page's bigger cover), times the screen's pixel density, rounded up to a size Gameshelf keeps. */
 function thumb(url, scale) {
@@ -702,6 +713,11 @@ async function status() {
     const st = await api("/api/status");
     const was = JSON.stringify(S.running.map((r) => r.id));
     S.running = st.running || [];
+    const wait = S.running.find((r) => r.waiting_for);
+    if (wait && S._waitTold !== wait.id) {        // first launch after a new Proton: say so, so it doesn't look frozen
+      S._waitTold = wait.id;
+      toast(`Downloading ${wait.waiting_for.replace(/-x86_64$/, "")} for ${wait.title} — first time only, a few minutes. It starts by itself.`);
+    }
     S.recording = (st.recording || {}).recording || null;
     $("#recdot").style.display = S.recording ? "inline" : "none";
     if (was !== JSON.stringify(S.running.map((r) => r.id)) && (S.view === "home" || S.view === "game") && !$("#sheet").classList.contains("show")) {

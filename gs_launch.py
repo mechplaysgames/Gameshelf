@@ -264,6 +264,9 @@ class Launcher:
             f"[GAMEID={env.get('GAMEID')} PROTON={env.get('GAMESHELF_PROTON_NAME')}]" if "PROTONPATH" in env else "")
         (DATA_DIR / "logs").mkdir(parents=True, exist_ok=True)
         logpath = DATA_DIR / "logs" / (re.sub(r"[^A-Za-z0-9]+", "_", gid)[-80:] + ".log")
+        if not hasattr(self, "logpaths"):
+            self.logpaths = {}
+        self.logpaths[gid] = logpath          # (to tell when a game is still waiting for Proton to download)
         logf = open(logpath, "w")
         logf.write(f"# {g['title']} - {time.strftime('%Y-%m-%d %H:%M:%S')}\n# {' '.join(shlex.quote(c) for c in cmd)}\n")
         for k in ("GAMEID", "PROTONPATH", "WINEPREFIX", "MANGOHUD", "DXVK_HDR", "PROTON_ENABLE_WAYLAND", "ENABLE_HDR_WSI", "SDL_GAMECONTROLLER_IGNORE_DEVICES", "PROTON_PREFER_SDL",

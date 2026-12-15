@@ -26,6 +26,7 @@
 | `gs_obs.py` | recording with OBS (a small obs-websocket client) and filing the videos |
 | `gs_emu.py` | DuckStation/PCSX2/RPCS3 up close: settings folders, disc IDs, settings checks, per-game settings |
 | `gs_saves.py` | save backups (Ludusavi) and cloud copies (rclone) |
+| `gs_ge.py` | fetching each new GE-Proton release in the background, and spotting a launch that's waiting for one |
 | `gs_thumbs.py` | small copies of covers for the library, couch mode and the phone page (made once in the background, or by the app window) |
 | `gs_vault.py` | the save vault: versioned PS1/PS2/PS3 save backups before each launch, putting back one game's saves |
 | `gs_launch.py` | launching games and the self-updater (self-test before switching, going back to the previous version) |

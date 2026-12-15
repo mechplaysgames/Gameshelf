@@ -17,7 +17,7 @@ import sys
 from pathlib import Path
 
 # The version lives here (the release workflow and older updaters read it from this line).
-VERSION = "1.25.1"
+VERSION = "1.25.2"
 
 # The app itself is split across the gs_*.py files next to this one (lower ones build on higher ones):
 #   gs_util      paths, config, small helpers, platform list and Steam Deck detection
@@ -36,6 +36,7 @@ VERSION = "1.25.1"
 #   gs_emu       DuckStation/PCSX2/RPCS3 up close: settings folders, disc IDs, settings checks, per-game settings
 #   gs_emulators emulators: health check and fixes, widescreen/HD settings
 #   gs_saves     save backups (Ludusavi) and cloud copies (rclone)
+#   gs_ge        new GE-Proton releases fetched ahead of time (games don't wait for umu to download one)
 #   gs_thumbs    small copies of covers, sized for the cards (made once and kept)
 #   gs_vault     the save vault: PS1/PS2/PS3 save backups before each launch, put back one game's saves at a time
 #   gs_launch    launching games and the self-updater

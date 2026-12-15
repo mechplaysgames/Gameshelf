@@ -3964,9 +3964,12 @@ async function poll() {
     const rb = $("#runbar");
     if (rb) {
       rb.style.display = S.running.length && S.padOverride !== runKey() ? "flex" : "none";
-      rb.querySelector("span").textContent = S.running.length
-        ? `Playing ${S.running.map((r) => r.title).join(", ")} — controller paused in Gameshelf until you quit`
-        : "";
+      const wait = S.running.find((r) => r.waiting_for);
+      rb.querySelector("span").textContent = wait
+        ? `${wait.title} is waiting for ${wait.waiting_for.replace(/-x86_64$/, "")} to download (a new Proton, first time only, a few minutes). It starts by itself when that's done — quitting now cancels the download.`
+        : S.running.length
+          ? `Playing ${S.running.map((r) => r.title).join(", ")} — controller paused in Gameshelf until you quit`
+          : "";
       const q = $("#runquit"), mine = S.running.filter((r) => r.can_quit);
       if (q && !q.dataset.armed) {
         q.style.display = mine.length === 1 ? "" : "none";

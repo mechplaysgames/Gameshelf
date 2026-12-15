@@ -129,6 +129,15 @@ def version_group(db, g) -> list:
 
 TOKEN = secrets.token_urlsafe(24)
 def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updater: "Updater", sizes: "Sizes | None" = None):
+    def waiting_for(gid: str) -> str | None:
+        """A game Gameshelf started that's still waiting for umu to download Proton (first launch after a release)."""
+        p = launcher.running.get(gid)
+        lp = (getattr(launcher, "logpaths", None) or {}).get(gid)
+        if not p or p.poll() is not None or not lp or time.time() - (getattr(launcher, "started", {}) or {}).get(gid, 0) > 1800:
+            return None
+        import gs_ge  # noqa: PLC0415
+        return gs_ge.waiting_for_proton(lp)
+
     def shot_file(g: dict, f: str):
         """A screenshot of this game by its key (only files in the game's own screenshot list)."""
         return next((Path(p) for p in screenshots(db, g) if shot_key(p) == f), None)
@@ -325,7 +334,8 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
                                        "running": [{"id": i, "title": (db.get(i) or {}).get("title", ""),
                                                     "can_quit": (i in launcher.running and launcher.running[i].poll() is None)
                                                     or i in (getattr(getattr(launcher, "watcher", None), "active", None) or {}),
-                                                    "since": (getattr(launcher, "started", {}) or {}).get(i)}
+                                                    "since": (getattr(launcher, "started", {}) or {}).get(i),
+                                                    "waiting_for": waiting_for(i)}
                                                    for i in running_games(launcher)],
                                        "recording": dict(gs_obs.CURRENT.status) if gs_obs.CURRENT else {},
                                        "rev": db.rev()})       # goes up whenever anything in the library changes
@@ -676,6 +686,12 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
                         ex["gh_repo"] = info["repo"]
                     db.update(g["id"], extra=json.dumps(ex))
                 return info
+            if path == "/api/proton/prefetch":   # get the newest GE-Proton now (normally done in the background)
+                import gs_ge  # noqa: PLC0415
+                if b.get("wait"):
+                    return {"result": gs_ge.prefetch(), **gs_ge.STATE}
+                gs_ge.prefetch_in_background()
+                return {"result": "started", **gs_ge.STATE}
             if path == "/api/thumb":           # a small cover copy made by the app window (no picture tool here)
                 g = db.get(b.get("id", ""))
                 w = gs_thumbs.size_for(b.get("w"))
