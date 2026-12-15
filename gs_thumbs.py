@@ -53,6 +53,19 @@ def existing(src: Path, w: int) -> Path | None:
     return t if t.is_file() else None
 
 
+def best(src: Path, w: int) -> tuple[Path | None, bool]:
+    """(the copy to send, whether it's the exact size). Until the exact size is made, the next bigger copy that exists
+    is still far smaller than the original, and never blurry; a smaller one is never used."""
+    t = existing(src, w)
+    if t:
+        return t, True
+    for bigger in (s for s in SIZES if s > w):
+        t = existing(src, bigger)
+        if t:
+            return t, False
+    return None, False
+
+
 _TOOL: list = []
 
 

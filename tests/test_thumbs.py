@@ -103,6 +103,14 @@ class Copies(unittest.TestCase):
             m.want(self.src, 360)
             self.assertTrue(m.q.empty())
 
+    def test_until_the_exact_size_is_made_a_bigger_copy_is_used_never_a_smaller_one(self):
+        self.assertEqual(T.best(self.src, 240), (None, False))
+        T.save_from_window(self.src, 360, b"\xff\xd8\xff" + b"3" * 500)
+        T.save_from_window(self.src, 480, b"\xff\xd8\xff" + b"4" * 500)
+        self.assertEqual(T.best(self.src, 240), (T.path_for(self.src, 360), False))
+        self.assertEqual(T.best(self.src, 360), (T.path_for(self.src, 360), True))
+        self.assertEqual(T.best(self.src, 640), (None, False))           # only smaller ones: the original instead
+
     def test_a_copy_from_the_app_window_must_be_a_small_jpeg(self):
         with self.assertRaises(ValueError):
             T.save_from_window(self.src, 360, png(10, 10))

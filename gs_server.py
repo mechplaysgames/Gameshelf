@@ -207,10 +207,12 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
                     return self.send(404, b"", "text/plain")
                 w = gs_thumbs.size_for(q.get("w")) if q.get("k", "cover") == "cover" else None
                 if w:                    # a card asks for a small copy: send it if it's made, otherwise make it
-                    t = gs_thumbs.existing(p, w)
-                    if t:
-                        return self.send(200, t.read_bytes(), "image/jpeg", {"Cache-Control": "max-age=86400"})
-                    gs_thumbs.maker().want(p, w)
+                    t, exact = gs_thumbs.best(p, w)
+                    if not exact:
+                        gs_thumbs.maker().want(p, w)
+                    if t:              # (a bigger copy for now: asked again next time, when the right size is there)
+                        return self.send(200, t.read_bytes(), "image/jpeg",
+                                         {"Cache-Control": "max-age=86400" if exact else "no-cache"})
                     return self.send(200, p.read_bytes(), IMAGE_TYPES.get(p.suffix.lower(), "application/octet-stream"),
                                      {"Cache-Control": "no-cache"})    # ask again next time: the small copy will be there
                 return self.send(200, p.read_bytes(), IMAGE_TYPES.get(p.suffix.lower(), "application/octet-stream"),
