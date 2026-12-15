@@ -243,6 +243,12 @@ select.btn {
   outline: none;
   border-radius: var(--r);
 }
+/* cards off screen aren't laid out or drawn until you scroll to them (a big library opens as fast as a small one);
+   not the card under the mouse or the focused one, whose glow and lift reach outside the card */
+.card:not(:hover):not(:focus) {
+  content-visibility: auto;
+  contain-intrinsic-size: auto var(--card, 158px) auto calc(var(--card, 158px) * 1.5 + 46px);
+}
 .poster {
   aspect-ratio: 2/3;
   border-radius: var(--r);
@@ -1455,9 +1461,22 @@ function fitCover(img) {
   p.classList.add("fitbg");
   p.style.setProperty("--bg", `url("${img.src.replace(/"/g, "%22")}")`);
 }
-function poster(g, cls = "") {
+/* Covers come as small copies sized for the card (the files are 600x900 or more): the card's width times the
+   screen's pixel density, rounded up to one of the sizes Gameshelf keeps. */
+function coverUrl(url, cssW) {
+  if (!url || !/^\/img\?/.test(url)) return url;
+  const need = (cssW || cardPx()) * (window.devicePixelRatio || 1);
+  return url + "&w=" + (need <= 240 ? 240 : need <= 360 ? 360 : need <= 480 ? 480 : 640);
+}
+let _cardPx = 0;
+function cardPx() {
+  // cards stretch to fill the row, up to about 1.3x the size slider's width
+  if (!_cardPx) _cardPx = Math.round((parseInt(getComputedStyle(document.documentElement).getPropertyValue("--card")) || 158) * 1.3);
+  return _cardPx;
+}
+function poster(g, cls = "", cssW = 0) {
   return g.cover
-    ? `<img loading="lazy" decoding="async" src="${esc(g.cover)}" alt="" onload="fitCover(this)" onerror="this.replaceWith(phEl(this.dataset.t))" data-t="${esc(g.title)}">`
+    ? `<img loading="lazy" decoding="async" src="${esc(coverUrl(g.cover, cssW))}" alt="" onload="fitCover(this)" onerror="this.replaceWith(phEl(this.dataset.t))" data-t="${esc(g.title)}">`
     : `<div class="ph" style="--h:${hue(g.title)}">${esc(g.title)}</div>`;
 }
 function logoFail(img) {
@@ -1519,7 +1538,7 @@ async function openGame(id) {
   const d = $("#detail");
   d.innerHTML = `<div class="hero" style="background-image:url(&quot;${esc(hero)}&quot;)">
    <button class="btn back" onclick="closeDetail()">← Library</button>
-   <div class="hcontent"><div class="hcover">${poster(g)}</div><div style="flex:1;min-width:0">
+   <div class="hcontent"><div class="hcover">${poster(g, "", 300)}</div><div style="flex:1;min-width:0">
     ${g.logo ? `<img class="hlogo" src="${esc(g.logo)}" data-t="${esc(g.title)}" onerror="logoFail(this)">` : `<h1 class="htitle">${esc(g.title)}</h1>`}
     <div class="hmeta"><span class="pill">${esc(g.store)}</span><span class="pill">${esc(g.platform)}</span>${g.discs ? `<span class="pill">${g.discs} discs</span>` : ""}${g.serial ? `<span class="pill">${esc(g.serial)}</span>` : ""}${(
       g.features || []
@@ -1941,7 +1960,7 @@ function randomPick() {
   if (!src.length) return toast("No installed games yet");
   const g = src[Math.floor(Math.random() * src.length)];
   modal(`<header><h3>🎲 How about…</h3><button class="btn ghost" onclick="closeModal()">✕</button></header><div class="body" style="display:flex;gap:20px;align-items:center">
-   <div style="width:160px;flex:none" class="poster">${poster(g)}</div><div><h2 style="margin:0 0 6px">${esc(g.title)}</h2><p style="color:var(--mute);margin:0 0 14px">${esc(g.store)} · ${esc(g.platform)}${g.playtime ? ` · ${fmtTime(g.playtime)} played` : " · never played"}</p>
+   <div style="width:160px;flex:none" class="poster">${poster(g, "", 160)}</div><div><h2 style="margin:0 0 6px">${esc(g.title)}</h2><p style="color:var(--mute);margin:0 0 14px">${esc(g.store)} · ${esc(g.platform)}${g.playtime ? ` · ${fmtTime(g.playtime)} played` : " · never played"}</p>
    <p class="hint">${back.length ? "Picked from your backlog." : "Picked from all installed games. Mark games as Backlog to pick from those."}</p>
    <div class="row" style="flex-wrap:wrap"><span class="csub">Or: I've got</span>${[1, 2, 4, 8].map((h) => `<button class="btn sm" onclick="timePick(${h})">${h >= 8 ? "all evening" : h + " hr" + (h > 1 ? "s" : "")}</button>`).join("")}</div></div></div>
    <footer><button class="btn" onclick="randomPick()">🎲 Another</button><button class="btn" onclick="closeModal();openGame(${jsq(g.id)})">Details</button><button class="btn primary" onclick="closeModal();play(${jsq(g.id)})">▶ Play</button></footer>`);
@@ -2561,6 +2580,7 @@ async function openSettings() {
  <div class="etab" style="display:none"><p style="margin-top:0">You're on <b>Gameshelf ${esc(S.version || "")}</b>.</p>
    <label class="toggle" style="padding-left:0"><input type="checkbox" id="s_auto" ${s.auto_update !== false ? "checked" : ""}> Install updates automatically</label>
    <label class="toggle" style="padding-left:0"><input type="checkbox" id="s_autostart" ${s.autostart !== false ? "checked" : ""}> Start Gameshelf in the background when I log in <span style="color:var(--mute)">(instant window, playtime tracking, updates)</span></label>
+   <label class="toggle" style="padding-left:0"><input type="checkbox" id="s_winready" ${s.window_ready !== false ? "checked" : ""}> Keep the app window ready in the tray, so Gameshelf and couch mode open instantly <span style="color:var(--mute)">(uses a little memory)</span></label>
    <p class="hint" style="margin-top:6px">Gameshelf checks for a new version when it starts and every 6 hours, installs it quietly, and restarts itself (never while a game you launched from here is running).</p>
    <button class="btn" onclick="checkUpdate(this)">Check for updates now</button> <button class="btn" onclick="copyDebug()">Copy debug info</button> <span class="hint" id="upd_msg"></span>
    <p class="hint" style="margin-top:10px">Each update is tested on a copy of your library before it's installed. If it still won't start afterwards, Gameshelf goes back to the version you had.</p>
@@ -2610,6 +2630,7 @@ async function saveSettings() {
     emulators: em,
     auto_update: $("#s_auto").checked,
     autostart: $("#s_autostart").checked,
+    window_ready: $("#s_winready").checked,
     backup_before_launch: $("#s_bk").checked,
     perf_defaults: { mangohud: $("#pd_mh").checked, gamemode: $("#pd_gm").checked },
     steam_sync: {
@@ -4315,6 +4336,44 @@ $("#size").oninput = (e) => {
   document.documentElement.style.setProperty("--card", e.target.value + "px");
   localStorage.setItem("gs_size", e.target.value);
 };
+$("#size").onchange = () => {
+  _cardPx = 0;          // bigger or smaller cards: covers in the matching size once you let go of the slider
+  renderGrid();
+};
+/* This PC has no picture tool (Pillow, ImageMagick or ffmpeg): the window makes the small cover copies itself,
+   a few at a time while nothing else is happening, and Gameshelf keeps them for the library and couch mode. */
+async function makeThumbs() {
+  try {
+    const need = cardPx() * (window.devicePixelRatio || 1);
+    const w = need <= 240 ? 240 : need <= 360 ? 360 : need <= 480 ? 480 : 640;
+    const { todo } = await api("/api/thumbs/todo?w=" + w);
+    for (const t of todo) {
+      await new Promise((r) => (window.requestIdleCallback ? requestIdleCallback(r, { timeout: 3000 }) : setTimeout(r, 200)));
+      const r = await fetch("/img?id=" + encodeURIComponent(t.id) + "&k=cover");
+      if (!r.ok) continue;
+      const full = await createImageBitmap(await r.blob());
+      const ww = Math.min(t.w, full.width), hh = Math.round((full.height * ww) / full.width);
+      const c = document.createElement("canvas");
+      c.width = ww;
+      c.height = hh;
+      const ctx = c.getContext("2d");
+      ctx.imageSmoothingQuality = "high";
+      ctx.drawImage(full, 0, 0, ww, hh);
+      full.close();
+      const jpg = await new Promise((res) => c.toBlob(res, "image/jpeg", 0.82));
+      const data = await new Promise((res) => {
+        const fr = new FileReader();
+        fr.onload = () => res(String(fr.result).split(",")[1]);
+        fr.readAsDataURL(jpg);
+      });
+      await api("/api/thumb", { id: t.id, w: t.w, data });
+    }
+    if (todo.length) setTimeout(makeThumbs, 4000);
+  } catch (e) {
+    setTimeout(makeThumbs, 60000);
+  }
+}
+setTimeout(makeThumbs, 8000);
 {
   const qs = new URLSearchParams(location.search);
   // couch mode is its own living-room page now (the Steam Deck keeps the compact one)

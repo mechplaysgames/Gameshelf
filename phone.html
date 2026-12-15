@@ -80,7 +80,9 @@ function visible(){const q=S.q.trim().toLowerCase();let g=S.games.filter(x=>!q||
   if(S.filter==="installed")g=g.filter(x=>x.installed);if(S.filter==="recent")g=g.filter(x=>x.last_played).sort((a,b)=>b.last_played-a.last_played);
   if(S.filter==="fav")g=g.filter(x=>x.favorite);if(S.filter==="playing")g=g.filter(x=>x.status==="playing");
   if(S.filter!=="recent")g.sort((a,b)=>(b.last_played||0)-(a.last_played||0)||a.title.localeCompare(b.title));return g}
-const poster=g=>g.cover?`<img src="${esc(g.cover)}" loading="lazy" onerror="this.replaceWith(Object.assign(document.createElement('div'),{className:'ph',textContent:${esc(JSON.stringify(g.title))}}))">`:`<div class="ph">${esc(g.title)}</div>`;
+// covers as small copies sized for a card (3 or 5 across), times the screen's pixel density
+const thumb=u=>{if(!u||!/^\/img\?/.test(u))return u;const n=innerWidth/(innerWidth>=600?5:3)*(devicePixelRatio||1);return u+"&w="+(n<=240?240:n<=360?360:n<=480?480:640)};
+const poster=g=>g.cover?`<img src="${esc(thumb(g.cover))}" loading="lazy" decoding="async" onerror="this.replaceWith(Object.assign(document.createElement('div'),{className:'ph',textContent:${esc(JSON.stringify(g.title))}}))">`:`<div class="ph">${esc(g.title)}</div>`;
 function renderBody(){const b=$("#body");if(!b)return;
   if(S.tab==="lib"){const list=visible();b.innerHTML=list.length?`<div class="grid">${list.map(g=>`<div class="card ${g.installed?"":"off"}" data-id="${esc(g.id)}" onclick="openGame(this.dataset.id)"><div class="poster">${poster(g)}</div><div class="name">${esc(g.title)}</div><div class="sub">${esc(g.platform)}</div></div>`).join("")}</div>`:`<div class="empty">No games here.</div>`}
   else{const w=S.wish;b.innerHTML=!w?`<div class="empty">Loading…</div>`:!w.length?`<div class="empty">Your wishlist is empty. Add games in Gameshelf on your PC.</div>`:

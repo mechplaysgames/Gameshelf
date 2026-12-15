@@ -103,5 +103,43 @@ class Opening(unittest.TestCase):
         wc.assert_not_called()
 
 
+class ReadyInTheTray(unittest.TestCase):
+    """At start-up the app window opens hidden in the tray, so opening Gameshelf later is instant."""
+
+    def setUp(self):
+        update_config(desktop_app=True, window_ready=True)
+        (DATA_DIR / "desktop/failed").unlink(missing_ok=True)
+        (DATA_DIR / "desktop/caps.json").unlink(missing_ok=True)
+        _env.write(APP, "#!/bin/sh\nexit 0\n", 0o755)
+
+    def run_it(self, game_mode=False):
+        with mock.patch.object(gs_app.subprocess, "Popen") as popen, mock.patch.object(gs_app, "in_game_mode", return_value=game_mode):
+            done = gs_app.prepare_window()
+        return done, popen
+
+    def test_only_with_a_window_that_understands_hidden(self):
+        done, popen = self.run_it()                        # the window on this PC is an older version
+        self.assertFalse(done)
+        popen.assert_not_called()
+        _env.write(DATA_DIR / "desktop/caps.json", json.dumps({"hidden": True}))
+        done, popen = self.run_it()
+        self.assertTrue(done)
+        self.assertEqual(popen.call_args[0][0][-1], "--hidden")
+        self.assertEqual(popen.call_args[0][0][0], str(APP))
+
+    def test_not_when_switched_off_or_in_game_mode(self):
+        _env.write(DATA_DIR / "desktop/caps.json", json.dumps({"hidden": True}))
+        self.assertFalse(self.run_it(game_mode=True)[0])
+        update_config(window_ready=False)
+        self.assertFalse(self.run_it()[0])
+
+    def test_the_window_program_handles_hidden_and_raising(self):
+        js = (_env.REPO / "desktop/main.js").read_text()
+        self.assertIn("if (argv.includes('--hidden')) { if (!win) createWindow(); return; }", js)
+        self.assertIn("if (!startHidden) { win.show(); raise(); }", js)
+        self.assertIn("w.pid === ${process.pid}", js)
+        self.assertIn("caps.json", js)
+
+
 if __name__ == "__main__":
     unittest.main()

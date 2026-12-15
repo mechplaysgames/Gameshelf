@@ -32,6 +32,7 @@ class DB:
         self.c = sqlite3.connect(path, check_same_thread=False, timeout=15)
         self.c.row_factory = sqlite3.Row
         self.c.execute("PRAGMA journal_mode=WAL")
+        self.c.execute("PRAGMA journal_size_limit=1048576")   # the write-ahead log is trimmed back to 1 MB after use
         self.c.execute("""CREATE TABLE IF NOT EXISTS games(
             id TEXT PRIMARY KEY, source TEXT, store TEXT, title TEXT, platform TEXT, installed INTEGER,
             launch TEXT, cover TEXT, hero TEXT, logo TEXT, description TEXT, developer TEXT, publisher TEXT,

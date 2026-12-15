@@ -76,6 +76,7 @@ img{display:block}
 .key.wide{grid-column:span 2}
 .key.f.foc{background:var(--txt);color:#0b0d12}
 .results .grid{padding:0}
+.grid .card:not(.foc){content-visibility:auto;contain-intrinsic-size:auto calc(var(--u)*17) auto calc(var(--u)*25.5)}
 /* game page */
 .gp{height:100%;display:grid;grid-template-columns:minmax(0,1fr) calc(var(--u)*46);gap:calc(var(--u)*5);padding:calc(var(--u)*3) calc(var(--u)*5)}
 .gp .left{display:flex;flex-direction:column;justify-content:flex-end;padding-bottom:calc(var(--u)*4)}
@@ -161,7 +162,7 @@ const PCOL = { "PlayStation": ["#2b4bb8", "#121c4a"], "PlayStation 2": ["#1d2f7a
 function cardHTML(g, i) {
   const [c1, c2] = PCOL[g.platform] || ["#37474f", "#11181c"];
   const run = S.running.some((r) => r.id === g.id);
-  const art = g.cover ? `<img loading="lazy" src="${esc(g.cover)}" onerror="this.replaceWith(tcard(this.closest('.card')))">` : "";
+  const art = g.cover ? `<img loading="lazy" decoding="async" src="${esc(thumb(g.cover, 1.08))}" onerror="this.replaceWith(tcard(this.closest('.card')))">` : "";
   const kb = g.controller === "none" ? '<span class="kb" title="Keyboard and mouse">⌨</span>' : g.controller === "partial" ? '<span class="kb" title="Partial controller support">◐</span>' : "";
   return `<div class="card f" data-id="${esc(g.id)}" style="--c1:${c1};--c2:${c2}">${art || tcardHTML(g)}${run ? '<span class="run">PLAYING</span>' : ""}${S.recording === g.id ? '<span class="rec"></span>' : ""}${kb}</div>`;
 }
@@ -295,7 +296,7 @@ async function renderGame(opts) {
       <div class="btn f" data-act="rec" data-id="${esc(g.id)}">${g.record && g.record.on ? "● Recording on" : "○ Record with OBS"}</div>
       <div class="btn f" data-act="more" data-id="${esc(g.id)}">More…</div></div>
     ${recs ? `<div class="parts">Recent parts:<br>${recs}</div>` : ""}</div>
-    <div class="side">${g.cover ? `<img src="${esc(g.cover)}" onerror="this.remove()">` : ""}</div></div>`;
+    <div class="side">${g.cover ? `<img decoding="async" src="${esc(thumb(g.cover, 2))}" onerror="this.remove()">` : ""}</div></div>`;
   backdrop(g);
   if (!opts.keepFocus) focusFirst();
   hints();
@@ -619,6 +620,14 @@ window.addEventListener("focus", () => diag("focus"));
 window.addEventListener("blur", () => diag("blur"));
 const firstPress = {};
 let padErrors = 0;
+/* Covers as small copies sized for the card (a card is 17 units wide; `scale` for the focused card's zoom or the
+   game page's bigger cover), times the screen's pixel density, rounded up to a size Gameshelf keeps. */
+function thumb(url, scale) {
+  if (!url || !/^\/img\?/.test(url)) return url;
+  const u = Math.min(22, Math.max(10, 0.0095 * window.innerHeight));     // --u: clamp(10px, 0.95vh, 22px)
+  const need = u * 17 * (scale || 1) * (window.devicePixelRatio || 1);
+  return url + "&w=" + (need <= 240 ? 240 : need <= 360 ? 360 : need <= 480 ? 480 : 640);
+}
 function padLoop() {
   requestAnimationFrame(padLoop);        // first, so one bad press can never stop the controller for good
   try {

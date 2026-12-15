@@ -18,9 +18,12 @@ const origin = () => new URL(url).origin;
 
 let win = null, tray = null, overlay = null, quitting = false, startedServer = false;
 const wantOverlay = process.argv.includes('--overlay');
+// --hidden: started by Gameshelf when you log in, so the window is ready (page loaded) and opens instantly later
+let startHidden = process.argv.includes('--hidden');
 
 if (!app.requestSingleInstanceLock()) { app.quit(); }
 app.on('second-instance', (_e, argv) => {
+  if (argv.includes('--hidden')) { if (!win) createWindow(); return; }   // already running: nothing to do
   const u = argOf(argv, 'url');
   if (u && u !== url) { url = u; if (win) load(); }
   if (argv.includes('--overlay')) { showOverlay(); return; }
@@ -31,21 +34,30 @@ app.on('second-instance', (_e, argv) => {
 // ---------- in-game overlay (Gameshelf opens it when you hold Select + Start in a game) ----------
 const OVERLAY_TITLE = 'Gameshelf Overlay';
 
-function kwin(js) {
-  // KDE won't let a new window jump in front of a full-screen game by itself; ask KWin to raise and focus it.
-  const f = path.join(os.tmpdir(), `gameshelf-overlay-${process.pid}.js`);
+function kwin(js, name = 'gameshelf-overlay') {
+  // KDE won't let a window jump in front by itself (focus stealing prevention); ask KWin to raise and focus it.
+  const f = path.join(os.tmpdir(), `${name}-${process.pid}.js`);
   try { fs.writeFileSync(f, js); } catch { return; }
   const call = (args, cb) => execFile('gdbus', ['call', '--session', '--dest', 'org.kde.KWin', ...args], { timeout: 3000 }, cb);
-  call(['--object-path', '/Scripting', '--method', 'org.kde.kwin.Scripting.unloadScript', 'gameshelf-overlay'], () => {
-    call(['--object-path', '/Scripting', '--method', 'org.kde.kwin.Scripting.loadScript', f, 'gameshelf-overlay'], (err, out) => {
+  call(['--object-path', '/Scripting', '--method', 'org.kde.kwin.Scripting.unloadScript', name], () => {
+    call(['--object-path', '/Scripting', '--method', 'org.kde.kwin.Scripting.loadScript', f, name], (err, out) => {
       const m = !err && /(-?\d+)/.exec(out || '');
       if (!m || +m[1] < 0) return;
       call(['--object-path', `/Scripting/Script${m[1]}`, '--method', 'org.kde.kwin.Script.run'], () => {
-        setTimeout(() => call(['--object-path', '/Scripting', '--method', 'org.kde.kwin.Scripting.unloadScript', 'gameshelf-overlay'], () => {}), 1500);
+        setTimeout(() => call(['--object-path', '/Scripting', '--method', 'org.kde.kwin.Scripting.unloadScript', name], () => {}), 1500);
       });
     });
   });
 }
+// the main window: found by this app's process id (never another program's window), not the overlay
+const RAISE_MAIN = `
+const all = workspace.windowList ? workspace.windowList() : workspace.clientList();
+for (const w of all) {
+  if (w.pid === ${process.pid} && w.caption !== "Gameshelf Overlay" && w.normalWindow !== false) {
+    if (w.minimized) w.minimized = false;
+    if (workspace.activeWindow !== undefined) workspace.activeWindow = w; else workspace.activeClient = w;
+  }
+}`;
 const RAISE = `
 const all = workspace.windowList ? workspace.windowList() : workspace.clientList();
 for (const w of all) {
@@ -119,7 +131,7 @@ function createWindow() {
   });
   win.setMenu(null);
   if (st.maximized && !couch) win.maximize();
-  win.once('ready-to-show', () => win.show());
+  win.once('ready-to-show', () => { if (!startHidden) { win.show(); raise(); } });
   win.webContents.on('did-fail-load', (_e, code, _d, failed) => {
     if (code === -3) return;                         // aborted by a newer load
     if (!failed || failed.startsWith(origin())) { startServer(); setTimeout(load, 1500); }
@@ -155,9 +167,25 @@ function createWindow() {
   load();
 }
 
+function raise() {
+  if (process.platform !== 'linux') return;
+  kwin(RAISE_MAIN, 'gameshelf-main');
+  setTimeout(() => kwin(RAISE_MAIN, 'gameshelf-main'), 1500);   // once more, if something took focus back
+}
+
 function show() {
+  startHidden = false;
   if (!win) createWindow();
-  else { if (win.isMinimized()) win.restore(); win.show(); win.focus(); }
+  else { if (win.isMinimized()) win.restore(); win.show(); win.focus(); raise(); }
+}
+
+function writeCaps() {
+  // tells Gameshelf what this version of the window can do (it starts it hidden at login only if it understands that)
+  try {
+    const dir = path.join(process.env.XDG_DATA_HOME || path.join(os.homedir(), '.local/share'), 'gameshelf', 'desktop');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'caps.json'), JSON.stringify({ hidden: true, raise: true, version: app.getVersion() }));
+  } catch {}
 }
 
 function inPage(js) {
@@ -181,6 +209,6 @@ function makeTray() {
   tray.on('click', () => { if (win && win.isVisible() && win.isFocused()) win.hide(); else show(); });
 }
 
-app.whenReady().then(() => { makeTray(); if (wantOverlay) showOverlay(); else createWindow(); });
+app.whenReady().then(() => { writeCaps(); makeTray(); if (wantOverlay) showOverlay(); else createWindow(); });
 app.on('before-quit', () => { quitting = true; });
 app.on('window-all-closed', () => { if ((!tray || couch) && !(overlay && !overlay.isDestroyed())) app.quit(); });

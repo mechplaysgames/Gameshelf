@@ -284,6 +284,7 @@ def serve():
         update_config(meta_version=VERSION)
     srv = ThreadingHTTPServer(("127.0.0.1", PORT), make_handler(db, lib, meta, launcher, updater, sizes))
     threading.Thread(target=mark_update_ok, daemon=True, name="update-ok").start()
+    threading.Timer(3.0, lambda: prepare_window() and log("app window ready in the tray")).start()
     updater.start()
     Background(db, sizes, lib, launcher).start()
     threading.Thread(target=ensure_app_files, daemon=True).start()
@@ -338,6 +339,13 @@ def serve():
         wait_for_drives(db, load_config().get("folders"))
         lib.scan()
         meta.start()
+        try:                          # small copies of every cover, so the library and couch mode scroll lightly
+            import gs_thumbs  # noqa: PLC0415
+            gs_thumbs.tidy()
+            games = sorted(db.all("cover IS NOT NULL AND cover != ''"), key=lambda g: (not g.get("installed"), g["title"]))
+            gs_thumbs.maker().warm([g["cover"] for g in games], 360)
+        except Exception as e:  # noqa: BLE001
+            report("making small cover copies:", e)
         if not load_config().get("disc_ids_checked"):       # 1.24: once, now that every drive is there
             try:
                 from gs_migrate import drop_misread_disc_ids  # noqa: PLC0415
@@ -474,6 +482,22 @@ def desktop_app_command(url: str, couch: bool = False) -> list[str] | None:
     if (DATA_DIR / "desktop/failed").exists():
         return None
     return [str(DESKTOP_APP), f"--url={url}"] + (["--couch"] if couch else [])
+
+
+def prepare_window():
+    """At start-up: open Gameshelf's app window hidden in the tray, so opening Gameshelf or couch mode later just shows
+    it (no waiting for it to start). Only with a version of the window that understands --hidden."""
+    if in_game_mode() or load_config().get("window_ready", True) is False:
+        return False
+    try:
+        caps = json.loads((DATA_DIR / "desktop/caps.json").read_text())
+    except (OSError, ValueError):
+        return False
+    app = desktop_app_command(f"http://127.0.0.1:{PORT}/")
+    if not app or not caps.get("hidden"):
+        return False
+    subprocess.Popen(app + ["--hidden"], start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return True
 
 
 def open_overlay():

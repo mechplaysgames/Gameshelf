@@ -209,13 +209,18 @@ class Launcher:
             raise RuntimeError("Game not found")
         if gid in self.running and self.running[gid].poll() is None:
             return "already running"
+        t0 = time.monotonic()
+        steps: list[tuple[str, float]] = []
+        mark = lambda name: steps.append((name, time.monotonic()))  # noqa: E731 - how long each step took (log)
         cmd, env, cwd = self.build(g)
+        mark("command and Proton")
         L0 = json.loads(g.get("launch") or "{}")
         cfg = load_config()
         extra0 = json.loads(g.get("extra") or "{}")
         if L0.get("type") in ("file", "rom", "command"):
             perf = {**(cfg.get("perf_defaults") or {}), **(extra0.get("perf") or {})}
             cmd = apply_perf(cmd, env, perf)
+        mark("performance options")
         if cfg.get("controller_fixes", True) and L0.get("type") in ("file", "rom", "command"):
             try:                              # Steam's controller copy hidden, the game's controller mode, Player 1
                 from gs_controllers import apply_to_command, controller_env, controllers, fix_player1  # noqa: PLC0415
@@ -235,22 +240,26 @@ class Launcher:
                     log("controllers:", g["title"], "-", cnote)
             except Exception as e:  # noqa: BLE001
                 log("controllers:", repr(e))
+        mark("controllers")
         if cfg.get("backup_before_launch") and extra0.get("backup", True) and g["source"] != "rom" and L0.get("type") != "rom" \
                 and ludusavi_cmd():
             try:
                 save_backup(g)        # finish the backup before the game can touch its saves
             except Exception as e:  # noqa: BLE001
                 report("backup skipped:", e)
+        mark("save backup (Ludusavi)")
         vault_before = None
         if L0.get("type") == "rom" and L0.get("platform") in ("ps1", "ps2", "ps3"):
             try:                      # PS1/PS2/PS3 saves: a versioned backup in the save vault, then note what's there
                 import gs_vault  # noqa: PLC0415
+                sc = gs_vault.scope(g, cfg)               # once: where the saves are (may read the disc's ID)
                 if cfg.get("backup_before_launch") and extra0.get("backup", True):
-                    r = gs_vault.backup(g, "launch", cfg)
+                    r = gs_vault.backup(g, "launch", cfg, sc=sc)
                     log("save vault:", g["title"], "-", "backed up" if r.get("made") else r.get("why"))
-                vault_before = gs_vault.signature(gs_vault.scope(g, cfg)["paths"])
+                vault_before = gs_vault.signature(sc["paths"])
             except Exception as e:  # noqa: BLE001
                 report("save vault: backup skipped:", e)
+        mark("save vault")
         log("launch:", g["title"], "→", " ".join(shlex.quote(c) for c in cmd),
             f"[GAMEID={env.get('GAMEID')} PROTON={env.get('GAMESHELF_PROTON_NAME')}]" if "PROTONPATH" in env else "")
         (DATA_DIR / "logs").mkdir(parents=True, exist_ok=True)
@@ -266,6 +275,13 @@ class Launcher:
         tag = secrets.token_hex(6)
         env["GAMESHELF_LAUNCH"] = tag       # every process the game starts inherits this, so Force quit can find them all
         p = subprocess.Popen(cmd, env=env, cwd=cwd, stdout=logf, stderr=subprocess.STDOUT, start_new_session=True)
+        mark("starting it")
+        total, prev, parts = (time.monotonic() - t0) * 1000, t0, []
+        for name, t in steps:
+            if (t - prev) * 1000 >= 10:
+                parts.append(f"{name} {(t - prev) * 1000:.0f} ms")
+            prev = t
+        log(f"launch timing: {g['title']} - {total:.0f} ms from Play to starting the game" + (f" ({', '.join(parts)})" if parts else ""))
         if not hasattr(self, "tags"):
             self.tags = {}
         self.tags[gid] = tag

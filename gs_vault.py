@@ -252,9 +252,9 @@ def snapshots(g: dict) -> list[dict]:
     return out
 
 
-def backup(g: dict, kind: str = "launch", cfg: dict | None = None, keep: int | None = KEEP) -> dict:
-    """Back up this game's saves. Returns {"made": bool, "id"?, "why"?}."""
-    sc = scope(g, cfg)
+def backup(g: dict, kind: str = "launch", cfg: dict | None = None, keep: int | None = KEEP, sc: dict | None = None) -> dict:
+    """Back up this game's saves. Returns {"made": bool, "id"?, "why"?}. `sc`: scope() if it's already known."""
+    sc = sc or scope(g, cfg)
     if not sc["platform"]:
         return {"made": False, "why": "not an emulator game"}
     if not sc["roots"]:
@@ -262,8 +262,11 @@ def backup(g: dict, kind: str = "launch", cfg: dict | None = None, keep: int | N
     entries = [(k, sc["paths"][k]) for k in sc["backup"] if k in sc["paths"]]
     if not entries:
         return {"made": False, "why": "no saves yet" if sc["platform"] != "ps3" or sc["serial"] else "the disc ID isn't known yet"}
-    digest = _hash(entries)
     old = snapshots(g)
+    sig = signature(dict(entries))
+    if old and old[0].get("sig") == sig and kind != "restore":     # same sizes and change times: nothing to read
+        return {"made": False, "why": "unchanged since the last backup", "id": old[0]["id"]}
+    digest = _hash(entries)
     if old and old[0].get("hash") == digest and kind != "restore":
         return {"made": False, "why": "unchanged since the last backup", "id": old[0]["id"]}
     d = game_dir(g)
@@ -278,7 +281,7 @@ def backup(g: dict, kind: str = "launch", cfg: dict | None = None, keep: int | N
         dest = d / f"{name}-{n}.zip"
     tmp = d / f".{dest.name}.{secrets.token_hex(3)}.part"
     manifest = {"format": 1, "game": g["id"], "title": g.get("title"), "platform": sc["platform"], "time": int(now), "t_ns": t_ns,
-                "kind": kind, "roots": sc["roots"], "items": [k for k, _ in entries], "own": sc["own"], "hash": digest}
+                "kind": kind, "roots": sc["roots"], "items": [k for k, _ in entries], "own": sc["own"], "hash": digest, "sig": sig}
     try:
         with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
             zf.writestr("manifest.json", json.dumps(manifest, indent=1))

@@ -107,6 +107,9 @@ Click **＋ Add game** to add anything else: an `.exe`, an AppImage, a ROM, or a
 - **🩺 Health check:** one report of anything that would stop a game from starting (missing files, emulators, BIOS, umu-run, recent crashes, missing covers, recomp updates) with fix buttons.
 - **🔗 Share my collection:** builds a single web page of your games with covers, search and platform filters to send to friends or put online.
 
+## Speed
+Covers are shown as small copies sized for the card (240–640 px wide, a JPEG of a few dozen KB instead of a 300 KB+ original), made once in the background with Pillow, ImageMagick or ffmpeg (whichever your PC has) and kept in `~/.cache/gameshelf/thumbs`; with none of those, the app window makes them itself. The game page and big backgrounds still use the full-size art. Cards that are off screen aren't laid out or drawn until you scroll to them. The app window starts hidden in the tray when you log in, so opening it is instant (⚙ Settings → Updates → *Keep the app window ready in the tray*). Each launch writes a `launch timing:` line to the log with how long every step took.
+
 ## Covers and info
 These come from Steam's store, libretro's box-art collection (for ROMs) and Wikipedia (including box art), with no account needed. Covers are kept in `~/.local/share/gameshelf` next to your library, so cache cleaners can't delete them, and any cover file that goes missing is downloaded again automatically. If something matches the wrong game, open it and choose **✎ Edit → Artwork → Find the right game on Steam**, or set your own image. For better art on games that aren't on Steam, add a free SteamGridDB key in **⚙ Settings → Artwork**.
 
@@ -124,6 +127,7 @@ These come from Steam's store, libretro's box-art collection (for ROMs) and Wiki
 - **Uninstall:** delete `~/.local/share/gameshelf` (your library, covers and backups: keep a backup file if you might come back), `~/.config/gameshelf`, `~/.cache/gameshelf`, `~/.local/bin/gameshelf` and `~/.local/share/applications/gameshelf.desktop`.
 
 ## What's new
+- **1.25:** faster everywhere. Covers in the library, couch mode and the phone page are small copies sized for the card (made once and kept; about 10× less picture work while scrolling). Cards off screen aren't laid out until you scroll to them (a 1,150-game list lays out in 6 ms instead of 73). The app window waits hidden in the tray from login, so Gameshelf and couch mode open instantly, and it brings itself to the front properly on KDE. A game's page opens without regrouping the whole library, launches skip re-reading unchanged save files, and every launch logs how long each step took.
 - **1.24.3:** couch mode also opens on the first button press after 5 quiet minutes, for controllers whose receiver keeps them "connected" while they're off (so turning them on was never noticed), and the log says why couch mode did or didn't open.
 - **1.24.2:** controllers your PC's browser engine doesn't recognise (like the 8BitDo Ultimate 2 when Steam isn't running) now work in couch mode, the overlay and the library: Gameshelf works out their button layout from what Linux reports about them.
 - **1.24.1:** couch mode keeps reading the controller even if handling one press hits an error (before, one error stopped the controller until the page reloaded), starts reading it before the rest of the page has loaded, and writes what it gets from controllers into Gameshelf's log, to track down a controller that doesn't respond.

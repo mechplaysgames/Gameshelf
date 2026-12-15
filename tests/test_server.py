@@ -144,6 +144,38 @@ class Server(unittest.TestCase):
         self.assertIn(meta, ("pending", "done", "notfound"))   # queued (or already retried: offline here)
         db.close()
 
+    def test_covers_come_as_small_copies_once_made(self):
+        import base64
+        import sqlite3
+        from test_thumbs import png
+        cover = _env.write(self.home / ".cache/gameshelf/img/hk-cover.png", png(600, 900))
+        db = sqlite3.connect(self.home / ".local/share/gameshelf/library.db")
+        gid = db.execute("SELECT id FROM games WHERE title='Hollow Knight'").fetchone()[0]
+        db.execute("UPDATE games SET cover=?, meta='done' WHERE id=?", (str(cover), gid))
+        db.commit()
+        db.close()
+        url = self.base + "/img?k=cover&w=300&id=" + urllib.request.quote(gid)
+        r = urllib.request.urlopen(url)
+        body = r.read()
+        if body[:3] != b"\xff\xd8\xff":          # not made yet: the full cover, asked for again next time
+            self.assertEqual(body, cover.read_bytes())
+            self.assertEqual(r.headers["Cache-Control"], "no-cache")
+            # the app window makes it when there's no picture tool (or a tool here makes it in the background)
+            jpg = b"\xff\xd8\xff" + b"small" * 100
+            self.get("/api/thumb", body={"id": gid, "w": 300, "data": base64.b64encode(jpg).decode()})
+            for _ in range(20):
+                r = urllib.request.urlopen(url)
+                body = r.read()
+                if body[:3] == b"\xff\xd8\xff":
+                    break
+                time.sleep(0.1)
+        self.assertEqual(body[:3], b"\xff\xd8\xff")
+        self.assertEqual(r.headers["Content-Type"], "image/jpeg")
+        self.assertEqual(r.headers["Cache-Control"], "max-age=86400")
+        full = urllib.request.urlopen(self.base + "/img?k=cover&id=" + urllib.request.quote(gid)).read()
+        self.assertEqual(full, cover.read_bytes())               # without w: the full-size cover, as before
+        self.assertIsInstance(self.get("/api/thumbs/todo?w=360")["todo"], list)
+
     def test_dropping_a_file_that_isnt_a_bios(self):
         req = urllib.request.Request(self.base + "/api/bios/add", data=b"just a picture",
                                      headers={"X-Token": self.token, "X-Filename": "holiday.jpg"})

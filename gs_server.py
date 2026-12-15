@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import gzip
 import hashlib
 import json
@@ -59,6 +60,7 @@ from gs_saves import (BACKUP_DIR, cloud_connect, cloud_info, cloud_upload, ludus
 from gs_launch import (previous_version, vtuple)
 from gs_emu import (game_settings, save_game_settings)
 import gs_obs
+import gs_thumbs
 import gs_vault
 from gs_obs import (obs_state, safe_name)
 from gs_installs import (check_project_update, find_recomps, heroic_install, install_project_update, install_recomp)
@@ -105,6 +107,26 @@ def shot_info(g: dict, p) -> dict:
     return {"url": f"/shot?id={urllib.parse.quote(g['id'])}&f={shot_key(p)}", "f": shot_key(p), "t": t, "name": p.name}
 
 GAMES_CACHE: dict = {}     # the last /api/games answer, by library version
+VERSION_GROUPS: dict = {}       # rev of the library -> {game id: the versions it's grouped with}
+
+
+def version_group(db, g) -> list:
+    """The versions this game is grouped with (itself first if alone). Worked out for the whole library once per change,
+    not on every game page."""
+    rev = db.rev()
+    if VERSION_GROUPS.get("rev") != rev:
+        by = {}
+        for lst in grouped([x for x in db.all() if not x.get("hidden")]).values():
+            for x in lst:
+                by[x["id"]] = lst
+        VERSION_GROUPS.clear()
+        VERSION_GROUPS.update(rev=rev, by=by)
+    lst = VERSION_GROUPS["by"].get(g["id"])
+    if not lst:
+        return [g]
+    return [g if x["id"] == g["id"] else (db.get(x["id"]) or x) for x in lst]   # each as it is now (play time...)
+
+
 TOKEN = secrets.token_urlsafe(24)
 def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updater: "Updater", sizes: "Sizes | None" = None):
     def shot_file(g: dict, f: str):
@@ -183,6 +205,14 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
                     if g and str(p or "").startswith("/") and heal_missing_art(db, [g["id"]]):
                         meta.wake.set()      # the file is gone: fetch it again
                     return self.send(404, b"", "text/plain")
+                w = gs_thumbs.size_for(q.get("w")) if q.get("k", "cover") == "cover" else None
+                if w:                    # a card asks for a small copy: send it if it's made, otherwise make it
+                    t = gs_thumbs.existing(p, w)
+                    if t:
+                        return self.send(200, t.read_bytes(), "image/jpeg", {"Cache-Control": "max-age=86400"})
+                    gs_thumbs.maker().want(p, w)
+                    return self.send(200, p.read_bytes(), IMAGE_TYPES.get(p.suffix.lower(), "application/octet-stream"),
+                                     {"Cache-Control": "no-cache"})    # ask again next time: the small copy will be there
                 return self.send(200, p.read_bytes(), IMAGE_TYPES.get(p.suffix.lower(), "application/octet-stream"),
                                  {"Cache-Control": "max-age=86400"})
             # everything below needs the token (sent as header by the UI)
@@ -214,6 +244,18 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
                 body = json.dumps(overlay_profile(db, out)).encode()
                 GAMES_CACHE.update(key=key, body=body)
                 return self.send(200, body, extra_headers=hdrs)
+            if u.path == "/api/thumbs/todo":      # this PC has no picture tool: covers the app window should shrink
+                w = gs_thumbs.size_for(q.get("w")) or 360
+                if gs_thumbs.tool():
+                    return self.send(200, {"todo": []})
+                todo = []
+                for g in db.all("installed=1") + db.all("installed=0"):
+                    c = g.get("cover")
+                    if c and Path(c).is_file() and not gs_thumbs.existing(Path(c), w):
+                        todo.append({"id": g["id"], "w": w})
+                        if len(todo) >= 40:
+                            break
+                return self.send(200, {"todo": todo})
             if u.path == "/api/controllers":
                 from gs_controllers import MODES, controllers  # noqa: PLC0415
                 return self.send(200, {"controllers": controllers(), "modes": MODES})
@@ -229,8 +271,7 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
                 if not g:
                     return self.send(404, {"error": "not found"})
                 pg = public(g, True)
-                grp = next((lst for k, lst in grouped([x for x in db.all() if not x.get("hidden")]).items()
-                            if any(x["id"] == g["id"] for x in lst)), [g])
+                grp = version_group(db, g)
                 pg["versions"] = [{"id": x["id"], "label": version_label(x), "installed": x["installed"], "title": x["title"],
                                    "playtime": x.get("playtime") or 0,
                                    "linked": bool(json.loads(x.get("extra") or "{}").get("link_group"))}
@@ -566,7 +607,7 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
                 update_config(**{k: b[k] for k in ("sources", "folders", "emulators", "steamgriddb_key", "proton", "wineprefix",
                                                    "show_uninstalled", "hide_beaten", "auto_update", "perf_defaults", "backup_before_launch",
                                                    "steam_sync", "autostart", "drop", "auto_hide_nongames", "recap", "battery_saver",
-                                                   "couch_on_controller") if k in b})
+                                                   "couch_on_controller", "window_ready") if k in b})
                 if b.get("auto_hide_nongames"):
                     threading.Thread(target=hide_non_games, args=(db,), daemon=True).start()
                 if "autostart" in b:
@@ -633,6 +674,14 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
                         ex["gh_repo"] = info["repo"]
                     db.update(g["id"], extra=json.dumps(ex))
                 return info
+            if path == "/api/thumb":           # a small cover copy made by the app window (no picture tool here)
+                g = db.get(b.get("id", ""))
+                w = gs_thumbs.size_for(b.get("w"))
+                c = Path(g.get("cover") or "") if g else None
+                if not (c and c.is_file() and w):
+                    raise RuntimeError("Unknown cover")
+                gs_thumbs.save_from_window(c, w, base64.b64decode(b.get("data") or ""))
+                return {"ok": True}
             if path == "/api/couch/diag":      # what couch mode's window gets from controllers, for the log
                 log("couch:", json.dumps(b, separators=(",", ":"))[:900])
                 return {"ok": True}
