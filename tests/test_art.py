@@ -72,5 +72,45 @@ class CacheFileNames(unittest.TestCase):
         self.assertNotEqual(a, b)
 
 
+class SteamGridDBUpgrade(unittest.TestCase):
+    """A new SteamGridDB key: better art for the non-Steam games you already have, never over art you picked."""
+
+    def setUp(self):
+        self.db = DB(_env.HOME / f"sgdb-{self._testMethodName}.db")
+
+    def add(self, gid, **kw):
+        g = {"id": gid, "source": "folder", "store": "", "title": gid.split("/")[-1], "platform": "pc", "installed": 1,
+             "launch": "{}", "extra": "{}", "locked": "[]", "meta": "done"}
+        g.update(kw)
+        self.db.insert(g)
+        return gid
+
+    def test_only_weak_or_missing_art_and_never_locked_or_steam(self):
+        wiki = self.add("folder:/g/Mouse", cover="/c/wiki.jpg", extra=json.dumps({"art_source": "wikipedia"}))
+        boxart = self.add("rom:ps2:/g/Fatal Frame", source="rom", cover="/c/box.png", hero="/c/h.png", logo="/c/l.png",
+                          extra=json.dumps({"art_source": "libretro"}))
+        mine = self.add("folder:/g/Gun", cover="/c/mine.jpg", locked=json.dumps(["cover"]))
+        steam = self.add("steam:409710", source="steam", steam_appid=409710, extra=json.dumps({"art_source": "steam:409710"}))
+        m = Metadata(self.db)
+        asked = []
+        with mock.patch.object(m, "sgdb", side_effect=lambda key, title, min_match=0: asked.append((title, min_match)) or
+                               {"cover": "u/c", "hero": "u/h", "logo": "u/l"}), \
+                mock.patch.object(m, "fetch_image", side_effect=lambda url, gid, kind: f"/new/{gid}-{kind}"):
+            self.assertEqual(m.sgdb_upgrade("KEY"), 2)
+        self.assertEqual(self.db.get(wiki)["cover"], f"/new/{wiki}-cover")           # Wikipedia cover upgraded
+        self.assertEqual(json.loads(self.db.get(wiki)["extra"])["art_source"], "steamgriddb")
+        self.assertEqual(self.db.get(boxart)["cover"], "/c/box.png")                 # real box art kept
+        self.assertEqual(self.db.get(mine)["cover"], "/c/mine.jpg")                  # your pick kept
+        self.assertEqual(self.db.get(mine)["hero"], f"/new/{mine}-hero")             # but its missing background filled
+        self.assertIsNone(self.db.get(steam).get("hero"))                            # Steam games: Steam's art
+        self.assertTrue(all(mm == 0.8 for _t, mm in asked))
+        self.assertNotIn("409710", [t for t, _ in asked])
+
+    def test_unsure_matches_give_nothing(self):
+        m = Metadata(self.db)
+        with mock.patch("gs_metadata.http_get", side_effect=[{"data": [{"id": 1, "name": "Mouse Trap Deluxe Party"}]}]):
+            self.assertEqual(m.sgdb("KEY", "MOUSE - P.I. for Hire", min_match=0.8), {})
+
+
 if __name__ == "__main__":
     unittest.main()

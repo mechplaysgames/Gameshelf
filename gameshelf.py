@@ -17,7 +17,7 @@ import sys
 from pathlib import Path
 
 # The version lives here (the release workflow and older updaters read it from this line).
-VERSION = "1.25.2"
+VERSION = "1.26.0"
 
 # The app itself is split across the gs_*.py files next to this one (lower ones build on higher ones):
 #   gs_util      paths, config, small helpers, platform list and Steam Deck detection
@@ -27,8 +27,8 @@ VERSION = "1.25.2"
 #   gs_sources   importers (Steam, Heroic, Lutris, your folders, ROMs) and library sync
 #   gs_watch     watching your game folders (inotify) so new games are added within seconds
 #   gs_online    info from the web: ProtonDB, HowLongToBeat, Steam news, co-op/age tags, cover choices
-#   gs_metadata  covers, artwork and descriptions
-#   gs_tuning    making Windows games run well: Proton/umu, performance toggles, game fixes, runtimes, troubleshooting
+#   gs_metadata  covers, artwork and descriptions; SteamGridDB upgrade when a key is added
+#   gs_tuning    making Windows games run well: Proton/umu, performance toggles and defaults, NVIDIA shader cache, game fixes, runtimes, troubleshooting
 #   gs_controllers controllers: Steam's copy hidden, controller modes, emulator Player 1, support info
 #   gs_diagnose  why a game didn't start, from the end of its log
 #   gs_pad       the in-game overlay's controller combo (Select + Start), and couch mode when a controller turns on
@@ -46,7 +46,7 @@ VERSION = "1.25.2"
 #   gs_wishlist  wishlist and price alerts (prices from CheapShark)
 #   gs_profiles  profiles (kids mode) and per-profile favorites, ratings and playtime
 #   gs_playtime  playtime: live tracking, stats, weekly recap, backlog planner, "I've got N hours"
-#   gs_cleanup   library housekeeping: duplicates, non-games, drop-in folder, leftovers, storage, health check
+#   gs_cleanup   library housekeeping: duplicates, non-games, drop-in folder, leftovers (incl. old GE-Proton), storage, health check
 #   gs_sharing   other devices: phone access and the shareable collection page
 #   gs_deck      Steam Deck edition: EmuDeck/SteamOS paths and the Game Mode app tile
 #   gs_server    the local web server (UI + JSON API)

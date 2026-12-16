@@ -13,8 +13,8 @@
 | `gs_sources.py` | importers (Steam, Heroic, Lutris, your folders, ROMs) and library sync |
 | `gs_watch.py` | watching your game folders (inotify) so new games are added within seconds |
 | `gs_online.py` | info from the web: ProtonDB, HowLongToBeat, Steam news, co-op/age tags, cover choices |
-| `gs_metadata.py` | covers, artwork and descriptions |
-| `gs_tuning.py` | making Windows games run well: Proton/umu, performance toggles, game fixes, runtimes, troubleshooting |
+| `gs_metadata.py` | covers, artwork and descriptions; one-time SteamGridDB upgrade when a key is added |
+| `gs_tuning.py` | making Windows games run well: Proton/umu, performance toggles and defaults (FPS limit for every PC game), NVIDIA shader cache, game fixes, runtimes, troubleshooting |
 | `gs_emulators.py` | emulators: health check and fixes, widescreen/HD settings |
 | `desktop/` | Gameshelf's own app window (Electron, tray icon). Built by `.github/workflows/desktop.yml` when it changes and published on the `desktop-app` pre-release; the updater downloads it from there |
 | `gs_controllers.py` | controllers: hiding Steam's virtual copy, controller modes, emulator Player 1, controller support info |
@@ -36,7 +36,7 @@
 | `gs_wishlist.py` | wishlist and price alerts (prices from CheapShark) |
 | `gs_profiles.py` | profiles (kids mode) and per-profile favorites, ratings and playtime |
 | `gs_playtime.py` | playtime: live tracking, stats, weekly recap, backlog planner, "I've got N hours" |
-| `gs_cleanup.py` | library housekeeping: duplicates, non-games, drop-in folder, leftovers, storage, health check |
+| `gs_cleanup.py` | library housekeeping: duplicates, non-games, drop-in folder, leftovers (incl. old GE-Proton versions), storage, health check |
 | `gs_sharing.py` | other devices: phone access and the shareable collection page |
 | `gs_deck.py` | Steam Deck edition: EmuDeck/SteamOS paths and the Game Mode app tile |
 | `gs_server.py` | the local web server (UI + JSON API) |

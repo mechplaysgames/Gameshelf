@@ -36,7 +36,7 @@ from gs_util import (
     which_any,
 )
 from gs_sources import (_kind)
-from gs_tuning import (apply_fixes, apply_perf, FIXES, installed_protons, umu_gameid)
+from gs_tuning import (apply_fixes, apply_perf, effective_perf, FIXES, installed_protons, shader_cache_env, umu_gameid)
 from gs_saves import (ludusavi_cmd, save_backup)
 
 if TYPE_CHECKING:
@@ -218,8 +218,9 @@ class Launcher:
         cfg = load_config()
         extra0 = json.loads(g.get("extra") or "{}")
         if L0.get("type") in ("file", "rom", "command"):
-            perf = {**(cfg.get("perf_defaults") or {}), **(extra0.get("perf") or {})}
+            perf = effective_perf(cfg.get("perf_defaults") or {}, extra0.get("perf") or {}, L0.get("type"))
             cmd = apply_perf(cmd, env, perf)
+            env.update({k: v for k, v in shader_cache_env(g).items() if k not in env})
         mark("performance options")
         if cfg.get("controller_fixes", True) and L0.get("type") in ("file", "rom", "command"):
             try:                              # Steam's controller copy hidden, the game's controller mode, Player 1

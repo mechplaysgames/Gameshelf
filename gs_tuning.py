@@ -139,6 +139,38 @@ def perf_tools() -> dict:
             "gamescope": bool(shutil.which("gamescope"))}
 
 
+def effective_perf(defaults: dict, game: dict, kind: str | None = None) -> dict:
+    """A game's performance options: its own, else the defaults. An empty setting on the game's page (None) means
+    "use the default"; an FPS limit of 0 means "no limit for this game". The default FPS limit is for PC games only:
+    emulators keep the console's own speed (a game page can still set one)."""
+    d = dict(defaults or {})
+    if kind == "rom":
+        d.pop("fps_cap", None)
+    out = {**d, **{k: v for k, v in (game or {}).items() if v is not None}}
+    if not out.get("fps_cap"):
+        out.pop("fps_cap", None)
+    return out
+
+
+def nvidia() -> bool:
+    return Path("/proc/driver/nvidia/version").exists()
+
+
+def shader_cache_env(g: dict, nv: bool | None = None) -> dict:
+    """NVIDIA keeps one shared shader cache (about 1 GB) and deletes old shaders when it's full, so games recompile
+    (and stutter) again. Gameshelf gives each game its own cache folder, a 10 GB limit, and no clean-up. Steam does
+    the folder part for its own games; this is for the games Gameshelf starts."""
+    if not (nvidia() if nv is None else nv) or load_config().get("shader_cache", True) is False:
+        return {}
+    import hashlib  # noqa: PLC0415
+    from gs_util import CACHE_DIR  # noqa: PLC0415
+    slug = re.sub(r"[^A-Za-z0-9]+", "-", g.get("title") or "game").strip("-")[:40] or "game"
+    folder = CACHE_DIR / "shadercache" / f"{slug}-{hashlib.sha1(g['id'].encode()).hexdigest()[:6]}"
+    folder.mkdir(parents=True, exist_ok=True)
+    return {"__GL_SHADER_DISK_CACHE": "1", "__GL_SHADER_DISK_CACHE_PATH": str(folder),
+            "__GL_SHADER_DISK_CACHE_SIZE": str(10 * 1024**3), "__GL_SHADER_DISK_CACHE_SKIP_CLEANUP": "1"}
+
+
 def apply_perf(cmd: list[str], env: dict, perf: dict) -> list[str]:
     tools = perf_tools()
     if perf.get("mangohud") and tools["mangohud"]:

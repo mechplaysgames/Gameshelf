@@ -616,6 +616,7 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
             if path == "/api/pick":
                 return {"path": pick_path(b.get("kind", "file"), b.get("start", ""))}
             if path == "/api/settings":
+                old_sgdb = load_config().get("steamgriddb_key") or ""
                 update_config(**{k: b[k] for k in ("sources", "folders", "emulators", "steamgriddb_key", "proton", "wineprefix",
                                                    "show_uninstalled", "hide_beaten", "auto_update", "perf_defaults", "backup_before_launch",
                                                    "steam_sync", "autostart", "drop", "auto_hide_nongames", "recap", "battery_saver",
@@ -628,6 +629,8 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
                     threading.Thread(target=lambda: (lib.scan(), meta.wake.set()), daemon=True).start()
                 if b.get("steamgriddb_key"):
                     meta.wake.set()
+                    if b["steamgriddb_key"] != old_sgdb:      # a new key: better art for the games you already have
+                        threading.Thread(target=meta.sgdb_upgrade, args=(b["steamgriddb_key"],), daemon=True).start()
                 return {"ok": True}
             if path == "/api/update/check":
                 st = updater.check(install=False)

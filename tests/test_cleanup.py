@@ -1,5 +1,6 @@
 """Leftover cleanup: only ever removes what it showed you, and only leftovers."""
 import shutil
+from pathlib import Path
 import unittest
 from unittest import mock
 
@@ -55,6 +56,35 @@ class Leftovers(unittest.TestCase):
         r = remove_leftovers(self.db, [str(STEAMAPPS / "compatdata/999999")])
         self.assertEqual(r["failed"], 1)
         self.assertTrue((STEAMAPPS / "compatdata/999999").exists())
+
+
+
+class OldGeProton(unittest.TestCase):
+    """Old GE-Proton versions nothing uses are offered for clean-up; the newest two and any in use are kept."""
+
+    def test_only_unused_old_versions_are_offered(self):
+        import json
+        import shutil
+        import tempfile
+        from gs_db import DB
+        from gs_sources import G
+        import gs_cleanup as C
+        d = Path(tempfile.mkdtemp())
+        try:
+            for name in ("GE-Proton11-19-x86_64", "GE-Proton11-18-x86_64", "GE-Proton11-17-x86_64", "GE-Proton11-12",
+                         "GE-Proton11-12-x86_64", "GE-Proton11-5-x86_64", "GE-Proton11-3", "Proton-CachyOS Latest"):
+                _env.write(d / name / "proton", "#!/bin/sh\n")
+            (d / "GE-Proton10-1").mkdir()                            # not a Proton (no proton file): left alone
+            db = DB(d / "lib.db")
+            db.insert(G("folder", "/g/Mouse", "MOUSE", launch={"type": "file", "file": "/g/Mouse/MOUSE.exe"},
+                        extra=json.dumps({"proton": str(d / "GE-Proton11-17-x86_64")})))
+            _env.write(_env.HOME / ".local/share/Steam/config/config.vdf",
+                       '"CompatToolMapping" { "12345" { "name" "GE-Proton11-12" "config" "" } }')
+            names = sorted(x["title"] for x in C.old_ge_protons(db, d))
+            self.assertEqual(names, ["GE-Proton11-3", "GE-Proton11-5-x86_64"])
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+            (_env.HOME / ".local/share/Steam/config/config.vdf").unlink(missing_ok=True)
 
 
 if __name__ == "__main__":

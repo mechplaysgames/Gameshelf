@@ -114,6 +114,36 @@ class Metadata(threading.Thread):
         self.current = ""
 
     # ---------- image cache ----------
+    def sgdb_upgrade(self, key: str) -> int:
+        """A SteamGridDB key was just added: better art for installed games that aren't on Steam. A cover is replaced
+        only if there was none or it came from Wikipedia (libretro box-art scans are kept); missing backgrounds and
+        logos are filled in. Art you picked yourself (locked) and titles/descriptions are never touched."""
+        n = 0
+        for g in self.db.all("installed=1 AND hidden=0"):
+            ex = json.loads(g.get("extra") or "{}")
+            if g.get("steam_appid") or str(ex.get("art_source") or "").startswith("steam:") or g["source"] == "steam":
+                continue
+            locked = set(json.loads(g.get("locked") or "[]"))
+            want = {k for k in ("hero", "logo") if not g.get(k) and k not in locked}
+            if "cover" not in locked and (not g.get("cover") or ex.get("art_source") in (None, "wikipedia")):
+                want.add("cover")
+            if not want:
+                continue
+            art = self.sgdb(key, g["title"], min_match=0.8)
+            upd = {}
+            for kind in want:
+                p = self.fetch_image(art.get(kind), g["id"], kind) if art.get(kind) else None
+                if p:
+                    upd[kind] = p
+            if upd:
+                if "cover" in upd:
+                    ex["art_source"] = "steamgriddb"
+                    upd["extra"] = json.dumps(ex)
+                self.db.update(g["id"], **upd)
+                n += 1
+        log(f"SteamGridDB: better art for {n} game(s)")
+        return n
+
     def fetch_image(self, url: str, gid: str, kind: str) -> str | None:
         if not url:
             return None
@@ -284,14 +314,17 @@ class Metadata(threading.Thread):
                 "match": f"{system}|{clean_rom_title(match).lower()}"}
 
     # ---------- SteamGridDB (optional, needs key) ----------
-    def sgdb(self, key: str, title: str) -> dict:
+    def sgdb(self, key: str, title: str, min_match: float = 0.0) -> dict:
         hdr = {"Authorization": f"Bearer {key}"}
         try:
             s = http_get(f"https://www.steamgriddb.com/api/v2/search/autocomplete/{urllib.parse.quote(title)}", headers=hdr)
             hits = s.get("data") or []
             if not hits:
                 return {}
-            gid = max(hits[:5], key=lambda h: similar(title, h.get("name", "")))["id"]
+            best = max(hits[:5], key=lambda h: similar(title, h.get("name", "")))
+            if similar(title, best.get("name", "")) < min_match:      # not sure it's the same game: nothing
+                return {}
+            gid = best["id"]
             out = {}
             for kind, path in (("cover", f"grids/game/{gid}?dimensions=600x900"), ("hero", f"heroes/game/{gid}"),
                                ("logo", f"logos/game/{gid}")):

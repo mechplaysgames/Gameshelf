@@ -1991,7 +1991,7 @@ function perfBlock(g) {
            .join("")}</div>`
        : ""
    }
-   <div class="row" style="margin-top:8px"><label class="f" style="flex:1;margin:0"><span>FPS limit</span><input class="in" id="pf_fps" type="number" min="0" placeholder="Off" value="${p.fps_cap || ""}"></label>
+   <div class="row" style="margin-top:8px"><label class="f" style="flex:1;margin:0"><span>FPS limit</span><input class="in" id="pf_fps" type="number" min="0" placeholder="${d.fps_cap && !g.save_vault && g.source !== "rom" ? "Default (" + d.fps_cap + ")" : "Off"}" value="${p.fps_cap === 0 ? 0 : p.fps_cap || ""}"></label>
    <label class="f" style="flex:1;margin:0"><span>Output size (Gamescope)</span><input class="in" id="pf_res" placeholder="e.g. 2560x1440" value="${p.width ? p.width + "x" + p.height : ""}"></label>
    <label class="f" style="flex:1;margin:0"><span>Render size (for FSR)</span><input class="in" id="pf_rres" placeholder="e.g. 1920x1080" value="${p.render_width ? p.render_width + "x" + p.render_height : ""}"></label></div></div>`;
 }
@@ -2009,7 +2009,7 @@ function readPerf() {
     gamescope: $("#pf_gamescope").checked,
     fsr: $("#pf_fsr").checked,
     hdr: $("#pf_hdr").checked,
-    fps_cap: +$("#pf_fps").value || null,
+    fps_cap: $("#pf_fps").value === "" ? null : +$("#pf_fps").value,      // empty: the default; 0: no limit
     width: w,
     height: h,
     render_width: rw,
@@ -2570,6 +2570,8 @@ async function openSettings() {
    <label class="toggle" style="padding-left:0"><input type="checkbox" id="s_bk" ${s.backup_before_launch !== false ? "checked" : ""}> Back up a game's saves every time I launch it</label>
    <button class="btn" onclick="api('/api/backups/open',{})">Open backups folder</button>
    <h5 style="margin:22px 0 8px;color:var(--mute);letter-spacing:.8px;text-transform:uppercase;font-size:12px">Default performance options</h5>
+   <label class="f" style="max-width:340px;margin:0 0 8px"><span>FPS limit for every PC game</span><input class="in" id="pd_fps" type="number" min="0" placeholder="Off (e.g. 141 for a 144 Hz screen)" value="${(s.perf_defaults && s.perf_defaults.fps_cap) || ""}"></label>
+   <p class="hint" style="margin:0 0 8px">A game's page can set its own limit, or 0 for none. Emulated consoles keep their own speed.</p>
    <label class="toggle" style="padding-left:0"><input type="checkbox" id="pd_mh" ${s.perf_defaults && s.perf_defaults.mangohud ? "checked" : ""}> MangoHud on for every game</label>
    <label class="toggle" style="padding-left:0;${S.tools && !S.tools.gamemode ? "opacity:.45" : ""}"><input type="checkbox" id="pd_gm" ${!s.perf_defaults || s.perf_defaults.gamemode !== false ? "checked" : ""} ${S.tools && !S.tools.gamemode ? "disabled" : ""}> GameMode on for every game${S.tools && !S.tools.gamemode ? " (not installed on this PC)" : ""}</label><div id="cloud"></div></div>
  <div class="etab" style="display:none" id="phone"></div>
@@ -2632,7 +2634,7 @@ async function saveSettings() {
     autostart: $("#s_autostart").checked,
     window_ready: $("#s_winready").checked,
     backup_before_launch: $("#s_bk").checked,
-    perf_defaults: { mangohud: $("#pd_mh").checked, gamemode: $("#pd_gm").checked },
+    perf_defaults: { mangohud: $("#pd_mh").checked, gamemode: $("#pd_gm").checked, fps_cap: +$("#pd_fps").value || null },
     steam_sync: {
       enabled: $("#ss_en").checked,
       sources: [...document.querySelectorAll(".ss_src:checked")].map((x) => x.value),
@@ -3256,7 +3258,9 @@ async function openLeftovers() {
       $("#lo").innerHTML = '<p style="margin:0">Nothing to clean up. 🎉</p>';
       return;
     }
+    const ge = r.filter((x) => x.kind === "Old GE-Proton").length;
     $("#lo").innerHTML =
+      (ge ? `<p class="hint" style="margin:0 0 6px"><b>${ge} old GE-Proton version${ge > 1 ? "s" : ""}</b> that no game uses — the newest two, and any version a game in Gameshelf, Steam, Heroic or Lutris is set to use, are always kept.</p>` : "") +
       `<p class="hint" style="margin:0 0 10px">These belong to games that aren't installed any more. <b>Proton prefixes can hold save files</b>, so they're left unticked. Tick one only if you don't need its saves, or back them up first.</p>
     ${r.map((x, i) => `<label class="lrow" style="grid-template-columns:24px 1fr auto;cursor:pointer"><input type="checkbox" class="lo" value="${i}" ${x.warn ? "" : "checked"} onchange="loSum()"><div style="min-width:0"><b>${esc(x.title)}</b><div class="csub">${esc(x.kind)} · ${esc(x.store)}${x.warn ? ' · <span style="color:#ffb3a1">may contain saves</span>' : ""}</div></div><b>${fmtBytes(x.bytes)}</b></label>`).join("")}`;
     $("#lof").innerHTML =

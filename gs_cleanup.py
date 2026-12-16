@@ -183,9 +183,54 @@ def find_leftovers(db: "DB") -> list[dict]:
         for d in hp.glob("*"):
             if d.is_dir() and norm(d.name) not in inst and (d / "drive_c").exists():
                 out.append({"kind": "Proton prefix", "title": d.name, "path": str(d), "warn": True, "store": "Heroic"})
+    out += old_ge_protons(db)
     for x in out:
         x["bytes"] = path_bytes(Path(x["path"]))
     return sorted([x for x in out if x["bytes"] > 0], key=lambda x: -x["bytes"])
+
+
+GE_NAME = re.compile(r"^GE-Proton(\d+)-(\d+)(?:-[A-Za-z0-9_]+)?$")
+GE_MENTION = re.compile(r"GE-Proton\d+-\d+(?:-(?:x86_64|aarch64))?")
+KEEP_NEWEST = 2
+
+
+def ge_in_use(db: "DB") -> set[str]:
+    """GE-Proton versions something still uses: a game's or Gameshelf's chosen Proton, or a game's setting in
+    Steam (config.vdf), Heroic or Lutris."""
+    used = set()
+    texts = [json.dumps(load_config().get("proton") or "")]
+    texts += [g.get("extra") or "" for g in db.all()]
+    places = [HOME / ".local/share/Steam/config/config.vdf",
+              *(HOME / ".var/app/com.heroicgameslauncher.hgl/config/heroic/GamesConfig").glob("*.json"),
+              *(HOME / ".config/heroic/GamesConfig").glob("*.json"),
+              *(HOME / ".local/share/lutris/games").glob("*.yml"), *(HOME / ".config/lutris/games").glob("*.yml")]
+    for f in places:
+        try:
+            texts.append(f.read_text(errors="replace"))
+        except OSError:
+            pass
+    for t in texts:
+        used |= set(GE_MENTION.findall(t))
+    return used
+
+
+def old_ge_protons(db: "DB", compat: Path | None = None) -> list[dict]:
+    """GE-Proton versions in Steam's compatibility tools folder that nothing uses any more (each ~1-1.5 GB).
+    The newest two are always kept (umu uses the newest for "GE-Proton (latest)")."""
+    compat = compat or HOME / ".local/share/Steam/compatibilitytools.d"
+    found = []
+    for d in compat.glob("GE-Proton*") if compat.is_dir() else []:
+        m = GE_NAME.match(d.name)
+        if m and d.is_dir() and (d / "proton").exists():
+            found.append(((int(m.group(1)), int(m.group(2))), d))
+    keep = set(sorted({v for v, _ in found}, reverse=True)[:KEEP_NEWEST])                 # the newest two versions
+    keep |= {(int(m.group(1)), int(m.group(2))) for u in ge_in_use(db) if (m := GE_NAME.match(u))}   # anything in use
+    out = []
+    for v, d in sorted(found, key=lambda x: x[0], reverse=True):
+        if v in keep:
+            continue
+        out.append({"kind": "Old GE-Proton", "title": d.name, "path": str(d), "warn": False, "store": "Proton"})
+    return out
 
 
 def remove_leftovers(db: "DB", paths: list[str]) -> dict:
