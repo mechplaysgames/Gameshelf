@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import time
 import urllib.request
@@ -101,6 +102,16 @@ def version_label(g: dict) -> str:
     return g.get("store") or g["source"]
 
 
+def img_tag(path: str, fallback) -> str:
+    """Part of a picture's address that changes whenever the picture does: a new cover is saved under the same file
+    name, and the window keeps pictures for a day, so the address has to change or the old cover stays on screen."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return str(fallback)
+    return f"{st.st_mtime_ns // 1000000:x}{st.st_size:x}"
+
+
 def public(g: dict, full=False) -> dict:
     v = int(time.time()) // 3600
     out = {k: g.get(k) for k in ("id", "source", "store", "title", "platform", "installed", "favorite", "hidden",
@@ -148,7 +159,7 @@ def public(g: dict, full=False) -> dict:
     out["update_available"] = bool(ex0.get("gh_latest") and ex0.get("gh_latest") != ex0.get("gh_tag"))
     for kind in ("cover", "hero", "logo"):
         val = g.get(kind)
-        out[kind] = (f"/img?id={urllib.parse.quote(g['id'])}&k={kind}&v={v}" if val and not str(val).startswith("http")
+        out[kind] = (f"/img?id={urllib.parse.quote(g['id'])}&k={kind}&v={img_tag(val, v)}" if val and not str(val).startswith("http")
                      else val)
     if full:
         extra = json.loads(g.get("extra") or "{}")

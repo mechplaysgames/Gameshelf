@@ -90,5 +90,24 @@ class Recomps(unittest.TestCase):
         self.assertEqual(hit, ("Pokemon - Red Version", "Nintendo - Game Boy"))
 
 
+class NewCoverShowsInGrid(unittest.TestCase):
+    """A new cover is saved under the same file name; its address must still change, or the grid keeps the old one."""
+
+    def test_address_changes_when_the_picture_does(self):
+        import os
+        import _env as E
+        from gs_view import public
+        f = E.write(E.HOME / ".local/share/gameshelf/art/Mouse_cover.jpg", b"\xff\xd8old")
+        g = {"id": "folder:/g/Mouse", "source": "folder", "title": "Mouse", "cover": str(f), "extra": "{}", "launch": "{}",
+             "collections": "[]"}
+        before = public(g)["cover"]
+        self.assertEqual(public(g)["cover"], before)                 # unchanged picture: same address (stays cached)
+        f.write_bytes(b"\xff\xd8a different cover")
+        os.utime(f, ns=(1, f.stat().st_mtime_ns + 5_000_000_000))
+        self.assertNotEqual(public(g)["cover"], before)
+        g["cover"] = "/nowhere/gone.jpg"
+        self.assertIn("&v=", public(g)["cover"])                     # missing file still gets an address
+
+
 if __name__ == "__main__":
     unittest.main()
