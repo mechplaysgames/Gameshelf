@@ -426,10 +426,12 @@ async function play(id, sure) {
     ]);
   }
   toast(`Starting ${g ? g.title : "the game"}…`);
+  padBlocked = true;          // the controller belongs to the game now (see padAllowed)
+  padLaunchAt = Date.now();
   try {
     const r = await api("/api/launch", { id });
     if (r.result === "already running") toast("It's already running");
-  } catch (e) { toast(e.message); }
+  } catch (e) { toast(e.message); padBlocked = false; }       // it didn't start: keep the controller here
   setTimeout(status, 1500);
 }
 let armed = null;
@@ -639,6 +641,21 @@ function thumb(url, scale) {
   const need = u * 17 * (scale || 1) * (window.devicePixelRatio || 1);
   return url + "&w=" + (need <= 240 ? 240 : need <= 360 ? 360 : need <= 480 ? 480 : 640);
 }
+/* While a game is running the controller belongs to the game. Couch mode only listens when its own window is in
+   front, and after a game starts only once you switch back to it yourself, with Alt+Tab or the Steam button, or the game
+   closes: some games open without taking the focus, and the menus behind them would follow every press. */
+let padBlocked = false, padBlockTold = false, padLaunchAt = 0;
+const PAD_STARTING_MS = 20000;      // after Play, a game can take a moment to show up as running
+function padAllowed() {
+  if (!document.hasFocus() || document.hidden) return false;
+  if (!padBlocked) return true;
+  return !S.running.length && Date.now() - padLaunchAt > PAD_STARTING_MS;
+}
+window.addEventListener("focus", () => {
+  if (padBlocked) diag("pad-back", { running: S.running.length });
+  padBlocked = false;       // you came back to Gameshelf yourself
+  padBlockTold = false;
+});
 function padLoop() {
   requestAnimationFrame(padLoop);        // first, so one bad press can never stop the controller for good
   try {
@@ -667,6 +684,16 @@ function padTick() {
     const st = { a: b(0), b: b(1), x: b(2), y: b(3), lb: b(4), rb: b(5), lt: b(6), rt: b(7), start: b(9),
       up: b(12) || ax(1) < -0.55, down: b(13) || ax(1) > 0.55, left: b(14) || ax(0) < -0.55, right: b(15) || ax(0) > 0.55 };
     const was = prev[p.index] || {};
+    if (!padAllowed()) {
+      // a game has the controller: remember what's held, so nothing fires when you come back, and do nothing
+      prev[p.index] = st;
+      for (const k of Object.keys(st)) rep[p.index + k] = 0;
+      if (Object.values(st).some(Boolean) && !padBlockTold) {
+        padBlockTold = true;
+        diag("pad-ignored", { running: S.running.map((r) => r.id).slice(0, 3), blocked: padBlocked });
+      }
+      continue;
+    }
     for (const k of Object.keys(st)) {
       if (!st[k]) { rep[p.index + k] = 0; continue; }
       if (!was[k]) { padInput(k, now, p.index); rep[p.index + k] = now + 400; }
@@ -712,7 +739,13 @@ async function status() {
   try {
     const st = await api("/api/status");
     const was = JSON.stringify(S.running.map((r) => r.id));
+    const hadGame = S.running.length > 0;
     S.running = st.running || [];
+    // a game started (also one started outside couch mode); not when couch mode just opened with a game already
+    // running: you opened it on purpose, so the controller is yours
+    if (S._statusSeen && !hadGame && S.running.length) padBlocked = true;
+    S._statusSeen = true;
+    if (!S.running.length && Date.now() - padLaunchAt > PAD_STARTING_MS) padBlocked = false;   // all games closed
     const wait = S.running.find((r) => r.waiting_for);
     if (wait && S._waitTold !== wait.id) {        // first launch after a new Proton: say so, so it doesn't look frozen
       S._waitTold = wait.id;
