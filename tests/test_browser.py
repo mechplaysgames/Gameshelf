@@ -66,7 +66,7 @@ class Browser(unittest.TestCase):
             if MUST:
                 raise RuntimeError("Playwright isn't installed")
             raise unittest.SkipTest("Playwright isn't installed")
-        with mock.patch.dict(os.environ, _env.REAL_ENV):          # your real home folder, where the browser is
+        with mock.patch.dict(os.environ, _env.REAL_ENV, clear=True):          # your real home folder, where the browser is
             cls.pw = sync_playwright().start()
         cls.addClassCleanup(cls.pw.stop)
         try:
