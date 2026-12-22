@@ -662,7 +662,7 @@ def selftest_new_version(app: Path, timeout: int = 120) -> str | None:
 
 
 class Updater(threading.Thread):
-    FILES = ("gameshelf.py", "ui.html", "phone.html", "overlay.html", "couch.html", "padmap.js", "gameshelf.svg", "install.sh", "README.md")
+    FILES = ("gameshelf.py", "ui.html", "phone.html", "overlay.html", "couch.html", "padmap.js", "ui.css", "gameshelf.svg", "install.sh", "README.md")
 
     def __init__(self, launcher: "Launcher"):
         super().__init__(daemon=True)
@@ -672,14 +672,22 @@ class Updater(threading.Thread):
         self.install_lock = threading.Lock()     # two checks at once (window opened + timer) must not both install
         self.desktop_lock = threading.Lock()     # ...or both download the app window
 
+    @staticmethod
+    def newest_test(repo: str) -> dict | None:
+        """The newest version including test versions (for copies that asked for them)."""
+        rels = [r for r in github(f"repos/{repo}/releases?per_page=30")
+                if not r.get("draft") and re.match(r"^v\d+\.\d+", r.get("tag_name") or "")]      # not the app window's own release
+        return max(rels, key=lambda r: vtuple(r["tag_name"]), default=None)
+
     def latest(self, repo: str) -> tuple[str, str] | None:
         """(version, zip url) of the newest release or version tag."""
-        rel = None
+        rel = self.newest_test(repo) if load_config().get("test_updates") else None
         try:
-            rel = github(f"repos/{repo}/releases/latest")
+            rel = rel or github(f"repos/{repo}/releases/latest")       # GitHub leaves test versions (pre-releases) out here
         except urllib.error.HTTPError as e:
             if e.code != 404:
                 raise
+        self.state["test"] = bool(rel and rel.get("prerelease"))
         best = None
         if not rel:      # no releases: fall back to version tags (one more request, only then)
             tags = [t["name"] for t in github(f"repos/{repo}/tags?per_page=100") if re.match(r"^v?\d+\.\d+", t["name"])]

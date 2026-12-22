@@ -23,12 +23,12 @@ BACKUP_DIR = DATA_DIR / "backups"
 PENDING = DATA_DIR / "restore_pending.json"
 # your own settings and choices kept in a game's extra info
 PERSONAL_EXTRA = ("rating", "notes", "plan_hours", "fixes", "perf", "proton", "args", "kids_ok", "kids_hidden",
-                  "ps2_widescreen", "dup_ok", "share_hide", "auto_hidden", "features_manual", "gh_repo", "link_group", "version_split", "record", "recordings", "controller_mode")
+                  "ps2_widescreen", "dup_ok", "share_hide", "auto_hidden", "features_manual", "gh_repo", "link_group", "version_split", "record", "recordings", "controller_mode", "pt_offset")
 LOCKABLE = ("title", "description", "developer", "publisher", "release", "genres", "steam_appid")
 ART = ("cover", "hero", "logo")
 # settings that belong to this machine (paths, emulators...) and aren't restored onto another one
 DEVICE_SETTINGS = {"folders", "emulators", "meta_version", "deck_init", "deck_shortcut", "library_created", "wineprefix",
-                   "token", "update_repo"}
+                   "token", "update_repo", "test_updates"}
 
 
 def _game_key(g: dict) -> list[str]:
@@ -108,6 +108,10 @@ def _apply_game(db: "DB", gid: str, b: dict, z: zipfile.ZipFile | None):
     upd = {"favorite": int(bool(b.get("favorite") or g.get("favorite"))), "hidden": int(bool(b.get("hidden"))),
            "playtime": max(g.get("playtime") or 0, b.get("playtime") or 0),
            "last_played": max(g.get("last_played") or 0, b.get("last_played") or 0)}
+    if "pt_offset" in (b.get("extra") or {}):       # you corrected it before the backup: that number is the right one
+        upd["playtime"] = b.get("playtime") or 0
+    elif "pt_offset" in json.loads(g.get("extra") or "{}"):
+        upd["playtime"] = g.get("playtime") or 0
     if b.get("status"):
         upd["status"] = b["status"]
     if b.get("collections"):
@@ -128,7 +132,7 @@ def _apply_game(db: "DB", gid: str, b: dict, z: zipfile.ZipFile | None):
             upd[k] = str(dest)
             locked.add(k)
     upd["locked"] = json.dumps(sorted(locked))
-    db.update(gid, **upd)
+    db.update(gid, count_play=False, **upd)
     if b.get("extra"):
         set_extra(db, gid, **{k: v for k, v in b["extra"].items() if k in PERSONAL_EXTRA})
 

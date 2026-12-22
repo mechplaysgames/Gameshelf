@@ -69,7 +69,7 @@ from gs_system import (all_screenshots, debug_info, pick_path, screenshots, set_
 from gs_view import (grouped, IMAGE_TYPES, public, running_games, version_label)
 from gs_wishlist import (cs_search, import_steam_wishlist, wishlist_check)
 from gs_profiles import (active_profile, overlay_profile, profile_write, profiles, save_profiles, switch_profile)
-from gs_playtime import (plan_get, plan_ids, plan_save, play_stats, suggest, weekly_recap, year_review)
+from gs_playtime import (correct_playtime, playtime_of, plan_get, plan_ids, plan_save, play_stats, suggest, weekly_recap, year_review)
 from gs_cleanup import (
     duplicate_action,
     find_duplicates,
@@ -130,6 +130,11 @@ def version_group(db, g) -> list:
 
 
 TOKEN = secrets.token_urlsafe(24)
+UI_PARTS = ("ui.css", "ui-core.js", "ui-library.js", "ui-game.js", "ui-dialogs.js", "ui-settings.js", "ui-pages.js", "ui-tools.js", "ui-app.js")
+MISSING_PAGE = """<!DOCTYPE html><html lang="en"><meta charset="utf-8"><title>Gameshelf</title>
+<body style="background:#0a0c10;color:#e9ecf3;font:17px/1.6 system-ui;max-width:560px;margin:12vh auto;padding:0 24px"><h1>Almost there</h1>
+<p>Gameshelf updated from a very old version and a few files didn't come along. Your library and settings are safe.</p>
+<p><a style="color:#ff7a45" href="https://github.com/mechplaysgames/Gameshelf/releases/latest">Download Gameshelf again</a> and run its install.sh once.</p></body></html>"""
 THEMES = ("midnight", "oled", "contrast", "ocean", "forest", "violet")
 
 
@@ -201,6 +206,10 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
             u = urllib.parse.urlparse(self.path)
             q = dict(urllib.parse.parse_qsl(u.query))
             if u.path == "/":
+                gone = [n for n in UI_PARTS if not (HERE / n).is_file()]
+                if gone:             # an updater from long ago (1.10 or older) that doesn't know these files
+                    log("the main page's files are missing:", ", ".join(gone))
+                    return self.send(200, MISSING_PAGE, "text/html; charset=utf-8", {"Cache-Control": "no-store"})
                 page = themed(ui_path.read_text()).replace("__TOKEN__", TOKEN).replace("__VERSION__", VERSION)
                 return self.send(200, page, "text/html; charset=utf-8", {"Cache-Control": "no-store"})
             if u.path == "/couch":        # couch mode: the living-room view
@@ -209,6 +218,9 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
             if u.path == "/overlay":      # the in-game overlay (opened by the controller combo)
                 page = themed((HERE / "overlay.html").read_text()).replace("__TOKEN__", TOKEN)
                 return self.send(200, page, "text/html; charset=utf-8", {"Cache-Control": "no-store"})
+            if u.path[1:] in UI_PARTS:    # the main page's look and code
+                kind = "text/css" if u.path.endswith(".css") else "text/javascript"
+                return self.send(200, (HERE / u.path[1:]).read_text(), f"{kind}; charset=utf-8", {"Cache-Control": "no-store"})
             if u.path == "/padmap.js":    # turns controllers the browser doesn't recognise into the standard layout
                 return self.send(200, (HERE / "padmap.js").read_text(), "text/javascript; charset=utf-8", {"Cache-Control": "no-store"})
             if u.path == "/api/controllers/layouts":     # raw button order of each controller (nothing private)
@@ -393,6 +405,11 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
                 return self.send(200, find_recomps(db))
             if u.path == "/api/stats":
                 return self.send(200, play_stats(db))
+            if u.path == "/api/playtime":      # one game's days, or one day's games, to correct by hand
+                try:
+                    return self.send(200, playtime_of(db, q.get("id"), q.get("day")))
+                except (RuntimeError, ValueError):
+                    return self.send(404, {"error": "Nothing to correct there"})
             if u.path == "/api/wishlist":
                 owned = {str(g.get("steam_appid")) for g in db.all() if g.get("steam_appid")}
                 return self.send(200, [{**w, "owned": str(w.get("steam_appid")) in owned} for w in db.wish_all()])
@@ -702,6 +719,8 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
                 return {"ok": True}
             if path == "/api/pick":
                 return {"path": pick_path(b.get("kind", "file"), b.get("start", ""))}
+            if path == "/api/playtime":
+                return {"was": correct_playtime(db, b.get("days") or [], b.get("totals") or {})}
             if path == "/api/settings":
                 if isinstance(b.get("ui"), dict):         # one choice at a time: keep the others
                     b["ui"] = {**(load_config().get("ui") or {}), **b["ui"]}
@@ -709,7 +728,9 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
                 update_config(**{k: b[k] for k in ("sources", "folders", "emulators", "steamgriddb_key", "proton", "wineprefix",
                                                    "show_uninstalled", "hide_beaten", "auto_update", "perf_defaults", "backup_before_launch",
                                                    "steam_sync", "autostart", "drop", "auto_hide_nongames", "recap", "battery_saver",
-                                                   "couch_on_controller", "window_ready", "discord", "ui", "smart", "welcomed", "displays") if k in b})
+                                                   "couch_on_controller", "window_ready", "discord", "ui", "smart", "welcomed", "displays", "test_updates") if k in b})
+                if "test_updates" in b:
+                    updater.state["checked"] = 0       # look again the next time the window opens
                 if b.get("auto_hide_nongames"):
                     threading.Thread(target=hide_non_games, args=(db,), daemon=True).start()
                 if "autostart" in b:

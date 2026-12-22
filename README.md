@@ -2,9 +2,11 @@
 
 Gameshelf puts every game on your PC in one library and fills in covers and info for each one. You can play any of them with one click.
 
-| Your library | A game's page | Play stats |
+| Home | Your library | A game's page |
 |---|---|---|
-| [![Library](screenshots/library.jpg)](screenshots/library.jpg) | [![Game page](screenshots/game-page.jpg)](screenshots/game-page.jpg) | [![Play stats](screenshots/play-stats.jpg)](screenshots/play-stats.jpg) |
+| [![Home](screenshots/home.jpg)](screenshots/home.jpg) | [![Library](screenshots/library.jpg)](screenshots/library.jpg) | [![Game page](screenshots/game-page.jpg)](screenshots/game-page.jpg) |
+| **Couch mode** | **List view** | **Play stats** |
+| [![Couch mode](screenshots/couch.jpg)](screenshots/couch.jpg) | [![List view](screenshots/list.jpg)](screenshots/list.jpg) | [![Play stats](screenshots/play-stats.jpg)](screenshots/play-stats.jpg) |
 
 ## Steam Deck
 
@@ -19,9 +21,9 @@ The installer adds Gameshelf to Steam (Library → Non-Steam) so it opens fullsc
 ## Install
 Paste this into a terminal:
 ```bash
-curl -L https://github.com/mechplaysgames/Gameshelf/archive/refs/heads/main.tar.gz | tar xz && bash Gameshelf-main/install.sh
+cd /tmp && curl -LO https://github.com/mechplaysgames/Gameshelf/releases/latest/download/gameshelf.zip && python3 -m zipfile -e gameshelf.zip gs && bash gs/gameshelf/install.sh
 ```
-That's it. Gameshelf opens in its own app window and appears in your app menu, with no accounts or setup. **It keeps itself up to date automatically**, and if an update ever misbehaves you can go back to the version you had (⚙ Settings → Updates). You can turn automatic updates off there too.
+That's it. Gameshelf opens in its own app window and appears in your app menu, with no accounts or setup. **It keeps itself up to date automatically**, and if an update ever misbehaves you can go back to the version you had (⚙ Settings → Updates). You can turn automatic updates off there too, or tick **Get test versions first** to have new versions before everyone else.
 
 The window uses a Chromium-family browser (Chromium, Chrome, Brave, Edge or Vivaldi) in app mode if you have one. Otherwise it uses Firefox with a separate Gameshelf profile, set up as an app window with no tabs or address bar, so it never opens in your own browser.
 
@@ -51,7 +53,7 @@ Click **＋ Add game** to add anything else: an `.exe`, an AppImage, a ROM, or a
   - **PC games** use [Ludusavi](https://github.com/mtkennerly/ludusavi), which you can install in one click from the game's page or ⚙ Settings → Saves. Backups go to `~/Games/Save Backups`. Up to 3 full copies are kept per game, with up to 4 smaller ones after each. **Saves → Restore…** on the game page lists them; your current saves are backed up before one is put back.
   - **PS1, PS2 and PS3 games** have the **save vault**, built in: DuckStation's memory cards, PCSX2's memory cards and RPCS3's saves are backed up before each launch (only when something changed), and the last 10 versions of each game are kept in `~/Games/Save Backups/Gameshelf`. On the game page, **Saves → Restore…** lists them; **Put back** restores only that game's saves (found by name and disc ID, or learned from which saves changed while it ran), so other games on the same memory card keep their progress. Your saves from just before are backed up first, so a restore can be undone. A whole memory card that other games share is pointed out before it's restored.
 - **Organizing:** mark games as Playing, Backlog, Beaten or Dropped, add them to your own collections, and press 🎲 when you can't decide what to play. Beaten games get a green ✔ on their cover, and **Filters → Hide beaten games** in the sidebar takes them out of your library views (they stay on the ✔ Beaten shelf, and searching `beaten` still finds them).
-- **Playtime:** tracked for every game, including ones you start from Steam, Heroic or Lutris directly.
+- **Playtime:** tracked for every game, including ones you start from Steam, Heroic or Lutris directly. If a number is wrong, correct it with ✎ next to **Played** on the game's page, or click a day in 📊 Play stats. A rescan won't undo it, and Undo puts it back.
 - **Controllers:**
   - **No more double controllers:** while Steam is running it makes a virtual copy of your controller, so games started outside Steam see two. That causes double presses, the wrong Player 1, or a controller that does nothing. Gameshelf hides Steam's copy from every game and emulator it starts, as long as a real controller is connected (using SDL's ignore list, which Proton, Wine and the emulators all follow).
   - **Controller mode per Windows game** (game page → Controller): Automatic; Xbox (for games that only understand Xbox controllers; PlayStation pads are converted); PlayStation (native PS button prompts, light bar and haptics); DualShock 4 mode (a DualSense shown to the game as a PS4 pad); or Steam's layout (Steam's copy with its key mappings). The PlayStation options use GE-Proton 11-4 or newer.
@@ -147,6 +149,7 @@ These come from Steam's store, libretro's box-art collection (for ROMs) and Wiki
 - **Uninstall:** delete `~/.local/share/gameshelf` (your library, covers and backups: keep a backup file if you might come back), `~/.config/gameshelf`, `~/.cache/gameshelf`, `~/.local/bin/gameshelf` and `~/.local/share/applications/gameshelf.desktop`.
 
 ## What's new
+- **1.30.0:** **Correct play time by hand:** a game's total, any day of a game (✎ next to Played), or everything played on one day (click it in 📊 Play stats). **Test versions:** ⚙ Settings → Updates → *Get test versions first* gets new versions before everyone else. Fixed: a renamed game file or a restored backup added that game's whole play time to today, and the library's background refresh took the keyboard or controller off the game you were on. Under the hood: every release is now also clicked through in a real browser before it's published, and the main page's code is split into smaller files.
 - **1.29.0:** **Display profiles** (⚙ Settings → Displays): a different FPS limit, HDR choice and Gamescope size for each screen, and for streaming with Sunshine, picked by themselves when a game starts. **Restore older PC saves:** pick from a game's past backups. **Better phone page:** quit a game, set its status, favorite it and keep notes. **ROM patcher** for translations and fixes, always on a copy. **🎁 Year in review:** your top games, hours, months and streaks as a picture to save or share.
 - **1.28.1:** **notes on a game's page save themselves as you type** (before, pressing Esc right after typing could lose them). **Play time is saved every minute** while you play, so a crash or power cut loses a minute at most, and a session past midnight counts for the right days. Play stats, the weekly recap and the Backlog planner use the active profile's own play time. The Undo button stays when another message shows up. Tab stays inside an open window, focus goes back where it was afterwards, and Add game asks before closing if you've typed something.
 - **1.28.0:** a big update to how Gameshelf looks and works. **Home page** with what you're playing, what's new, your backlog and wishlist sales. **Right-click menu** on every cover. **List view** with sortable columns, **groups** by platform, series, status or decade, and **smart collections**: saved searches that stay up to date. **Undo** (or Ctrl + Z) after hiding, changing a status and the like. **Ctrl + K** opens a command bar that plays a game, opens a page or finds a setting, and `?` lists every shortcut. Game pages have tabs and take their color from the game's artwork. Settings save as you change them and have a search. Couch mode's library can be sorted and filtered, and holding A on a game opens a quick menu. Narrow windows keep every control, going back to a list puts you where you were, and animations can be turned off. New installs start with a short welcome.
@@ -188,7 +191,7 @@ Every release is listed on the [Releases page](https://github.com/mechplaysgames
 Gameshelf is built with AI: most of the code is written by Claude, an AI model made by Anthropic. I decide what it should do, use it every day on my own Bazzite PC, and report every bug I hit until it's fixed.
 
 To keep that honest and maintainable:
-- **Tests:** over 280 automated tests run on a throwaway fake home folder. They cover library scanning, launching, Steam shortcuts, cleanup safety, upgrades between versions, updates, backups, version matching, the folder watcher, force quit, emulator settings, OBS recording, the app window, the overlay, quitting external games, launch diagnosis, couch mode, controllers, the save vault and going back to an earlier version. GitHub runs them on every change, and a release is only published if they all pass.
+- **Tests:** over 400 automated tests run on a throwaway fake home folder. They cover library scanning, launching, Steam shortcuts, cleanup safety, upgrades between versions, updates, backups, version matching, the folder watcher, force quit, emulator settings, OBS recording, the app window, the overlay, quitting external games, launch diagnosis, couch mode, controllers, the save vault and going back to an earlier version. Some of them click through the real pages in a real browser. GitHub runs them on every change, and a release is only published if they all pass.
 - **Safe updates:** before switching to an update, Gameshelf starts the new version on a copy of your library and loads its main pages. If that fails, or the new version won't start afterwards, the previous version is put back automatically and that update isn't installed again by itself. ⚙ Settings → Updates can also go back to the previous version by hand.
 - **Open code:** all of it is here, split into small modules (see [RELEASING.md](RELEASING.md) for the map). Read it, run it, fork it.
 

@@ -589,8 +589,11 @@ class Library:
                 for k in ("cover", "hero", "logo", "description", "developer", "release"):
                     if g.get(k) and k not in locked and not old.get(k):
                         upd[k] = g[k]
-                if g.get("playtime", 0) > (old.get("playtime") or 0):
-                    upd["playtime"] = g["playtime"]
+                pt = g.get("playtime") or 0
+                if pt and _oex.get("pt_offset"):         # you corrected this game's total: the store's number moves with it
+                    pt = max(0, pt + _oex["pt_offset"])
+                if pt > (old.get("playtime") or 0):
+                    upd["playtime"] = pt
                 if g.get("last_played", 0) > (old.get("last_played") or 0):
                     upd["last_played"] = g["last_played"]
                 if "extra" in g:
@@ -636,7 +639,7 @@ class Library:
                             upd["playtime"] = old["playtime"]
                         oex, nex = json.loads(old.get("extra") or "{}"), json.loads(new.get("extra") or "{}")
                         for k in ("rating", "notes", "fixes", "perf", "features_manual", "kids_ok", "kids_hidden", "args", "prefix",
-                                  "proton", "plan_hours", "ps2_widescreen", "dup_ok", "share_hide", "link_group", "version_split", "record", "recordings", "controller_mode"):
+                                  "proton", "plan_hours", "ps2_widescreen", "dup_ok", "share_hide", "link_group", "version_split", "record", "recordings", "controller_mode", "pt_offset"):
                             if oex.get(k) and not nex.get(k):
                                 nex[k] = oex[k]
                         upd["extra"] = json.dumps(nex)
@@ -646,7 +649,7 @@ class Library:
                             self.db.c.execute("UPDATE OR IGNORE play_log_profile SET game_id=? WHERE game_id=?", (succ, gid))
                             self.db.c.execute("UPDATE OR IGNORE profile_data SET game_id=? WHERE game_id=?", (succ, gid))
                             self.db.c.commit()
-                        self.db.update(succ, **upd)
+                        self.db.update(succ, count_play=False, **upd)
                         self.db.delete(gid)
                         continue
                     if not has_user_data:

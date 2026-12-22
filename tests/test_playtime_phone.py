@@ -16,6 +16,7 @@ from pathlib import Path
 from unittest import mock
 
 import _env  # noqa: F401
+from page_calls import source
 import gs_installs
 import gs_playtime
 import gs_profiles
@@ -310,7 +311,7 @@ class Pages(unittest.TestCase):
     def test_no_browser_prompts(self):
         """Electron has no prompt(): it would do nothing in Gameshelf's own window."""
         for f in ("ui.html", "couch.html", "overlay.html"):
-            self.assertIsNone(re.search(r"(?<![\w.$])prompt\(", (_env.REPO / f).read_text()), f)
+            self.assertIsNone(re.search(r"(?<![\w.$])prompt\(", source(str(_env.REPO / f))), f)
 
 
 if __name__ == "__main__":

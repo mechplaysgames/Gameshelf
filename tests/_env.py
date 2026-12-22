@@ -59,6 +59,7 @@ def env_for(h: Path = HOME, **extra) -> dict:
 
 warnings.simplefilter("ignore", ResourceWarning)   # test databases/log files are closed when the run ends
 build_home()
+REAL_ENV = dict(os.environ)        # what the tests were started with (the browser checks need it to find their browser)
 os.environ.clear()
 os.environ.update(env_for())
 sys.path.insert(0, str(REPO))

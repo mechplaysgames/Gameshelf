@@ -13,6 +13,7 @@ import urllib.request
 from pathlib import Path
 
 import _env
+from page_calls import source
 
 
 class Server(unittest.TestCase):
@@ -100,8 +101,9 @@ class Server(unittest.TestCase):
         self.get("/api/settings", body={"hide_beaten": True})
         self.assertIs(self.get("/api/settings").get("hide_beaten"), True)
         self.get("/api/settings", body={"hide_beaten": False})
-        self.assertIn('class="chip beat"', self.page)                       # the ✔ on beaten games' covers
-        self.assertIn("Hide beaten games", self.page)
+        code = source(str(_env.REPO / "ui.html"))
+        self.assertIn('class="chip beat"', code)                            # the ✔ on beaten games' covers
+        self.assertIn("Hide beaten games", code)
 
     def test_search_and_planner(self):
         self.assertIsInstance(self.get("/api/suggest", body={"hours": 2}), (dict, list))
@@ -371,6 +373,31 @@ class Server(unittest.TestCase):
         self.assertIn('couch: {"kind":"opened"', self.logfile.read_text())
         page = urllib.request.urlopen(self.base + "/couch").read().decode()
         self.assertIn("requestAnimationFrame(padLoop);        // first", page)
+
+    def test_the_main_pages_parts_load(self):
+        parts = re.findall(r'(?:src|href)="/([\w-]+\.(?:js|css))[^"]*"', self.page)
+        self.assertEqual(set(parts), {"padmap.js", "ui.css", *(p.name for p in _env.REPO.glob("ui-*.js"))})
+        for f in parts:
+            with urllib.request.urlopen(f"{self.base}/{f}") as r:
+                self.assertEqual(r.read().decode(), (_env.REPO / f).read_text(), f)
+                self.assertIn("css" if f.endswith("css") else "javascript", r.headers["Content-Type"])
+        with self.assertRaises(urllib.error.HTTPError):
+            urllib.request.urlopen(self.base + "/gs_server.py")          # only the page's own files are handed out
+
+    def test_play_time_can_be_corrected_and_undone(self):
+        gid = next(g["id"] for g in self.get("/api/games") if g["title"] == "Celeste")
+        q = "/api/playtime?id=" + urllib.parse.quote(gid)
+        self.assertEqual(self.get(q)["total"], 0)
+        day = time.strftime("%Y-%m-%d")
+        was = self.get("/api/playtime", body={"days": [{"id": gid, "day": day, "minutes": 90}], "totals": {gid: 90}})["was"]
+        self.assertEqual((self.get(q)["total"], self.get(q)["days"]), (90, [{"day": day, "minutes": 90}]))
+        self.assertEqual([g["minutes"] for g in self.get("/api/playtime?day=" + day)["games"]], [90])
+        self.get("/api/playtime", body=was)
+        self.assertEqual((self.get(q)["total"], self.get(q)["days"]), (0, []))
+        for bad in ("?day=nonsense", "?id=nope", ""):
+            with self.assertRaises(urllib.error.HTTPError) as e:
+                self.get("/api/playtime" + bad)
+            self.assertEqual(e.exception.code, 404)
 
     def test_controller_layouts_and_padmap_for_every_page(self):
         js = urllib.request.urlopen(self.base + "/padmap.js").read().decode()

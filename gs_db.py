@@ -91,12 +91,13 @@ class DB:
             r = self.c.execute("SELECT * FROM games WHERE id=?", (gid,)).fetchone()
             return dict(r) if r else None
 
-    def update(self, gid, **kw):
+    def update(self, gid, count_play: bool = True, **kw):
+        """count_play=False: the play time was carried over or restored, not played just now, so today doesn't get it."""
         if not kw:
             return
         with self.lock:
             delta = 0
-            if "playtime" in kw:     # log new play time by day for the stats page
+            if "playtime" in kw and count_play:     # log new play time by day for the stats page
                 r = self.c.execute("SELECT playtime FROM games WHERE id=?", (gid,)).fetchone()
                 delta = int(kw["playtime"] or 0) - int((r[0] if r else 0) or 0)
                 if r and 0 < delta <= 16 * 60:

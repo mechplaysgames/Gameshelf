@@ -8,7 +8,8 @@ from pathlib import Path
 import _env
 from gs_launch import Updater
 
-APP_FILES = ["gameshelf.py", "ui.html", "phone.html", "overlay.html", "couch.html", "gameshelf.svg", "install.sh", "README.md"]
+APP_FILES = ["gameshelf.py", "ui.html", "phone.html", "overlay.html", "couch.html", "gameshelf.svg", "install.sh", "README.md",
+             "padmap.js", *(p.name for p in _env.REPO.glob("ui*.css")), *(p.name for p in _env.REPO.glob("ui-*.js"))]
 
 
 def make_zip(dest: Path, version="99.0.0", tweak=None) -> Path:
@@ -197,6 +198,11 @@ class GoingBack(unittest.TestCase):
         from gs_launch import selftest_new_version
         (self.app / "ui.html").write_text("oops")
         self.assertIn("/: not a page", selftest_new_version(self.app) or "")
+
+    def test_self_test_catches_a_missing_part_of_the_page(self):
+        from gs_launch import selftest_new_version
+        (self.app / "ui-pages.js").unlink()
+        self.assertIn("ui-pages.js: missing", selftest_new_version(self.app) or "")
 
     def test_self_test_catches_a_version_whose_server_crashes(self):
         from gs_launch import selftest_new_version

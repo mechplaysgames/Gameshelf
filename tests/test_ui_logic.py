@@ -5,9 +5,10 @@ import subprocess
 import unittest
 
 import _env
+from page_calls import source
 from test_padmap import NODE
 
-UI = (_env.REPO / "ui.html").read_text()
+UI = source(str(_env.REPO / "ui.html"))
 COUCH = (_env.REPO / "couch.html").read_text()
 
 

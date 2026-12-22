@@ -104,9 +104,14 @@ def selftest() -> int:
                     json.loads(body)
                 elif b"<html" not in body[:2000].lower():
                     bad.append(f"{page}: not a page")
+                for part in re.findall(rb'(?:src|href)="/([\w.-]+\.(?:js|css))', body) if page == "/" else []:     # its code and look
+                    with urllib.request.urlopen(f"http://127.0.0.1:{port}/{part.decode()}", timeout=60) as r2:
+                        if len(r2.read()) < 200:
+                            bad.append(f"{part.decode()}: empty")
         except Exception as e:  # noqa: BLE001
             bad.append(f"{page}: {e}")
     srv.shutdown()
+    bad += [f"{n}: missing" for n in gs_server.UI_PARTS if not (HERE / n).is_file()]
     if bad:
         print("; ".join(bad), file=sys.stderr)
         return 1

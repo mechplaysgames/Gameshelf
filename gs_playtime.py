@@ -147,6 +147,92 @@ def play_stats(db: "DB") -> dict:
             "tracking_since": min((r[0] for r in rows), default=None), "statuses": statuses}
 
 
+# ---------- correcting play time by hand ----------
+def _others(db: "DB", gid: str) -> int:
+    """What the other profiles played of a game's total (the main profile's own part is the rest)."""
+    return db.c.execute("SELECT COALESCE(SUM(playtime), 0) FROM profile_data WHERE profile!='main' AND game_id=?", (gid,)).fetchone()[0]
+
+
+def _my_total(db: "DB", gid: str) -> int:
+    if ACTIVE_PROFILE[0] != "main":
+        r = db.c.execute("SELECT playtime FROM profile_data WHERE profile=? AND game_id=?", (ACTIVE_PROFILE[0], gid)).fetchone()
+        return (r[0] if r else 0) or 0
+    r = db.c.execute("SELECT playtime FROM games WHERE id=?", (gid,)).fetchone()
+    return max(0, ((r[0] if r else 0) or 0) - _others(db, gid))
+
+
+def playtime_of(db: "DB", gid: str | None = None, day: str | None = None) -> dict:
+    """What there is to correct: one game's total and days, or one day's games. Only the active profile's own play time."""
+    rows = db.play_rows()
+    with db.lock:
+        if gid:
+            g = db.get(gid)
+            if not g:
+                raise RuntimeError("Game not found")
+            return {"id": gid, "title": g["title"], "total": _my_total(db, gid), "others": _others(db, gid) if ACTIVE_PROFILE[0] == "main" else 0,
+                    "days": sorted(({"day": d, "minutes": m} for d, i, m in rows if i == gid), key=lambda x: x["day"], reverse=True)}
+        day = _date.fromisoformat(day or "").isoformat()
+        out = []
+        for d, i, m in rows:
+            g = db.get(i) if d == day else None
+            if g:
+                out.append({"id": i, "title": g["title"], "platform": g["platform"], "minutes": m, "total": _my_total(db, i)})
+    return {"day": day, "games": sorted(out, key=lambda x: -x["minutes"])}
+
+
+def correct_playtime(db: "DB", days: list[dict], totals: dict[str, int]) -> dict:
+    """Set the active profile's play time to what you typed: per day ({id, day, minutes}) and/or in total ({id: minutes}).
+    Returns what it was, in the same shape, so it can be undone."""
+    me = ACTIVE_PROFILE[0]
+    if active_profile().get("kids"):
+        raise RuntimeError("Play time can't be changed from a kids profile")
+    todo = []
+    for x in days or []:
+        d, m = _date.fromisoformat(str(x["day"])).isoformat(), int(x["minutes"])
+        if not 0 <= m <= 24 * 60:
+            raise RuntimeError("A day has 24 hours: check the time you typed")
+        if d > _date.today().isoformat():
+            raise RuntimeError("That day hasn't been yet")
+        todo.append((x["id"], d, m))
+    tot = {gid: int(m) for gid, m in (totals or {}).items()}
+    if any(not 0 <= m <= 100_000 * 60 for m in tot.values()):
+        raise RuntimeError("Check the total you typed")
+    was: dict = {"days": [], "totals": {}}
+    with db.lock:
+        if any(not db.get(gid) for gid in {*tot, *(x[0] for x in todo)}):
+            raise RuntimeError("Game not found")
+        c = db.c
+        for gid, d, m in todo:
+            whole = (c.execute("SELECT minutes FROM play_log WHERE day=? AND game_id=?", (d, gid)).fetchone() or [0])[0]
+            if me == "main":
+                rest = c.execute("SELECT COALESCE(SUM(minutes), 0) FROM play_log_profile WHERE day=? AND game_id=?", (d, gid)).fetchone()[0]
+                now = max(0, whole - rest)
+                whole = rest + m
+            else:
+                now = (c.execute("SELECT minutes FROM play_log_profile WHERE profile=? AND day=? AND game_id=?", (me, d, gid)).fetchone() or [0])[0]
+                whole = max(m, whole + m - now)
+                c.execute("DELETE FROM play_log_profile WHERE profile=? AND day=? AND game_id=?", (me, d, gid))
+                if m:
+                    c.execute("INSERT INTO play_log_profile(profile, day, game_id, minutes) VALUES(?,?,?,?)", (me, d, gid, m))
+            c.execute("DELETE FROM play_log WHERE day=? AND game_id=?", (d, gid))
+            if whole:
+                c.execute("INSERT INTO play_log(day, game_id, minutes) VALUES(?,?,?)", (d, gid, whole))
+            was["days"].append({"id": gid, "day": d, "minutes": now})
+        for gid, m in tot.items():
+            now, old = _my_total(db, gid), db.get(gid)
+            was["totals"][gid] = now
+            new = max(0, (old["playtime"] or 0) + m - now)
+            if me != "main":
+                c.execute("INSERT OR IGNORE INTO profile_data(profile, game_id) VALUES(?,?)", (me, gid))
+                c.execute("UPDATE profile_data SET playtime=? WHERE profile=? AND game_id=?", (m, me, gid))
+            c.execute("UPDATE games SET playtime=? WHERE id=?", (new, gid))
+            # Steam, Heroic and Lutris keep reporting their own number: remember the difference, so a rescan doesn't undo this
+            ex = json.loads(old.get("extra") or "{}")
+            set_extra(db, gid, pt_offset=(ex.get("pt_offset") or 0) + new - (old["playtime"] or 0))
+        c.commit()
+    return was
+
+
 # ---------- year in review ----------
 def year_review(db: "DB", year: int | None = None) -> dict:
     """The active profile's year: totals, top games, months, the busiest day and the longest session."""
@@ -178,9 +264,14 @@ def year_review(db: "DB", year: int | None = None) -> dict:
     if ACTIVE_PROFILE[0] == "main":           # sessions aren't kept per profile
         a, b = (int(datetime(y, 1, 1).timestamp()) for y in (year, year + 1))
         with db.lock:
-            ses = db.c.execute("SELECT game_id, end - start FROM sessions WHERE start>=? AND start<? ORDER BY end - start DESC", (a, b)).fetchall()
+            ses = db.c.execute("SELECT game_id, end - start, start FROM sessions WHERE start>=? AND start<? ORDER BY end - start DESC", (a, b)).fetchall()
         # a session can't be longer than what was counted for that game (older ones could include the PC being asleep)
-        hit = next(((gid, sec // 60) for gid, sec in ses if gid in games and 0 < sec // 60 <= min(games[gid], 16 * 60)), None)
+        logged = {(d, gid): m for d, gid, m in rows}
+
+        def counted(gid, at):          # that day and the next, for a session past midnight; a day you corrected counts as corrected
+            d = _date.fromtimestamp(at)
+            return sum(logged.get((x.isoformat(), gid), 0) for x in (d, d + _td(days=1)))
+        hit = next(((gid, sec // 60) for gid, sec, at in ses if gid in games and 0 < sec // 60 <= min(counted(gid, at) + 5, games[gid], 16 * 60)), None)
         longest = hit and {"title": names[hit[0]]["title"], "minutes": hit[1]}
     pub = {gid: public(names[gid]) for gid, _m in top[:5]}
     busiest = max(days.items(), key=lambda x: x[1], default=None)

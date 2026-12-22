@@ -52,7 +52,8 @@ class Updating(unittest.TestCase):
             shutil.rmtree(dest)
 
     def test_ui_files_ship(self):
-        for f in ("ui.html", "phone.html", "overlay.html", "couch.html", "gameshelf.svg"):
+        from gs_server import UI_PARTS
+        for f in (*UI_PARTS, "ui.html", "phone.html", "overlay.html", "couch.html", "gameshelf.svg"):
             self.assertTrue((REPO / f).exists(), f)
 
 
@@ -85,7 +86,7 @@ class Installer(unittest.TestCase):
             r = subprocess.run(["bash", str(src / "install.sh")], env=env, input="n\nn\n", capture_output=True, text=True, timeout=120)
             app = next(home.glob("**/gameshelf/app"), None)
             self.assertIsNotNone(app, r.stdout + r.stderr)
-            for m in MODULES + ["gameshelf.py", "ui.html"]:
+            for m in MODULES + ["gameshelf.py", "ui.html", "ui.css", "ui-core.js", "ui-app.js"]:
                 self.assertTrue((app / m).exists(), m)
         finally:
             subprocess.run(["pkill", "-f", f"{home}"], check=False)

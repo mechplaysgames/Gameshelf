@@ -1,5 +1,7 @@
 # Publishes a GitHub release automatically whenever VERSION in gameshelf.py changes on main.
-# Installed copies of Gameshelf pick the new release up on their own.
+# It goes out as a test version (a pre-release): only copies with "Get test versions first" on install it.
+# The "Give a version to everyone" workflow hands it to everyone else. Put [everyone] in the commit message to skip
+# the test step. Installed copies of Gameshelf pick releases up on their own.
 name: Release
 on:
   push:
@@ -21,8 +23,19 @@ jobs:
           python-version: "3.12"
       - name: Check every file compiles
         run: python3 -m py_compile gameshelf.py gs_*.py
-      - name: Run the tests (a failing test stops the release)
+      - name: Get a browser for the click-through checks
+        run: pip install playwright && python3 -m playwright install --with-deps chromium
+      - name: Run the tests, also in the browser (a failing test stops the release)
+        env:
+          GAMESHELF_BROWSER: "1"
         run: python3 -m unittest discover -s tests -v
+      - name: Keep pictures of what went wrong in the browser
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-failures
+          path: browser-failures/
+          if-no-files-found: ignore
       - name: Publish release if this version is new
         env:
           GH_TOKEN: ${{ github.token }}
@@ -31,10 +44,13 @@ jobs:
           if gh release view "v$VERSION" >/dev/null 2>&1; then
             echo "v$VERSION already released"; exit 0
           fi
-          notes="$(git log -1 --pretty=%B | sed '/^Co-Authored-By:/d;/^Claude-Session:/d')"
+          message="$(git log -1 --pretty=%B)"
+          kind=(--prerelease)
+          case "$message" in *"[everyone]"*) kind=(--latest);; esac
+          notes="$(printf '%s\n' "$message" | sed '/^Co-Authored-By:/d;/^Claude-Session:/d;s/ *\[everyone\]//g')"
           mkdir -p dist/deck && git archive --format=zip --prefix=gameshelf/ -o dist/gameshelf.zip HEAD
           # Steam Deck build: same app, plus an EDITION file that switches on the Deck setup and updates
           git archive --format=tar --prefix=gameshelf/ HEAD | tar -x -C dist/deck
           echo deck > dist/deck/gameshelf/EDITION
           (cd dist/deck && zip -qr ../gameshelf-steamdeck.zip gameshelf)
-          gh release create "v$VERSION" dist/gameshelf.zip dist/gameshelf-steamdeck.zip --title "Gameshelf $VERSION" --notes "$notes" --target "$GITHUB_SHA"
+          gh release create "v$VERSION" dist/gameshelf.zip dist/gameshelf-steamdeck.zip "${kind[@]}" --title "Gameshelf $VERSION" --notes "$notes" --target "$GITHUB_SHA"

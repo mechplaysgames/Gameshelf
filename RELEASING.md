@@ -49,7 +49,17 @@
 | `gs_backup.py` | backup & restore: one file with everything you've set, onto this PC or another |
 | `gs_migrate.py` | upgrade steps that run once after an update (add one here when a release changes stored data) |
 | `gs_app.py` | background jobs, upgrades between versions and the command line |
-| `ui.html` | the whole interface (one page) |
+| `ui.html` | the main page: its frame, and the list of files it loads (`ui.css` for the look, then the `ui-*.js` files in this order) |
+| `ui-core.js` | basics every other part uses: talking to the server, messages and undo, the library's data, sorting, smart collections, groups |
+| `ui-library.js` | the sidebar, the grid and list, the right-click menu, selecting several games |
+| `ui-game.js` | a game's page |
+| `ui-dialogs.js` | windows on top of the page: adding and editing a game |
+| `ui-settings.js` | the Settings window |
+| `ui-pages.js` | Home, play stats and correcting play time, year in review, storage, wishlist |
+| `ui-tools.js` | cover picker, troubleshooting, recomps, duplicates, profiles, planner, health check, sharing |
+| `ui-app.js` | status, command bar, shortcuts, keyboard and controller, start-up |
+
+The `ui-*.js` files share one scope, like one long file. A new one goes in `ui.html` and in `UI_PARTS` in `gs_server.py`.
 
 Keep every app file at the top level, not in a subfolder. Gameshelf 1.10 and older only copy top-level files when they update. A test checks this.
 
@@ -61,11 +71,16 @@ python3 -m unittest discover -s tests
 
 The tests use a throwaway home folder with fake Steam, game folders and ROMs. They never touch your real library. GitHub runs them on every push, and a failing test stops a release from being published.
 
+`tests/test_browser.py` clicks through the real pages in headless Chromium. To run it yourself: `pip install playwright && playwright install chromium` (without them it's skipped). When a check fails, a picture of the page is saved in `browser-failures/`; on GitHub it's attached to the failed run.
+
 ## Releasing
 
 1. Update `README.md`: the feature list or tips for anything new or changed, plus a line under **What's new**.
 2. Change `VERSION = "…"` at the top of `gameshelf.py`.
 3. Commit and push to `main`.
-4. GitHub Actions runs the tests, then publishes release `v<version>` with two downloads: `gameshelf.zip` and `gameshelf-steamdeck.zip`.
+4. GitHub Actions runs the tests, then publishes `v<version>` as a **test version** (a pre-release) with two downloads: `gameshelf.zip` and `gameshelf-steamdeck.zip`. Only copies with ⚙ Settings → Updates → *Get test versions first* install it.
+5. Use it for a while. When you're happy: GitHub → **Actions** → **Give a version to everyone** → **Run workflow** (leave the box empty for the newest test version). Everyone else's copy picks it up within 6 hours. (Or: Releases → the version → Edit → untick *Set as a pre-release*.)
+
+Not happy? Fix it and release the next version; the one before never reaches anyone else. To skip the test step, for an urgent fix, put `[everyone]` in the commit message.
 
 Installed copies check for updates when they start and every 6 hours. Each one downloads the zip for its own edition, installs it and restarts. The previous version is kept in `~/.local/share/gameshelf/app.previous`.
