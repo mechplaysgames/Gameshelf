@@ -12,6 +12,7 @@ import time
 import urllib.request
 from pathlib import Path
 
+import gs_archive
 from gs_util import (CACHE_DIR, camel_split, clean_rom_title, EXE_SKIP, http_get, norm, report)
 
 
@@ -144,8 +145,8 @@ def identify_rom(g: dict) -> dict | None:
                     return {**d, "serial": serial}
             return {"serial": serial}
         return None
-    if pid in CART_DB and rom.suffix.lower() not in (".zip", ".7z"):
-        crc = file_crc32(rom)
+    if pid in CART_DB and rom.suffix.lower() != ".7z":
+        crc = gs_archive.cartridge_crc(rom, pid) if rom.suffix.lower() == ".zip" else file_crc32(rom)
         if crc:
             for d in load_dat(f"no-intro/{CART_DB[pid]}.dat"):
                 if d.get("crc") == crc:

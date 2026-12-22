@@ -301,7 +301,7 @@ async function openLeftovers() {
     const ge = r.filter((x) => x.kind === "Old GE-Proton").length;
     $("#lo").innerHTML =
       (ge ? `<p class="hint" style="margin:0 0 6px"><b>${ge} old GE-Proton version${ge > 1 ? "s" : ""}</b> that no game uses — the newest two, and any version a game in Gameshelf, Steam, Heroic or Lutris is set to use, are always kept.</p>` : "") +
-      `<p class="hint" style="margin:0 0 10px">These belong to games that aren't installed any more. <b>Proton prefixes can hold save files</b>, so they're left unticked. Tick one only if you don't need its saves, or back them up first.</p>
+      `<p class="hint" style="margin:0 0 10px">Things left behind by games that aren't installed any more, and copies Gameshelf can make again. <b>Proton prefixes can hold save files</b>, so they're left unticked. Tick one only if you don't need its saves, or back them up first.</p>
     ${r.map((x, i) => `<label class="lrow" style="grid-template-columns:24px 1fr auto;cursor:pointer"><input type="checkbox" class="lo" value="${i}" ${x.warn ? "" : "checked"} onchange="loSum()"><div style="min-width:0"><b>${esc(x.title)}</b><div class="csub">${esc(x.kind)} · ${esc(x.store)}${x.warn ? ' · <span style="color:#ffb3a1">may contain saves</span>' : ""}</div></div><b>${fmtBytes(x.bytes)}</b></label>`).join("")}`;
     $("#lof").innerHTML =
       '<span class="csub" id="losum" style="margin-right:auto"></span><button class="btn" onclick="closeModal()">Cancel</button><button class="btn primary" onclick="removeLeftovers(this)">Remove selected</button>';
@@ -565,15 +565,16 @@ async function cloudPanel() {
   if (!box) return;
   try {
     const c = await api("/api/cloud");
-    const busy = c.job && ["connecting", "uploading"].includes(c.job.state);
+    const busy = c.job && ["connecting", "uploading", "downloading"].includes(c.job.state);
     const names = { drive: "Google Drive", dropbox: "Dropbox", onedrive: "OneDrive" };
     box.innerHTML = `<h5 style="margin:22px 0 8px;color:var(--mute);letter-spacing:.8px;text-transform:uppercase;font-size:12px">Cloud copy</h5>
    <p class="hint" style="margin:0 0 8px">Also keep your save backups in the cloud, so a dead drive doesn't take your saves with it. Uses rclone, which Gameshelf downloads if needed.</p>
    ${
      c.connected
        ? `<p style="margin:0 0 8px">Connected to <b>${esc(names[c.provider] || c.provider || "your cloud")}</b>${c.last ? ` · last upload ${ago(c.last).toLowerCase()}` : ""}</p>
+     ${c.pending ? `<div class="sec" style="margin:0 0 10px"><p style="margin:0 0 8px"><b>There are save backups in this cloud already.</b> Nothing is uploaded from this PC until you choose.</p><div class="row" style="flex-wrap:wrap"><button class="btn primary" ${busy ? "disabled" : ""} onclick="cloudGet()">⬇ Get my backups</button><button class="btn" ${busy ? "disabled" : ""} onclick="cloudOnlyUpload()">Don't get them, just upload</button></div></div>` : ""}
      <label class="toggle" style="padding-left:0"><input type="checkbox" ${c.auto ? "checked" : ""} onchange="api('/api/cloud/auto',{on:this.checked})"> Upload after every save backup</label>
-     <div class="row"><button class="btn" ${busy ? "disabled" : ""} onclick="api('/api/cloud/upload',{}).then(()=>{toast('Uploading…');setTimeout(cloudPanel,1500)})">Upload now</button><button class="btn ghost" onclick="cloudConnect(true)">Switch account…</button></div>`
+     <div class="row" style="flex-wrap:wrap">${c.pending ? "" : `<button class="btn" ${busy ? "disabled" : ""} onclick="cloudGet()">⬇ Get backups from the cloud</button>`}<button class="btn" ${busy || c.pending ? "disabled" : ""} onclick="api('/api/cloud/upload',{}).then(()=>{toast('Uploading…');setTimeout(cloudPanel,1500)})">Upload now</button><button class="btn ghost" onclick="cloudConnect(true)">Switch account…</button></div>`
        : `<div class="row"><select class="in" id="cl_p" style="width:auto">${Object.entries(names)
            .map(([k, v]) => `<option value="${k}">${v}</option>`)
            .join(
@@ -584,6 +585,25 @@ async function cloudPanel() {
     if (busy) setTimeout(cloudPanel, 3000);
   } catch (e) {
     box.innerHTML = "";
+  }
+}
+async function cloudGet() {
+  try {
+    await api("/api/cloud/download", {});
+    toast("Getting your save backups…");
+    setTimeout(cloudPanel, 800);
+  } catch (e) {
+    toast(e.message, 1);
+  }
+}
+async function cloudOnlyUpload() {
+  if (!confirm("Upload this PC's backups without getting the ones in the cloud?\n\nFor PC games that are in both, this PC's list of backups replaces the one in the cloud, so the older ones there can't be restored any more.")) return;
+  try {
+    await api("/api/cloud/upload", { start: true });
+    toast("Uploading…");
+    setTimeout(cloudPanel, 1500);
+  } catch (e) {
+    toast(e.message, 1);
   }
 }
 async function cloudConnect(sw) {

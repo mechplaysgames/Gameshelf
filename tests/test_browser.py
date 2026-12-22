@@ -495,6 +495,41 @@ class Browser(unittest.TestCase):
         f.click(".sheet .danger")
         self.until(lambda: stopped == ["manual:20"], "quit from the phone")
 
+    def test_uninstall_a_rom_from_its_page(self):
+        import gs_uninstall
+        roms = self.dir / "ps1"
+        f = _env.write(roms / "Crash.chd", b"x" * 2048)
+        gs_util.update_config(folders=[{"type": "roms", "platform": "ps1", "path": str(roms)}])
+        g = G("rom", f"ps1:{f}", "Crash", store="Emulated", platform="PlayStation", path=str(f),
+              launch={"type": "rom", "platform": "ps1", "file": str(f)}, extra=json.dumps({"pid": "ps1"}))
+        self.db.insert(g)
+        self.db.update(g["id"], favorite=1)
+        self.open()
+        with mock.patch.object(gs_uninstall, "_trash", return_value=False):       # a drive without a Trash asks once more
+            self.js(f"void openGame({json.dumps(g['id'])})")
+            self.pg.wait_for_selector("#morebtn")
+            self.pg.click("#morebtn")
+            self.pg.click("text=Uninstall…")
+            self.until(lambda: not f.exists(), "the file is gone")
+        self.assertIn(str(f), self.asked[0])
+        self.assertIn("can't be undone", self.asked[-1])
+        self.until(lambda: self.js(f"!S.games.find((g) => g.id === {json.dumps(g['id'])})?.installed"), "the list knows")
+        self.js(f"void openGame({json.dumps(g['id'])})")
+        self.pg.wait_for_selector("text=Not on this PC")
+
+    def test_get_backups_from_the_cloud(self):
+        job, got = {"state": "idle"}, []
+        info = lambda: {"connected": True, "provider": "drive", "auto": True, "last": None, "pending": not got, "job": job}   # noqa: E731
+        with mock.patch.object(gs_server, "cloud_info", info), mock.patch.object(gs_server, "cloud_download", lambda db: got.append(1) or {"ok": True}):
+            self.open()
+            self.settings()
+            self.pg.click("#sheet .tab:text-is('Saves')")
+            self.pg.wait_for_selector("text=save backups in this cloud already")
+            self.assertTrue(self.js("[...document.querySelectorAll('button')].find((b) => b.textContent === 'Upload now').disabled"))
+            self.js("[...document.querySelectorAll('button')].find((b) => b.textContent.includes('Get my backups')).click()")
+            self.until(lambda: got, "the download starts")
+            self.until(lambda: "Get backups from the cloud" in self.js("document.body.textContent"), "the choice is gone")
+
     def test_nothing_is_nameless(self):
         """Buttons with only an icon have a name for screen readers, and everything clickable can be reached with Tab."""
         self.seed()

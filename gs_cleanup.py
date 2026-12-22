@@ -186,9 +186,22 @@ def find_leftovers(db: "DB") -> list[dict]:
     out += old_ge_protons(db)
     from gs_installs import old_backups  # noqa: PLC0415
     out += old_backups(db)
+    out += old_unpacked(db)
     for x in out:
         x["bytes"] = path_bytes(Path(x["path"]))
     return sorted([x for x in out if x["bytes"] > 0], key=lambda x: -x["bytes"])
+
+
+def old_unpacked(db: "DB", days: int = 30) -> list[dict]:
+    """Unpacked copies of zipped games you haven't played for a while (or whose archive is gone)."""
+    import gs_archive  # noqa: PLC0415
+    recent = set()
+    for g in db.all("source IN ('rom', 'manual')"):
+        if (g.get("last_played") or 0) > time.time() - days * 86400:
+            L = json.loads(g.get("launch") or "{}")
+            recent |= {L.get("file"), *(L.get("discs") or [])}
+    return [{"kind": "Unpacked copy of a zipped game", "title": c["title"], "path": c["path"], "warn": False, "store": "made again when you play it"}
+            for c in gs_archive.copies() if c["from"] not in recent]
 
 
 GE_NAME = re.compile(r"^GE-Proton(\d+)-(\d+)(?:-[A-Za-z0-9_]+)?$")

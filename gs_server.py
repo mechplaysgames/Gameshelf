@@ -56,12 +56,13 @@ from gs_emulators import (
     set_ps2_game_widescreen,
     setup_all_emulators,
 )
-from gs_saves import (BACKUP_DIR, cloud_connect, cloud_info, cloud_upload, list_backups, ludusavi_cmd, restore_backup_from, save_backup)
+from gs_saves import (BACKUP_DIR, cloud_after_backup, cloud_connect, cloud_download, cloud_info, cloud_start_uploading, cloud_upload, list_backups, ludusavi_cmd, restore_backup_from, save_backup)
 from gs_launch import (previous_version, vtuple)
 from gs_emu import (game_settings, save_game_settings)
 import gs_discs
 import gs_obs
 import gs_thumbs
+import gs_uninstall
 import gs_vault
 from gs_obs import (obs_state, safe_name)
 from gs_installs import (check_project_update, find_recomps, heroic_install, install_project_update, install_recomp)
@@ -361,6 +362,8 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
                 return self.send(200, rows)
             if u.path == "/api/game/vault":     # PS1/PS2/PS3 save backups for the game page
                 g = db.get(q.get("id", ""))
+                if g:
+                    gs_vault.adopt(db, only=g)        # backups of it that came from another PC through the cloud
                 return self.send(200, gs_vault.info(g) if g else {"platform": None, "snapshots": []})
             if u.path == "/api/achievements":
                 g = db.get(q.get("id", ""))
@@ -717,6 +720,17 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
                 elif g:
                     db.update(b["id"], hidden=1)
                 return {"ok": True}
+            if path == "/api/game/uninstall":
+                g = db.get(b.get("id", ""))
+                if not g:
+                    raise RuntimeError("Game not found")
+                if active_profile().get("kids"):
+                    raise RuntimeError("Leave the kids profile first")
+                if b.get("ask"):
+                    return gs_uninstall.plan(db, g)
+                if g["id"] in running_games(launcher):
+                    raise RuntimeError("Close the game first")
+                return gs_uninstall.uninstall(db, lib, g, b.get("paths"), bool(b.get("permanent")))
             if path == "/api/pick":
                 return {"path": pick_path(b.get("kind", "file"), b.get("start", ""))}
             if path == "/api/playtime":
@@ -823,6 +837,8 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
                 act = b.get("action")
                 if act == "backup":
                     r = gs_vault.backup(g, "manual")
+                    if r.get("made"):
+                        cloud_after_backup()
                     return {"message": "Saves backed up" if r.get("made") else
                             ("Already backed up - nothing changed since the last backup" if r.get("why", "").startswith("unchanged")
                              else f"Nothing to back up ({r.get('why')})"), **gs_vault.info(g)}
@@ -834,8 +850,8 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
                         raise RuntimeError("Close the game that's running first - saves can't be put back while a game is open")
                     r = gs_vault.restore(g, str(b.get("snap", "")), bool(b.get("everything")))
                     n = len(r["restored"]) + len(r["removed"])
-                    return {"message": f"Saves put back ({n} item{'s' if n != 1 else ''}). Your saves from just before are kept as a backup too.",
-                            **gs_vault.info(g)}
+                    return {"message": f"Saves put back ({n} item{'s' if n != 1 else ''}). Your saves from just before are kept as a backup too."
+                            + (" " + r["hint"] if r.get("hint") else ""), **gs_vault.info(g)}
                 raise RuntimeError("Unknown save vault action")
             if path == "/api/game/backup":
                 if b.get("backup"):
@@ -929,7 +945,11 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
             if path == "/api/cloud/connect":
                 return cloud_connect(b.get("provider") or "")
             if path == "/api/cloud/upload":
-                return cloud_upload()
+                return cloud_start_uploading() if b.get("start") else cloud_upload()
+            if path == "/api/cloud/download":
+                if running_games(launcher):
+                    raise RuntimeError("Close the game that's running first")
+                return cloud_download(db)
             if path == "/api/cloud/auto":
                 update_config(cloud={**(load_config().get("cloud") or {}), "auto": bool(b.get("on"))})
                 return cloud_info()

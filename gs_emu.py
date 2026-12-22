@@ -13,6 +13,7 @@ import shutil
 import struct
 from pathlib import Path
 
+from gs_archive import actual
 from gs_util import DATA_DIR, HOME, PLATFORMS, default_emulators, flatpaks, load_config
 
 EMUS = {"ps1": "duckstation", "ps2": "pcsx2", "ps3": "rpcs3"}
@@ -355,6 +356,15 @@ def _sfo(b: bytes) -> dict:
     return out
 
 
+def ps3_info(folder: Path) -> dict:
+    """{serial, ver, title} of a PS3 game kept as a folder."""
+    for sfo in (folder / "PS3_GAME/PARAM.SFO", folder / "PARAM.SFO"):
+        if sfo.exists():
+            s = _sfo(sfo.read_bytes())
+            return {"serial": s.get("TITLE_ID"), "ver": s.get("APP_VER") or s.get("VERSION"), "title": s.get("TITLE")}
+    return {}
+
+
 def _first_image(path: str) -> str:
     """.cue -> its first .bin, .m3u -> its first disc."""
     p = Path(path)
@@ -379,9 +389,9 @@ def read_disc_id(platform: str, path: str) -> dict | None:
         p = Path(path)
         for sfo in ([p / "PS3_GAME/PARAM.SFO", p / "PARAM.SFO"] if p.is_dir() else []):
             if sfo.exists():
-                s = _sfo(sfo.read_bytes())
-                return {"serial": s.get("TITLE_ID"), "ver": s.get("APP_VER") or s.get("VERSION")}
-    img = _first_image(path)
+                i = ps3_info(p)
+                return {"serial": i.get("serial"), "ver": i.get("ver")}
+    img = _first_image(actual(path))
     if Path(img).suffix.lower() not in (".iso", ".bin", ".img"):
         return None
     try:
@@ -445,7 +455,7 @@ def learn_disc_id(g: dict, started: float = 0) -> dict | None:
             t = log.read_text(errors="replace")
         except OSError:
             return None
-        return ps2_id_from_log(t, L.get("file") or "")
+        return ps2_id_from_log(t, actual(L.get("file") or ""))
     return None
 
 

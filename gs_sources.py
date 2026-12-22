@@ -42,6 +42,8 @@ from gs_steam import (
     sync_steam,
 )
 
+import gs_archive
+
 if TYPE_CHECKING:
     from gs_db import DB
 
@@ -371,8 +373,53 @@ def rom_files(root: Path, max_depth: int = 3):
                 continue
 
 
+def ps3_folders(root: Path, max_depth: int = 3) -> list[Path]:
+    """PS3 games kept as folders: a disc copy (PS3_GAME/USRDIR/EBOOT.BIN) or an installed game (USRDIR/EBOOT.BIN)."""
+    out, seen, stack = [], set(), [(root, 0)]
+    while stack:
+        d, depth = stack.pop()
+        real = os.path.realpath(d)
+        if real in seen:
+            continue
+        seen.add(real)
+        if depth and ((d / "PS3_GAME/USRDIR/EBOOT.BIN").is_file() or ((d / "USRDIR/EBOOT.BIN").is_file() and (d / "PARAM.SFO").is_file())):
+            out.append(d)
+            continue
+        if depth < max_depth:
+            try:
+                stack += [(Path(e.path), depth + 1) for e in os.scandir(d) if not e.name.startswith(".") and e.is_dir()]
+            except OSError:
+                pass
+    return sorted(out)
+
+
+def ps3_folder_game(d: Path, root: Path, pname: str) -> dict:
+    from gs_emu import ps3_info  # noqa: PLC0415 (it builds on other files)
+    try:
+        info = ps3_info(d)
+    except Exception as e:  # noqa: BLE001 - a damaged PARAM.SFO: the folder's name will do
+        log("PS3 folder:", d.name, repr(e))
+        info = {}
+    title = clean_rom_title(re.sub(r"[\[(]?\b[A-Z]{4}-?\d{5}\b[\])]?", " ", re.sub(r"\.ps3(dir)?$", "", d.name, flags=re.I)).strip(" -_"))
+    if len(norm(title)) < 2:                 # the folder is only named after its disc ID (BLUS30443)
+        title = " ".join(re.sub(r"[\u2122\u00ae\u00a9]", "", info.get("title") or "").split()) or d.name
+    extra = {"rom_name": title, "pid": "ps3", "discs": None}
+    if info.get("serial"):
+        extra["disc"] = {"serial": info["serial"], "ver": info.get("ver")}
+    return G("rom", f"ps3:{d}", title, store="Emulated", platform=pname,
+             launch={"type": "rom", "platform": "ps3", "file": str(d)}, path=str(d), extra=json.dumps(extra))
+
+
+def cue_tracks(cue: Path) -> list[Path]:
+    try:
+        return [cue.parent / m for m in re.findall(r'^\s*FILE\s+"([^"]+)"', cue.read_text(errors="replace"), re.I | re.M)]
+    except OSError:
+        return []
+
+
 def import_roms(folder_cfgs) -> list[dict]:
     games = []
+    listings = gs_archive.Listings()
     for fc in folder_cfgs:
         if fc.get("type") != "roms":
             continue
@@ -382,16 +429,24 @@ def import_roms(folder_cfgs) -> list[dict]:
             continue
         pname, _, exts, _ = PLATFORMS[pid]
         groups: dict[str, list[Path]] = {}
+        ps3 = ps3_folders(root) if pid == "ps3" else []
+        for d in ps3:
+            games.append(ps3_folder_game(d, root, pname))
         disc_re = re.compile(r"\s*[\(\[]\s*(?:dis[ck]|cd)\s*\d+(?:\s*of\s*\d+)?\s*[\)\]]", re.I)
         for p in rom_files(root):
             rel = p.relative_to(root)
             if len(rel.parts) > 3 or any(part.startswith(".") for part in rel.parts) or not p.is_file():
                 continue
-            if p.suffix.lower() not in exts or BIOS_RE.match(p.name):
+            if BIOS_RE.match(p.name) or any(d in p.parents for d in ps3):     # (packages inside a PS3 game's folder)
+                continue
+            if p.suffix.lower() not in exts and not (gs_archive.is_archive(p) and gs_archive.is_game(p, pid, listings)):
                 continue
             key = rel.parts[0] if len(rel.parts) > 1 else disc_re.sub("", p.stem) + "\0disc"  # 'Game (Disc 1).cue' + 'Game (Disc 2).cue' -> one game
             groups.setdefault(key, []).append(p)
+        # tracks a .cue plays ("Game (Track 2).bin") belong to that disc: they're not games of their own
+        tracks = {t for fs in groups.values() for f in fs if f.suffix.lower() == ".cue" for t in cue_tracks(f)}
         for key, files in sorted(groups.items()):
+            files = [f for f in files if f not in tracks]
             cues = {f.with_suffix("").name.lower() for f in files if f.suffix.lower() in (".cue", ".m3u", ".gdi")}
             files = [f for f in files if not (f.suffix.lower() == ".bin" and (cues or len(files) > 1))]
             if not files:
@@ -415,6 +470,7 @@ def import_roms(folder_cfgs) -> list[dict]:
                            launch=launch, path=str(best),
                            extra=json.dumps({"rom_name": disc_re.sub("", best.stem) if discs else best.stem, "pid": pid,
                                              "discs": len(discs) or None})))
+    listings.save()
     return games
 
 

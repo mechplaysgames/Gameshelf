@@ -1,9 +1,10 @@
-"""Gameshelf: Save vault - versioned backups of PS1/PS2/PS3 saves, taken before every launch.
+"""Gameshelf: Save vault - versioned backups of emulated games' saves, taken before every launch.
 
 PC games' saves are backed up by Ludusavi (gs_saves.py). Emulator saves live in the emulator's own folders instead:
 - DuckStation: memory card files (one per game title or disc ID) in the memory card folder from settings.ini
 - PCSX2: the memory cards switched on in PCSX2.ini; a folder card keeps one sub-folder per save, named after the disc ID
 - RPCS3: dev_hdd0/home/<user>/savedata/<disc ID>... folders
+- Dolphin, PPSSPP, Ryujinx, RetroArch, mGBA and melonDS: see gs_saveplaces.py
 
 Each backup is one zip holding a manifest and the save files as they were. A backup that would be identical to the
 newest one isn't kept twice. Restoring only puts back this game's own saves (found by name, or learned from which
@@ -22,11 +23,13 @@ import time
 import zipfile
 from pathlib import Path
 
-from gs_util import HOME, log, norm
+import gs_saveplaces
+from gs_util import HOME, load_config, log, norm, PLATFORMS as CONSOLES
 
 VAULT_DIR = HOME / "Games" / "Save Backups" / "Gameshelf"
 KEEP = 10                       # backups kept per game (the newest)
-PLATFORMS = ("ps1", "ps2", "ps3")
+PLATFORMS = ("ps1", "ps2", "ps3")   # looked after here; the others are in gs_saveplaces
+WHOLE_MAX = 200 << 20           # a game whose own saves aren't known yet: everything is backed up, up to this much
 KINDS = {"launch": "Before playing", "manual": "Backed up by you", "restore": "Before a restore"}
 MAX_ITEMS_LEARNED = 40
 
@@ -49,9 +52,19 @@ def _extra(g: dict) -> dict:
 
 
 def platform_of(g: dict) -> str | None:
+    """The console, if this is an emulated game."""
     L = _launch(g)
     p = L.get("platform") or g.get("platform")
-    return p if L.get("type") == "rom" and p in PLATFORMS else None
+    return p if L.get("type") == "rom" and p in CONSOLES else None
+
+
+def system_of(g: dict, cfg: dict | None = None) -> str | None:
+    """How this game's emulator keeps its saves: ps1, ps2, ps3, or a system from gs_saveplaces. None: not known."""
+    p = platform_of(g)
+    if not p:
+        return None
+    other = gs_saveplaces.system_of(p, cfg if cfg is not None else load_config())      # (PS1 games can run in RetroArch too)
+    return other or (p if p in PLATFORMS else None)
 
 
 def _resolve(base: Path, value: str, default: str) -> Path:
@@ -131,7 +144,7 @@ def owns(platform: str, item: str, g: dict, serial: str = "") -> bool:
         return bool(serial) and len(item) > 2 and item[2:].upper().startswith(serial)
     if platform == "ps3":                                          # BLUS30443DEMONSS005
         return bool(serial) and item.upper().replace("-", "").startswith(serial.replace("-", ""))
-    return False
+    return gs_saveplaces.owns(platform, item, _launch(g), serial)
 
 
 def _items(platform: str, rts: dict[str, Path], cfg: dict | None = None) -> list[tuple[str, Path]]:
@@ -160,9 +173,11 @@ def _items(platform: str, rts: dict[str, Path], cfg: dict | None = None) -> list
 
 def scope(g: dict, cfg: dict | None = None) -> dict:
     """What gets backed up for this game, and which of it is the game's own (what a restore puts back)."""
-    plat = platform_of(g)
+    plat = system_of(g, cfg)
     if not plat:
-        return {"platform": None, "roots": {}, "backup": [], "own": []}
+        return {"platform": None, "roots": {}, "backup": [], "own": [], "paths": {}}
+    if plat not in PLATFORMS:
+        return _scope_elsewhere(g, plat, cfg)
     rts = roots(plat, cfg)
     serial = _serial(g)
     learned = set(_extra(g).get("vault_items") or [])
@@ -174,6 +189,23 @@ def scope(g: dict, cfg: dict | None = None) -> dict:
         backup = [k for k, _ in allitems]    # memory cards are small: keep the whole picture
     return {"platform": plat, "roots": {k: str(v) for k, v in rts.items()}, "backup": backup, "own": own,
             "serial": serial, "paths": dict(allitems)}
+
+
+def _scope_elsewhere(g: dict, system: str, cfg: dict | None) -> dict:
+    """scope() for the emulators in gs_saveplaces."""
+    L = _launch(g)
+    rts, allitems = gs_saveplaces.places(system, platform_of(g), L, cfg)
+    gid = gs_saveplaces.game_id(system, g, L)
+    learned = set(_extra(g).get("vault_items") or [])
+    own = [k for k, p in allitems if k in learned or owns(system, k.rsplit("/", 1)[-1], g, gid)
+           or (system == "switch" and gid and gs_saveplaces.switch_game(p) == gid)]
+    backup = own + [k for k, _ in allitems if k not in own and shared(system, k)]
+    if not backup and not gid and system not in ("retroarch", "beside"):
+        # which saves are this game's isn't known until it has been played once: until then, keep them all
+        size = sum(f.stat().st_size for _, p in allitems for f in _files_of(p))
+        backup = [k for k, _ in allitems] if size <= WHOLE_MAX else []
+    return {"platform": system, "roots": {k: str(v) for k, v in rts.items()}, "backup": backup, "own": own, "serial": gid,
+            "paths": dict(allitems)}
 
 
 # =========================================================================== #
@@ -256,7 +288,7 @@ def backup(g: dict, kind: str = "launch", cfg: dict | None = None, keep: int | N
     """Back up this game's saves. Returns {"made": bool, "id"?, "why"?}. `sc`: scope() if it's already known."""
     sc = sc or scope(g, cfg)
     if not sc["platform"]:
-        return {"made": False, "why": "not an emulator game"}
+        return {"made": False, "why": "Gameshelf doesn't know where this emulator keeps its saves" if platform_of(g) else "not an emulator game"}
     if not sc["roots"]:
         return {"made": False, "why": f"no emulator is set up for {sc['platform'].upper()} games"}
     entries = [(k, sc["paths"][k]) for k in sc["backup"] if k in sc["paths"]]
@@ -324,6 +356,10 @@ def plan(g: dict, snap_id: str, everything: bool = False, cfg: dict | None = Non
         serial = sc.get("serial") or ""
         want |= {k for k in in_snap if owns(sc["platform"], k.rsplit("/", 1)[-1], g, serial)}
     serial = sc.get("serial") or ""
+    if sc["platform"] == "ps2":         # a folder card this PC doesn't have yet needs its own bookkeeping files too
+        for card in {k.rsplit("/", 1)[0] for k in want if k.count("/") == 2}:
+            if not any(k.startswith(card + "/") for k in sc["paths"]):
+                want |= {k for k in in_snap if k.startswith(card + "/_pcsx2")}
     put_back = sorted(k for k in want if k in in_snap)
     # a save of this game's that didn't exist yet then is taken away - only ones named after the game, never a shared card
     remove = sorted(k for k in want if k not in in_snap and k in sc["paths"]
@@ -339,12 +375,48 @@ def shared(platform: str, key: str) -> bool:
         return key.count("/") == 1          # a card file, not one save inside a folder card
     if platform == "ps1":
         return name.lower().startswith("shared_card")
-    return False
+    return gs_saveplaces.shared(platform, key)
+
+
+def _attribute(extra: bytes) -> bytes:
+    """What makes a Switch save the same save on another PC: the game, the kind of save and its number."""
+    return extra[:8] + extra[0x20:0x21] + extra[0x22:0x24] if len(extra) >= 0x24 else b""
+
+
+def _switch_target(zf: zipfile.ZipFile, key: str, sc: dict) -> tuple[Path, Path | None]:
+    """Ryujinx numbers its save folders as they're made, so another PC's number can be a different game's here.
+    (the folder to put this save in, the folder whose own ExtraData stays)"""
+    want = b""
+    for n in ("ExtraData0", "ExtraData1"):
+        try:
+            want = want or _attribute(zf.read(f"saves/{key}/{n}"))
+        except KeyError:
+            pass
+
+    def here(p: Path) -> bytes:
+        for n in ("ExtraData0", "ExtraData1"):
+            try:
+                a = _attribute((p / n).read_bytes())
+            except OSError:
+                continue
+            if a:
+                return a
+        return b""
+    same = sc["paths"].get(key)
+    if same and (not want or here(same) in (want, b"")):
+        return same, None
+    if want:
+        for p in sc["paths"].values():
+            if here(p) == want:
+                return p, p
+    raise RuntimeError("Ryujinx hasn't made a save folder for this game here yet. Start the game, save once, close it, then put the backup back.")
 
 
 def _target(key: str, roots_now: dict[str, str], roots_then: dict[str, str]) -> Path | None:
     rk, _, rest = key.partition("/")
-    base = roots_now.get(rk) or roots_then.get(rk)
+    base = roots_now.get(rk)
+    if not base and Path(roots_then.get(rk) or "/nonexistent").is_dir():       # (another PC's folder doesn't count)
+        base = roots_then[rk]
     if not base or not rest or not _safe(rest):
         return None
     return Path(base) / rest
@@ -357,6 +429,13 @@ def restore(g: dict, snap_id: str, everything: bool = False, cfg: dict | None = 
         raise RuntimeError("There's nothing of this game's in that backup")
     sc = scope(g, cfg)
     m = pl["snapshot"]
+    targets: dict[str, tuple[Path | None, Path | None]] = {}
+    with zipfile.ZipFile(game_dir(g) / snap_id) as zf:
+        for key in pl["put_back"]:
+            targets[key] = _switch_target(zf, key, sc) if sc["platform"] == "switch" and "switch" in sc["roots"] \
+                else (_target(key, sc["roots"], m.get("roots") or {}), None)
+    if pl["put_back"] and not any(t for t, _ in targets.values()):
+        raise RuntimeError("The folder these saves belong in isn't there. Start the game once so its emulator makes it, then try again.")
     first = backup(g, "restore", cfg, keep=None)        # so this restore can be undone (old ones are tidied after)
     if not first.get("made") and first.get("why") not in ("no saves yet",):
         raise RuntimeError(f"Couldn't back up the current saves first ({first.get('why')}) - nothing was changed")
@@ -367,7 +446,7 @@ def restore(g: dict, snap_id: str, everything: bool = False, cfg: dict | None = 
             if not _safe(n):
                 raise RuntimeError("That backup has an unsafe file name in it - nothing was changed")
         for key in pl["put_back"]:
-            dest = _target(key, sc["roots"], m.get("roots") or {})
+            dest, keep_extra = targets[key]
             if not dest:
                 continue
             prefix = f"saves/{key}"
@@ -392,6 +471,9 @@ def restore(g: dict, snap_id: str, everything: bool = False, cfg: dict | None = 
                 else:
                     with zf.open(prefix) as src, open(new, "wb") as out:
                         shutil.copyfileobj(src, out)
+                if keep_extra:                   # another PC's save: this PC's own bookkeeping stays
+                    for f in keep_extra.glob("ExtraData*"):
+                        shutil.copy2(f, new / f.name)
                 old = None
                 if dest.exists():
                     old = dest.parent / f".gameshelf-old-{secrets.token_hex(4)}-{dest.name}"
@@ -414,7 +496,60 @@ def restore(g: dict, snap_id: str, everything: bool = False, cfg: dict | None = 
             done.append(key)
     prune(g)
     log(f"save vault: restored {g.get('title')} from {snap_id} ({len(done)} item(s))")
-    return {"restored": pl["put_back"], "removed": pl["remove"], "undo": first.get("id")}
+    off = []
+    if sc["platform"] == "ps2":
+        off = sorted({k.split("/")[1] for k in pl["put_back"]} - _ps2_cards(cfg))
+    return {"restored": [k for k in pl["put_back"] if k in done], "removed": pl["remove"], "undo": first.get("id"),
+            "hint": f"Switch on the memory card “{off[0]}” in PCSX2 (Settings → Memory Cards) to use them." if off else ""}
+
+
+# =========================================================================== #
+# Backups from another PC (they came from the cloud)
+# =========================================================================== #
+def adopt(db, only: dict | None = None) -> int:
+    """Backups are kept per game file, and the same game sits in another place on another PC. Give the backups that
+    belong to no game here to the game they're of (the same file name, or the only one with that title)."""
+    if not VAULT_DIR.is_dir():
+        return 0
+    games = [g for g in db.all("source IN ('rom', 'manual')") if platform_of(g)]
+    mine = {game_dir(g) for g in games}
+    count = 0
+    for d in VAULT_DIR.glob("*/*"):
+        if not d.is_dir() or d in mine:
+            continue
+        here = [g for g in games if platform_of(g) == d.parent.name]
+        if only and norm(re.sub(r" \[[0-9a-f]{6}\]$", "", d.name)) not in _names(only):
+            continue
+        zips = sorted(d.glob("*.zip"), reverse=True)
+        m = None
+        for z in zips:
+            try:
+                with zipfile.ZipFile(z) as zf:
+                    m = json.loads(zf.read("manifest.json"))
+                break
+            except (OSError, KeyError, ValueError, zipfile.BadZipFile):
+                continue
+        if not m:
+            continue
+        name = Path(str(m.get("game") or "")).name
+        hits = [g for g in here if name and Path(_launch(g).get("file") or "").name == name] \
+            or [g for g in here if norm(g.get("title") or "") == norm(m.get("title") or "")]
+        if len(hits) != 1:
+            continue
+        to = game_dir(hits[0])
+        to.mkdir(parents=True, exist_ok=True)
+        new = 0
+        for z in zips:
+            if not (to / z.name).exists():
+                try:
+                    os.link(z, to / z.name)            # no extra space
+                except OSError:
+                    shutil.copy2(z, to / z.name)
+                new += 1
+        count += bool(new)
+        if new:
+            log(f"save vault: {new} backup(s) of {hits[0].get('title')} from another PC")
+    return count
 
 
 def learn(g: dict, before: dict, after: dict) -> list[str] | None:
@@ -429,7 +564,13 @@ def learn(g: dict, before: dict, after: dict) -> list[str] | None:
 
 def describe(key: str) -> str:
     """A save item for people: 'Spyro the Dragon (USA)_1.mcd', 'PS2 Saves Folder.ps2 › BASLUS-20624Save3'."""
-    return " › ".join(key.split("/")[1:])
+    parts = key.split("/")
+    if parts[0] == "wii":                   # the folder is the game's code, written in hex
+        try:
+            return "Wii save " + bytes.fromhex(parts[1]).decode("ascii")
+        except (ValueError, IndexError):
+            pass
+    return " › ".join(parts[1:])
 
 
 def info(g: dict, cfg: dict | None = None) -> dict:

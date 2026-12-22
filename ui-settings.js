@@ -85,7 +85,7 @@ async function openSettings() {
    <p class="hint">Close Steam before syncing (Steam menu → Exit); it reads the list when it starts again.</p><button class="btn primary" onclick="syncSteam(this)">Sync to Steam now</button>
     <h5 style="margin:22px 0 8px;color:var(--mute);letter-spacing:.8px;text-transform:uppercase;font-size:12px">Couch mode</h5>
     <label class="toggle" style="padding-left:0"><input type="checkbox" id="s_couchpad" ${s.couch_on_controller !== false ? "checked" : ""}> Open couch mode when I turn on a controller <span style="color:var(--mute)">(not while a game is running)</span></label></div>
- <div class="etab" style="display:none"><p class="hint" style="margin:0 0 12px">Save backups use <b>Ludusavi</b>, which knows where thousands of games keep their saves (including inside Proton prefixes). Backups go to <code>~/Games/Save Backups</code>.</p>
+ <div class="etab" style="display:none"><p class="hint" style="margin:0 0 12px">Save backups use <b>Ludusavi</b>, which knows where thousands of games keep their saves (including inside Proton prefixes). Backups go to <code>~/Games/Save Backups</code>. Emulated games are backed up by Gameshelf itself (DuckStation, PCSX2, RPCS3, Dolphin, PPSSPP, Ryujinx, RetroArch, mGBA and melonDS).</p>
    <p>Ludusavi: ${S.tools && S.tools.ludusavi ? '<b style="color:var(--ok)">installed</b>' : '<b>not installed</b> <button class="btn sm primary" onclick="installLudusavi(this)">Install (Flatpak, ~10 MB)</button>'}</p>
    <label class="toggle" style="padding-left:0"><input type="checkbox" id="s_bk" ${s.backup_before_launch !== false ? "checked" : ""}> Back up a game's saves every time I launch it</label>
    <button class="btn" onclick="api('/api/backups/open',{})">Open backups folder</button>

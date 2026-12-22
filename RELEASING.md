@@ -8,6 +8,7 @@
 |---|---|
 | `gs_util.py` | paths, config, small helpers, platform list and Steam Deck detection |
 | `gs_db.py` | the SQLite library database |
+| `gs_archive.py` | zipped ROMs (.zip/.7z): what's inside, and unpacking one for an emulator that can't open archives |
 | `gs_identify.py` | working out what a ROM or game folder really is |
 | `gs_steam.py` | Steam: its shortcut file (non-Steam games in Game Mode), library folders, whether it's running |
 | `gs_sources.py` | importers (Steam, Heroic, Lutris, your folders, ROMs) and library sync |
@@ -30,10 +31,11 @@
 | `gs_patch.py` | ROM patcher: IPS, BPS, UPS, PPF, xdelta |
 | `gs_discs.py` | disc check: PS1/PS2 images against Redump's list, PS3 copies for missing parts |
 | `gs_discord.py` | Discord status over Discord's local socket |
-| `gs_saves.py` | save backups (Ludusavi) and cloud copies (rclone) |
+| `gs_saves.py` | save backups (Ludusavi) and the cloud copy: uploading, and getting it back on another PC (rclone) |
 | `gs_ge.py` | fetching each new GE-Proton release in the background, and spotting a launch that's waiting for one |
 | `gs_thumbs.py` | small copies of covers for the library, couch mode and the phone page (made once in the background, or by the app window) |
-| `gs_vault.py` | the save vault: versioned PS1/PS2/PS3 save backups before each launch, putting back one game's saves |
+| `gs_saveplaces.py` | where Dolphin, PPSSPP, Ryujinx, RetroArch, mGBA and melonDS keep a game's saves |
+| `gs_vault.py` | the save vault: versioned save backups of emulated games before each launch, putting back one game's saves |
 | `gs_launch.py` | launching games, launch history and the self-updater (self-test before switching, going back to the previous version) |
 | `gs_installs.py` | installing and updating games: recomps, GitHub projects, Heroic installs |
 | `gs_system.py` | autostart, debug info, screenshots, file picker |
@@ -42,6 +44,7 @@
 | `gs_profiles.py` | profiles (kids mode) and per-profile favorites, ratings and playtime |
 | `gs_playtime.py` | playtime: live tracking, stats, weekly recap, backlog planner, "I've got N hours" |
 | `gs_cleanup.py` | library housekeeping: duplicates, non-games, drop-in folder, leftovers (incl. old GE-Proton versions), storage, health check |
+| `gs_uninstall.py` | uninstalling from a game's page: your own files to the Trash, store games through their store |
 | `gs_sharing.py` | other devices: phone access and the shareable collection page |
 | `gs_deck.py` | Steam Deck edition: EmuDeck/SteamOS paths and the Game Mode app tile |
 | `gs_server.py` | the local web server (UI + JSON API) |

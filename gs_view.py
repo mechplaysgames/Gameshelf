@@ -112,6 +112,22 @@ def img_tag(path: str, fallback) -> str:
     return f"{st.st_mtime_ns // 1000000:x}{st.st_size:x}"
 
 
+_SYSTEMS: dict = {"t": 0.0, "by": {}}
+
+
+def system_for(platform: str | None) -> str | None:
+    """How a console's saves are kept (None: Gameshelf doesn't know that emulator). Asked for every game in the list,
+    so the answer is remembered for a few seconds."""
+    if not platform:
+        return None
+    if time.time() - _SYSTEMS["t"] > 5:
+        _SYSTEMS.update(t=time.time(), by={})
+    if platform not in _SYSTEMS["by"]:
+        import gs_saveplaces  # noqa: PLC0415
+        _SYSTEMS["by"][platform] = gs_saveplaces.system_of(platform) or (platform if platform in ("ps1", "ps2", "ps3") else None)
+    return _SYSTEMS["by"][platform]
+
+
 def public(g: dict, full=False) -> dict:
     v = int(time.time()) // 3600
     out = {k: g.get(k) for k in ("id", "source", "store", "title", "platform", "installed", "favorite", "hidden",
@@ -153,8 +169,10 @@ def public(g: dict, full=False) -> dict:
         _L = json.loads(g.get("launch") or "{}")
     except ValueError:
         _L = {}
-    # PS1/PS2/PS3 games: their saves are kept in Gameshelf's save vault (gs_vault), not by Ludusavi
-    out["save_vault"] = _L.get("platform") if _L.get("type") == "rom" and _L.get("platform") in ("ps1", "ps2", "ps3") else None
+    # emulated games: their saves are kept in Gameshelf's save vault (gs_vault), not by Ludusavi
+    _plat = _L.get("platform") if _L.get("type") == "rom" else None
+    out["save_vault"] = system_for(_plat)
+    out["emu_settings"] = _plat if _plat in ("ps1", "ps2", "ps3") else None       # consoles with their own settings here
     ex0 = json.loads(g.get("extra") or "{}")
     out["update_available"] = bool(ex0.get("gh_latest") and ex0.get("gh_latest") != ex0.get("gh_tag"))
     for kind in ("cover", "hero", "logo"):

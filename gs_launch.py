@@ -38,7 +38,8 @@ from gs_util import (
 )
 from gs_sources import (_kind)
 from gs_tuning import (apply_fixes, apply_perf, effective_perf, FIXES, installed_protons, shader_cache_env, umu_gameid)
-from gs_saves import (ludusavi_cmd, save_backup)
+from gs_saves import (cloud_after_backup, ludusavi_cmd, save_backup)
+import gs_archive
 
 if TYPE_CHECKING:
     from gs_db import DB
@@ -109,6 +110,7 @@ def history_log(gid: str, start) -> str | None:
 class Launcher:
     FAIL_SECONDS = 25      # a Windows game that dies faster than this (with an error) "didn't start"
     SAVE_EVERY = 60        # seconds between saving a running game's play time
+    preparing: set[str] = set()     # games being got ready right now (a second Play mustn't start them twice)
     GOOD_SECONDS = 90      # ...and one that runs this long "works" with that Proton
 
     def __init__(self, db: DB):
@@ -168,16 +170,18 @@ class Launcher:
             tmpl = cfg["emulators"].get(L["platform"], "")
             if not tmpl:
                 raise RuntimeError(f"No emulator set for {PLATFORMS[L['platform']][0]}. Add one in Settings → Emulators.")
-            rom = L["file"]
+            # zipped ROMs: the unpacked copy (launch() made sure it's there), or the archive if the emulator opens those
+            real_file = (lambda f: f) if gs_archive.opens_archives(L["platform"], tmpl) else gs_archive.actual
+            rom, discs = real_file(L["file"]), [real_file(d) for d in L.get("discs") or []]
             dirs = {str(Path(rom).parent)}
-            if L.get("discs") and len(L["discs"]) > 1:
+            if len(discs) > 1:
                 # multi-disc game: an .m3u playlist lets the emulator swap discs
                 m3u_dir = DATA_DIR / "m3u"
                 m3u_dir.mkdir(parents=True, exist_ok=True)
                 m3u = m3u_dir / (re.sub(r"[^A-Za-z0-9 ._-]+", "_", g["title"])[:80] + ".m3u")
-                m3u.write_text("\n".join(L["discs"]) + "\n")
+                m3u.write_text("\n".join(discs) + "\n")
                 rom = str(m3u)
-                dirs |= {str(Path(d).parent) for d in L["discs"]} | {str(m3u_dir)}
+                dirs |= {str(Path(d).parent) for d in discs} | {str(m3u_dir)}
             parts = []
             for tok in shlex.split(tmpl):
                 tok = re.sub(r"\{core:([^}]+)\}", lambda m: retroarch_core(m.group(1)), tok)
@@ -185,7 +189,7 @@ class Launcher:
             if parts[:2] == ["flatpak", "run"]:
                 # sandboxed emulators can't always see ~/Games: give this one access to the game's folder(s), and to
                 # the real folder when the game (or its folder) is a shortcut to another drive
-                for f in [L["file"], *(L.get("discs") or [])]:
+                for f in [real_file(L["file"]), *discs]:
                     real = Path(os.path.realpath(f))
                     if real != Path(f):
                         dirs.add(str(real.parent))
@@ -252,9 +256,31 @@ class Launcher:
             raise RuntimeError("Game not found")
         if gid in self.running and self.running[gid].poll() is None:
             return "already running"
+        with self.db.lock:
+            if gid in self.preparing:
+                return "already running"
+            self.preparing.add(gid)
+        try:
+            return self._launch(gid, g)
+        finally:
+            self.preparing.discard(gid)
+
+    def unpack(self, g: dict):
+        """A zipped ROM whose emulator can't open archives: make the unpacked copy first."""
+        L = json.loads(g.get("launch") or "{}")
+        if L.get("type") != "rom":
+            return
+        zipped = [f for f in dict.fromkeys([L.get("file") or "", *(L.get("discs") or [])]) if gs_archive.is_archive(f)]
+        if zipped and not gs_archive.opens_archives(L["platform"], load_config()["emulators"].get(L["platform"], "")):
+            for f in zipped:
+                gs_archive.prepare(f, L["platform"], self.note)
+
+    def _launch(self, gid: str, g: dict) -> str:
         t0 = time.monotonic()
         steps: list[tuple[str, float]] = []
         mark = lambda name: steps.append((name, time.monotonic()))  # noqa: E731 - how long each step took (log)
+        self.unpack(g)
+        mark("unpacking")
         cmd, env, cwd = self.build(g)
         mark("command and Proton")
         L0 = json.loads(g.get("launch") or "{}")
@@ -300,14 +326,16 @@ class Launcher:
                 report("backup skipped:", e)
         mark("save backup (Ludusavi)")
         vault_before = None
-        if L0.get("type") == "rom" and L0.get("platform") in ("ps1", "ps2", "ps3"):
-            try:                      # PS1/PS2/PS3 saves: a versioned backup in the save vault, then note what's there
+        if L0.get("type") == "rom":
+            try:                      # an emulated game's saves: a versioned backup in the save vault, then note what's there
                 import gs_vault  # noqa: PLC0415
                 sc = gs_vault.scope(g, cfg)               # once: where the saves are (may read the disc's ID)
-                if cfg.get("backup_before_launch") and extra0.get("backup", True):
+                if sc["platform"] and cfg.get("backup_before_launch") and extra0.get("backup", True):
                     r = gs_vault.backup(g, "launch", cfg, sc=sc)
                     log("save vault:", g["title"], "-", "backed up" if r.get("made") else r.get("why"))
-                vault_before = gs_vault.signature(sc["paths"])
+                    if r.get("made"):
+                        cloud_after_backup()
+                vault_before = gs_vault.signature(sc["paths"]) if sc["platform"] else None
             except Exception as e:  # noqa: BLE001
                 report("save vault: backup skipped:", e)
         mark("save vault")
@@ -664,6 +692,8 @@ def selftest_new_version(app: Path, timeout: int = 120) -> str | None:
 class Updater(threading.Thread):
     FILES = ("gameshelf.py", "ui.html", "phone.html", "overlay.html", "couch.html", "padmap.js", "ui.css", "gameshelf.svg", "install.sh", "README.md")
 
+    digest: tuple[str, str] | None = None      # (zip url, "sha256:...") GitHub lists for the newest version
+
     def __init__(self, launcher: "Launcher"):
         super().__init__(daemon=True)
         self.launcher = launcher
@@ -681,6 +711,7 @@ class Updater(threading.Thread):
 
     def latest(self, repo: str) -> tuple[str, str] | None:
         """(version, zip url) of the newest release or version tag."""
+        self.digest = None
         rel = self.newest_test(repo) if load_config().get("test_updates") else None
         try:
             rel = rel or github(f"repos/{repo}/releases/latest")       # GitHub leaves test versions (pre-releases) out here
@@ -697,6 +728,8 @@ class Updater(threading.Thread):
             assets = rel.get("assets", [])
             asset = next((a["browser_download_url"] for a in assets if a["name"] == want), None) or \
                 next((a["browser_download_url"] for a in assets if a["name"].endswith(".zip") and "steamdeck" not in a["name"]), None)
+            self.digest = next(((a["browser_download_url"], a["digest"]) for a in assets
+                                if a.get("browser_download_url") == asset and a.get("digest")), None)
             return rel["tag_name"], asset or rel["zipball_url"]
         if not best:
             return None
@@ -796,10 +829,23 @@ class Updater(threading.Thread):
         finally:
             self.install_lock.release()
 
+    def verify(self, url: str, data: bytes):
+        """The download has to match the checksum GitHub lists for that file; if it doesn't, nothing is installed."""
+        import hashlib
+        known, digest = self.digest or (None, "")
+        want = digest.partition("sha256:")[2].strip().lower() if known == url else ""
+        if not want:
+            log("update: GitHub lists no checksum for this download - only checking that it starts")
+            return
+        if hashlib.sha256(data).hexdigest() != want:
+            raise RuntimeError("the update didn't match GitHub's checksum, so it wasn't installed. Gameshelf tries again later")
+        log("update: the download matches GitHub's checksum")
+
     def _install(self, tag: str, url: str):
         import tempfile
         log(f"updating {VERSION} -> {tag}")
         data = http_get(url, timeout=120, raw=True)
+        self.verify(url, data)
         with tempfile.TemporaryDirectory(prefix="gameshelf-update-") as tmp:
             zpath = Path(tmp) / "update.zip"
             zpath.write_bytes(data)

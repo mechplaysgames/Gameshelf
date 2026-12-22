@@ -34,7 +34,7 @@ async function openGame(id) {
         : ""
     }${g.release ? `<span class="pill">${esc(g.release)}</span>` : ""}</div>
     <div class="row" style="margin:-6px 0 14px">${stars(g)}</div>
-    <div class="actions">${g.installed ? `<button class="btn primary play" onclick="play(${jsq(g.id)})">▶ Play</button><button class="btn" id="detailquit" style="display:${(S.running || []).some((r) => r.id === g.id && r.can_quit) ? "" : "none"}" title="Close the game if it froze or won't quit" onclick="forceQuit(${jsq(g.id)},this)">⏹ Force quit</button>` : g.source === "heroic" ? `<button class="btn primary play" onclick="heroicInstall(${jsq(g.id)})">⬇ Install with Heroic</button>` : `<button class="btn primary play" onclick="play(${jsq(g.id)})">Install in ${esc(g.store === "Steam" ? "Steam" : "Heroic")}</button>`}
+    <div class="actions">${g.installed ? `<button class="btn primary play" onclick="play(${jsq(g.id)})">▶ Play</button><button class="btn" id="detailquit" style="display:${(S.running || []).some((r) => r.id === g.id && r.can_quit) ? "" : "none"}" title="Close the game if it froze or won't quit" onclick="forceQuit(${jsq(g.id)},this)">⏹ Force quit</button>` : g.source === "rom" || g.source === "folder" ? '<span class="pill">Not on this PC</span>' : g.source === "heroic" ? `<button class="btn primary play" onclick="heroicInstall(${jsq(g.id)})">⬇ Install with Heroic</button>` : `<button class="btn primary play" onclick="play(${jsq(g.id)})">Install in ${esc(g.store === "Steam" ? "Steam" : "Heroic")}</button>`}
      <button class="btn" onclick="flag('favorite',${g.favorite ? 0 : 1})">${g.favorite ? "★ Favorited" : "☆ Favorite"}</button>
      <button class="btn" onclick="openEdit()">✎ Edit</button>
      <span class="more"><button class="btn" id="morebtn" aria-haspopup="menu" aria-expanded="false" aria-label="More actions" onclick="toggleMore(event)">⋯ More</button>
@@ -44,7 +44,8 @@ async function openGame(id) {
      <button role="menuitem" class="kidshide" onclick="fixPlaytime({ id: ${jsq(g.id)} })">⏱ Correct play time</button>
      <button role="menuitem" onclick="refreshMeta()">↻ Refresh info</button>
      ${g.installed ? `<button role="menuitem" onclick="troubleshoot()">🩺 Troubleshoot</button>` : ""}
-     <button role="menuitem" class="kidshide" onclick="${g.source === "manual" ? "removeGame()" : `flag('hidden',${g.hidden ? 0 : 1})`}">${g.source === "manual" ? "🗑 Remove from Gameshelf" : g.hidden ? "👁 Unhide" : "🚫 Hide"}</button></div></span></div>
+     <button role="menuitem" class="kidshide" onclick="${g.source === "manual" ? "removeGame()" : `flag('hidden',${g.hidden ? 0 : 1})`}">${g.source === "manual" ? "🗑 Remove from Gameshelf" : g.hidden ? "👁 Unhide" : "🚫 Hide"}</button>
+     ${g.installed && !["manual", "wine"].includes(g.source) ? `<button role="menuitem" class="kidshide" onclick="uninstallGame(${jsq(g.id)})">🗑 Uninstall…</button>` : ""}</div></span></div>
    </div></div></div>
    <div class="dbody"><div>${detailTabs(g)}</div>
    <div class="facts">${[
@@ -240,6 +241,34 @@ async function refreshMeta() {
   toast("Searching for info and artwork…");
   pollCur();
 }
+async function uninstallGame(id) {
+  const g = S.games.find((x) => x.id === id) || S.cur;
+  try {
+    const p = await api("/api/game/uninstall", { id, ask: true });
+    if (p.how === "no") return toast(p.why, 1);
+    if (p.how === "store") {
+      if (!confirm(`Uninstall ${g.title}?\n\nThis opens ${p.store}, which does the uninstalling. Your play time, notes and favorites stay in Gameshelf.`)) return;
+      return toast((await api("/api/game/uninstall", { id })).message);
+    }
+    const what = p.shortcuts.length
+      ? p.shortcuts.map((s) => `${s.path}\nThis is only a shortcut. The game itself stays in ${s.to}`).join("\n")
+      : p.paths.slice(0, 6).join("\n") + (p.paths.length > 6 ? `\n…and ${p.paths.length - 6} more` : "");
+    const saves = p.folder_game && !p.shortcuts.length ? "\n\nSome games keep their saves in their own folder. Those go with it." : "";
+    let permanent = !p.trash;
+    if (!confirm(`${permanent ? "Delete" : "Uninstall"} ${g.title}?\n\n${permanent ? "This PC has no Trash, so this is deleted for good" : "Moved to the Trash"}${p.bytes ? `, ${fmtBytes(p.bytes)}` : ""}:\n${what}${saves}\n\nYour play time, notes and favorites stay in Gameshelf.`)) return;
+    toast("Uninstalling…");
+    let r = await api("/api/game/uninstall", { id, paths: p.paths, permanent });
+    if (r.no_trash) {
+      if (!confirm(`That drive has no Trash. Delete ${g.title} for good?\n\n${what}\n\nThis can't be undone.`)) return toast("Nothing was removed");
+      r = await api("/api/game/uninstall", { id, paths: p.paths, permanent: true });
+    }
+    toast(r.message);
+    closeDetail();
+    load();
+  } catch (e) {
+    toast(e.message, 1);
+  }
+}
 async function removeGame() {
   if (!confirm("Remove this game from Gameshelf? (Your files aren't touched.)")) return;
   await api("/api/game/delete", { id: S.cur.id });
@@ -307,8 +336,8 @@ function detailExtras(g) {
       ? `<div class="sec"><h5>Saves</h5><div class="row"><span style="flex:1;color:var(--mute)">${S.tools && S.tools.ludusavi ? (autoBk ? "Backed up automatically before each launch" : "Automatic backups off for this game") : "Not backed up yet: save backups for PC games use Ludusavi, which isn't installed"}</span>
     ${S.tools && S.tools.ludusavi ? `<button class="btn sm" onclick="backup(false)">Back up now</button><button class="btn sm" onclick="pcSaves()">Restore…</button>` : `<button class="btn sm primary" onclick="installLudusavi(this)">Install Ludusavi (~10 MB)</button>`}</div><div id="pcsaves"></div></div>`
       : "";
-  const emu = g.save_vault
-    ? `<div class="sec" id="emuset"><h5>Emulator settings</h5><p class="hint" style="margin:0 0 6px">This game's own settings in its emulator: resolution, picture shape${g.save_vault === "ps3" ? ", patches, sound accuracy" : ""} and more.</p><button class="btn sm" onclick="emuSettings()">⚙ Show settings</button></div>`
+  const emu = g.emu_settings
+    ? `<div class="sec" id="emuset"><h5>Emulator settings</h5><p class="hint" style="margin:0 0 6px">This game's own settings in its emulator: resolution, picture shape${g.emu_settings === "ps3" ? ", patches, sound accuracy" : ""} and more.</p><button class="btn sm" onclick="emuSettings()">⚙ Show settings</button></div>`
     : "";
   const rc = g.record || {};
   const recs = (g.recordings || []).map((r, i) => `<br><small style="color:var(--mute)">${esc(r.file.split("/").pop())} · ${new Date(r.time * 1000).toLocaleDateString()}${r.minutes ? " · " + fmtTime(r.minutes) : ""}</small>${r.chapters ? ` <button class="btn sm ghost" onclick="copyText(S.cur.recordings[${i}].chapters,'Chapters copied: paste them into the video description')">Copy ${r.chapters.split("\n").length - 1} highlights</button>` : ""}`).join("");
@@ -723,10 +752,10 @@ async function copyText(t, msg) {
 /* ---------- disc check ---------- */
 const DISC = { good: ["✅", "Verified copy"], intact: ["👍", "Nothing missing"], bad: ["⛔", "Problem found"], unknown: ["❔", "Can't tell"], error: ["⚠️", "Not checked"] };
 function discSec(g) {
-  if (!g.save_vault) return "";
+  if (!g.emu_settings) return "";
   const r = g.disc_check,
     d = r && DISC[r.state];
-  return `<div class="sec" id="discsec"><h5>Disc check</h5><div class="row"><span style="flex:1">${d ? `${d[0]} <b>${d[1]}</b> · ${ago(r.time)}<br><small style="color:var(--mute);white-space:pre-line">${esc(r.text)}</small>` : `<span style="color:var(--mute)">${g.save_vault === "ps3" ? "Check that nothing is missing from this copy." : "Compare this copy with Redump's list of verified discs. Takes up to a minute or two."}</span>`}</span>
+  return `<div class="sec" id="discsec"><h5>Disc check</h5><div class="row"><span style="flex:1">${d ? `${d[0]} <b>${d[1]}</b> · ${ago(r.time)}<br><small style="color:var(--mute);white-space:pre-line">${esc(r.text)}</small>` : `<span style="color:var(--mute)">${g.emu_settings === "ps3" ? "Check that nothing is missing from this copy." : "Compare this copy with Redump's list of verified discs. Takes up to a minute or two."}</span>`}</span>
     <button class="btn sm" onclick="checkDisc(${jsq(g.id)},this)">${d ? "Check again" : "Check"}</button></div></div>`;
 }
 async function checkDisc(id, btn) {

@@ -78,6 +78,25 @@ class Updates(unittest.TestCase):
             t.join(2)
         self.assertEqual(calls, ["v2"])
 
+    def test_the_download_has_to_match_githubs_checksum(self):
+        import hashlib
+        from unittest import mock
+        self.u.state = {}
+        good = b"the real update"
+        rel = {"tag_name": "v99.0.0", "assets": [{"name": "gameshelf.zip", "browser_download_url": "https://x/gameshelf.zip",
+                                                  "digest": "sha256:" + hashlib.sha256(good).hexdigest()}]}
+        with mock.patch("gs_launch.github", return_value=rel), mock.patch("gs_launch.edition", return_value="desktop"):
+            tag, url = self.u.latest("a/b")
+        self.u.verify(url, good)
+        with mock.patch("gs_launch.http_get", return_value=b"something else"), mock.patch.object(self.u, "install_zip") as inst:
+            with self.assertRaisesRegex(RuntimeError, "checksum"):
+                self.u._install(tag, url)
+            inst.assert_not_called()
+        del rel["assets"][0]["digest"]                 # GitHub didn't list one: nothing to compare with
+        with mock.patch("gs_launch.github", return_value=rel), mock.patch("gs_launch.edition", return_value="desktop"):
+            self.u.latest("a/b")
+        self.u.verify(url, b"anything")
+
     def test_refuses_an_older_version(self):
         z = make_zip(self.root / "u.zip", "0.0.1")
         before = self.version()
