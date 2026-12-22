@@ -284,6 +284,21 @@ class Server(unittest.TestCase):
         self.get("/api/games/bulk", body={"ids": ids, "status": "", "favorite": 0})
         self.assertFalse(any(g["status"] for g in self.get("/api/games") if g["id"] in ids))
 
+    def test_undo_puts_games_back(self):
+        g = self.get("/api/games")[0]
+        self.get("/api/games/bulk", body={"ids": [g["id"]], "status": "beaten", "collection": "Oops", "favorite": 1, "hidden": 1})
+        was = {"id": g["id"], "status": g["status"], "collections": g["collections"], "favorite": g["favorite"], "hidden": g["hidden"]}
+        self.assertEqual(self.get("/api/games/restore", body={"items": [was, {"id": "nope"}]})["changed"], 1)
+        now = next(x for x in self.get("/api/games") if x["id"] == g["id"])
+        self.assertEqual({k: now[k] for k in was}, was)
+
+    def test_look_choices_and_smart_collections_are_kept(self):
+        self.get("/api/settings", body={"ui": {"theme": "forest"}})
+        self.get("/api/settings", body={"ui": {"motion": "less"}, "smart": [{"id": "s1", "name": "Short", "q": "short"}]})
+        s = self.get("/api/settings")
+        self.assertEqual((s["ui"]["theme"], s["ui"]["motion"], s["smart"][0]["q"]), ("forest", "less", "short"))
+        self.assertIn('data-motion="less"', urllib.request.urlopen(self.base + "/couch").read().decode()[:300])
+
     def test_theme_is_on_the_page_from_the_start(self):
         self.get("/api/settings", body={"ui": {"theme": "oled", "size": 125}})
         for path in ("/", "/couch"):

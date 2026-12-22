@@ -22,6 +22,8 @@ button.danger.sel{border-color:var(--bad);background:#3a1f25}
 button:disabled{opacity:.5}
 #msg{min-height:20px;color:var(--mute);font-size:14px;text-align:center;margin-top:6px}
 .none{text-align:center;color:var(--mute);padding:20px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}}
+[data-motion="less"] *,[data-motion="less"] *::before,[data-motion="less"] *::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}
 </style></head>
 <body>
 <div id="dim" onclick="resume()"></div>

@@ -117,6 +117,9 @@ img{display:block}
 #saver .clk{position:absolute;right:calc(var(--u)*6);bottom:calc(var(--u)*6);font-size:calc(var(--u)*9);font-weight:200;color:#fff;opacity:.8;font-variant-numeric:tabular-nums;transition:transform 60s linear}
 #saver .sub{font-size:calc(var(--u)*2);font-weight:500;opacity:.8;text-align:right}
 .empty{color:var(--mute);padding:calc(var(--u)*4) calc(var(--u)*5)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}}
+[data-motion="less"] *,[data-motion="less"] *::before,[data-motion="less"] *::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}
+.chip.opt{background:transparent;border-color:#ffffff30;color:var(--txt)}.chipgap{width:1px;background:#ffffff26;margin:4px calc(var(--u)*.6)}
 </style></head>
 <body>
 <div id="bd"><div></div><div></div></div>
@@ -149,6 +152,7 @@ async function api(path, body) {
   return j;
 }
 const S = { games: [], view: "home", tab: "home", running: [], recording: null, cur: null, plat: "All", q: "", back: [],
+  sort: localStorage.getItem("couch_sort") || "name", only: localStorage.getItem("couch_only") || "all",
   sounds: localStorage.getItem("couch_sounds") === "1", saverMin: +(localStorage.getItem("couch_saver") || 5) };
 
 /* ---------- helpers ---------- */
@@ -193,6 +197,30 @@ function backdrop(g) {
     els[1 - bdi].classList.remove("on");
   }, 180);
 }
+
+const lessMotion = () => document.documentElement.dataset.motion === "less" || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+/* ---------- the library's order and what it shows ---------- */
+const byName = (a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: "base" });
+const hours = (g) => g.group_playtime || g.playtime || 0;
+const SORTS = {
+  name: ["A to Z", byName],
+  recent: ["Recently played", (a, b) => (b.last_played || 0) - (a.last_played || 0) || byName(a, b)],
+  played: ["Most played", (a, b) => hours(b) - hours(a) || byName(a, b)],
+  added: ["Recently added", (a, b) => (b.added_at || 0) - (a.added_at || 0) || byName(a, b)],
+  short: ["Shortest first", (a, b) => (a.hltb_main || 9999) - (b.hltb_main || 9999) || byName(a, b)],
+  rating: ["Your rating", (a, b) => (b.rating || 0) - (a.rating || 0) || byName(a, b)],
+};
+const ONLY = {
+  all: ["All games", () => true],
+  unplayed: ["Never played", (g) => !g.last_played && !hours(g)],
+  fav: ["★ Favorites", (g) => g.favorite],
+  playing: ["▶ Playing", (g) => g.status === "playing"],
+  backlog: ["☰ Backlog", (g) => g.status === "backlog"],
+  left: ["Not beaten yet", (g) => g.status !== "beaten" && g.status !== "dropped"],
+  short: ["Under 10 hours", (g) => g.hltb_main && g.hltb_main <= 10],
+};
+if (!SORTS[S.sort]) S.sort = "name";
+if (!ONLY[S.only]) S.only = "all";
 
 /* ---------- views ---------- */
 function setTab(t) {
@@ -260,10 +288,11 @@ function renderLibrary() {
   const CTL = "🎮 Works with a controller";
   const plats = ["All", CTL, ...[...new Set(L.map((g) => g.platform))].sort((a, b) => a.localeCompare(b))];
   const list = L.filter((g) => S.plat === "All" || (S.plat === CTL ? g.controller === "full" : g.platform === S.plat))
-    .sort((a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: "base" }));
+    .filter(ONLY[S.only][1]).sort(SORTS[S.sort][1]);
+  $("#letter").style.display = S.sort === "name" ? "block" : "none";
   $("#scroll").innerHTML = `<div class="ghead"><h1>Library</h1><span style="color:var(--mute)">${list.length} games</span></div>
-    <div class="chips">${plats.map((p) => `<div class="chip f ${p === S.plat ? "on" : ""}" data-plat="${esc(p)}">${esc(p)}</div>`).join("")}</div>
-    <div class="grid">${list.map(cardHTML).join("")}</div>`;
+    <div class="chips"><div class="chip opt f" data-act="sort">⇅ ${SORTS[S.sort][0]}</div><div class="chip f ${S.only === "all" ? "opt" : "on"}" data-act="only">${S.only === "all" ? "Show: all games" : ONLY[S.only][0]}</div><div class="chipgap"></div>${plats.map((p) => `<div class="chip f ${p === S.plat ? "on" : ""}" data-plat="${esc(p)}">${esc(p)}</div>`).join("")}</div>
+    ${list.length ? `<div class="grid">${list.map(cardHTML).join("")}</div>` : '<div class="empty">No games here. Pick something else above.</div>'}`;
 }
 const KEYS = [..."ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890"];
 function renderSearch() {
@@ -315,7 +344,7 @@ function setFocus(el, quiet) {
   if (!quiet) tick("move");
   // keep it on screen: rows scroll sideways, the page scrolls up/down
   const strip = el.closest(".strip");
-  if (strip) strip.scrollTo({ left: el.offsetLeft - strip.clientWidth * 0.08, behavior: "smooth" });
+  if (strip) strip.scrollTo({ left: el.offsetLeft - strip.clientWidth * 0.08, behavior: lessMotion() ? "auto" : "smooth" });
   const main = $("#main"), sc = $("#scroll");
   if (main.contains(el) && !el.closest("#sheet")) {
     const sec = el.closest(".row, .hero, .grid > *, .chips, .gp, .search") || el;
@@ -396,6 +425,8 @@ async function press() {
       return refocus(`[data-act="rec"]`);
     }
     case "more": return moreMenu(id);
+    case "sort": return sheet("Sort by", Object.entries(SORTS).map(([k, v]) => ({ k: "sort:" + k, label: v[0], right: k === S.sort ? "✓" : "" })));
+    case "only": return sheet("Show", Object.entries(ONLY).map(([k, v]) => ({ k: "only:" + k, label: v[0], right: k === S.only ? "✓" : String(lib().filter(v[1]).length) })));
   }
 }
 function refocus(sel) { setTimeout(() => setFocus($("#scroll " + sel), true), 60); }
@@ -457,8 +488,8 @@ async function quitGame(id, el) {
 /* ---------- sheets: power and more ---------- */
 function sheet(title, items) {
   $("#sheet").innerHTML = `<div class="panel"><h3>${esc(title)}</h3>${items.map((i) => `<div class="mi f ${i.danger ? "danger" : ""}" data-menu="${esc(i.k)}">${i.label}${i.right ? `<span class="r">${esc(i.right)}</span>` : ""}</div>`).join("")}</div>`;
+  if (!$("#sheet").classList.contains("show")) S.sheetFocus = foc;      // (a sheet opened from a sheet goes back to the page)
   $("#sheet").classList.add("show");
-  S.sheetFocus = foc;
   setFocus($("#sheet .f"), true);
   hints();
 }
@@ -488,9 +519,63 @@ function moreMenu(id) {
     { k: "close", label: "Close" },
   ]);
 }
+/* ---------- quick menu: hold A on a game ---------- */
+const ST = [["playing", "▶ Playing"], ["backlog", "☰ Backlog"], ["beaten", "✔ Beaten"], ["dropped", "✕ Dropped"], ["", "No status"]];
+function quickMenu(id) {
+  const g = byId(id);
+  if (!g) return;
+  const run = S.running.find((r) => r.id === id);
+  const st = ST.find((x) => x[0] === (g.status || ""));
+  sheet(g.title, [
+    ...(run ? [] : [{ k: "q-play:" + id, label: `▶ ${g.last_played ? "Resume" : "Play"}` }]),
+    { k: "q-fav:" + id, label: g.favorite ? "☆ Remove from favorites" : "★ Add to favorites" },
+    { k: "q-status:" + id, label: "Status", right: st ? st[1] : "" },
+    { k: "q-rec:" + id, label: g.record_on ? "● Stop recording it with OBS" : "○ Record it with OBS", right: g.record_on ? "On" : "Off" },
+    { k: "q-open:" + id, label: "Details" },
+    { k: "close", label: "Close" },
+  ]);
+}
+async function redraw(id) {                    // after a change from the quick menu: same place, same game
+  closeSheet();
+  await loadGames();
+  const was = foc && foc.closest(".strip") ? $$("#scroll .strip").indexOf(foc.closest(".strip")) : -1;
+  show(S.view, { keepFocus: true, id });
+  const all = $$(`#scroll .card[data-id="${CSS.escape(id)}"]`);
+  const el = all.find((c) => $$("#scroll .strip").indexOf(c.closest(".strip")) === was) || all[0];
+  el ? setFocus(el, true) : focusFirst();
+}
+async function quickAction(k) {
+  const i = k.indexOf(":"), what = k.slice(2, i), id = k.slice(i + 1), g = byId(id);
+  try {
+    if (what === "play") { closeSheet(); return play(id); }
+    if (what === "open") { closeSheet(); return openGame(id); }
+    if (what === "status") return sheet("Status", ST.map(([s, l]) => ({ k: `q-set=${s}:${id}`, label: l, right: (g.status || "") === s ? "✓" : "" })));
+    if (what === "fav") {
+      await api("/api/game/flag", { id, favorite: g.favorite ? 0 : 1 });
+      toast(g.favorite ? "Removed from favorites" : "Added to favorites");
+    } else if (what.startsWith("set=")) {
+      await api("/api/game/meta", { id, status: what.slice(4) });
+      toast(what.length > 4 ? `Marked as ${what.slice(4)}` : "Status removed");
+    } else if (what === "rec") {
+      const r = (await api("/api/game?id=" + encodeURIComponent(id))).record || {};
+      await api("/api/game/record", { id, on: !r.on, profile: r.profile || "", series: r.series || "" });
+      toast(r.on ? "Recording off" : "OBS will record every time you play this");
+    }
+    await redraw(id);
+  } catch (e) { toast(e.message); }
+}
 let powerArmed = "";
 async function menuAction(k, el) {
   if (k === "close") return closeSheet();
+  if (k.startsWith("q-")) return quickAction(k);
+  if (k.startsWith("sort:") || k.startsWith("only:")) {
+    const [what, v] = k.split(":");
+    S[what] = v;
+    localStorage.setItem("couch_" + what, v);
+    closeSheet();
+    show("library", { keepFocus: true });
+    return setFocus($(`#scroll [data-act="${what}"]`), true);
+  }
   if (k === "playanyway") { closeSheet(); return play(S.pendingPlay, true); }
   if (k === "sounds") { S.sounds = !S.sounds; localStorage.setItem("couch_sounds", S.sounds ? "1" : "0"); el.querySelector(".r").textContent = S.sounds ? "On" : "Off"; return; }
   if (k === "saver") {
@@ -528,8 +613,8 @@ function hints() {
   if (sheetOn) h = [[glyph("a"), "Select"], [glyph("b"), "Close"]];
   else if (S.view === "search") h = [[glyph("a"), "Type"], [glyph("b"), "Delete"], [glyph("x"), "Clear"], [pill("LB / RB"), "Tabs"]];
   else if (S.view === "game") h = [[glyph("a"), "Select"], [glyph("b"), "Back"], [pill("☰"), "Power"]];
-  else if (S.view === "library") h = [[glyph("a"), "Open"], [glyph("b"), "Back"], [pill("LT / RT"), "Letter"], [glyph("y"), "Search"], [pill("LB / RB"), "Tabs"], [pill("☰"), "Power"]];
-  else h = [[glyph("a"), "Open"], [glyph("x"), "Play"], [glyph("y"), "Search"], [pill("LB / RB"), "Tabs"], [pill("☰"), "Power"]];
+  else if (S.view === "library") h = [[glyph("a"), "Open (hold: menu)"], [glyph("b"), "Back"], [pill("LT / RT"), S.sort === "name" ? "Letter" : "Skip"], [glyph("y"), "Search"], [pill("LB / RB"), "Tabs"], [pill("☰"), "Power"]];
+  else h = [[glyph("a"), "Open (hold: menu)"], [glyph("x"), "Play"], [glyph("y"), "Search"], [pill("LB / RB"), "Tabs"], [pill("☰"), "Power"]];
   $("#hints").innerHTML = h.map(([g, t]) => `<span>${g}${t}</span>`).join("");
 }
 
@@ -552,6 +637,7 @@ function jumpLetter(d) {
   const cards = $$("#scroll .grid .card");
   if (!cards.length) return;
   const i = Math.max(0, cards.indexOf(foc));
+  if (S.sort !== "name") return setFocus(cards[Math.max(0, Math.min(cards.length - 1, i + d * 20))]);      // letters mean nothing here
   const L0 = ((byId(cards[i].dataset.id) || {}).title || "")[0]?.toUpperCase();
   let j = i;
   while (j >= 0 && j < cards.length && (((byId(cards[j].dataset.id) || {}).title || "")[0]?.toUpperCase() === L0)) j += d;
@@ -569,6 +655,7 @@ function input(k) {
   switch (k) {
     case "up": case "down": case "left": case "right": return move(k);
     case "a": return press();
+    case "hold": return foc && foc.classList.contains("card") ? quickMenu(foc.dataset.id) : undefined;
     case "b": return back();
     case "x":
       if (S.view === "search") { S.q = ""; renderSearch(); return focusFirst(); }
@@ -588,16 +675,25 @@ document.addEventListener("keydown", (e) => {
                 Backspace: "b", PageUp: "lt", PageDown: "rt", F1: "start" };
   if (S.view === "search" && /^[a-z0-9]$/i.test(e.key)) { idleAt = Date.now(); S.q += e.key.toLowerCase(); renderSearch(); focusFirst(); return; }
   if (S.view === "search" && e.key === "Backspace") { S.q = S.q.slice(0, -1); renderSearch(); focusFirst(); e.preventDefault(); return; }
+  if (e.key === "ContextMenu") { e.preventDefault(); return input("hold"); }
   const k = map[e.key];
   if (k) { e.preventDefault(); input(k); }
 });
 document.addEventListener("mousemove", () => { idleAt = Date.now(); document.body.classList.add("mouse"); if ($("#saver").classList.contains("show")) hideSaver(); });
+document.addEventListener("contextmenu", (e) => {
+  const c = e.target.closest(".card");
+  if (!c || !$("#scroll").contains(c)) return;
+  e.preventDefault();
+  setFocus(c, true);
+  quickMenu(c.dataset.id);
+});
 document.addEventListener("click", (e) => {
   const f = e.target.closest(".f");
   if (f) { setFocus(f, true); press(); }
   else if (e.target.closest("#saver")) hideSaver();
 });
-let prev = {}, rep = {}, centered = {}, lastIn = {};
+let prev = {}, rep = {}, centered = {}, lastIn = {}, aHeld = {};
+const HOLD_MS = 450;
 function padInput(k, now, pad) {
   // Steam makes a virtual copy of your controller: the same press from two controllers at once counts once
   const l = lastIn[k];
@@ -690,13 +786,25 @@ function padTick() {
       // a game has the controller: remember what's held, so nothing fires when you come back, and do nothing
       prev[p.index] = st;
       for (const k of Object.keys(st)) rep[p.index + k] = 0;
+      delete aHeld[p.index];
       if (Object.values(st).some(Boolean) && !padBlockTold) {
         padBlockTold = true;
         diag("pad-ignored", { running: S.running.map((r) => r.id).slice(0, 3), blocked: padBlocked });
       }
       continue;
     }
+    // A on a game: a short press opens it (when you let go), holding it opens the quick menu
+    if (st.a && !was.a && foc && foc.classList.contains("card") && !$("#sheet").classList.contains("show") && !$("#saver").classList.contains("show")) {
+      aHeld[p.index] = { t: now, card: foc, done: false };
+    }
+    const held = aHeld[p.index];
+    if (held) {
+      if (foc !== held.card && !held.done) held.done = true;           // moved on while holding: neither
+      if (st.a && !held.done && now - held.t >= HOLD_MS) { held.done = true; padInput("hold", now, p.index); }
+      if (!st.a) { delete aHeld[p.index]; if (!held.done) padInput("a", now, p.index); }
+    }
     for (const k of Object.keys(st)) {
+      if (k === "a" && (held || !st.a)) continue;
       if (!st[k]) { rep[p.index + k] = 0; continue; }
       if (!was[k]) { padInput(k, now, p.index); rep[p.index + k] = now + 400; }
       else if (["up", "down", "left", "right", "lt", "rt"].includes(k) && now >= rep[p.index + k]) { padInput(k, now, p.index); rep[p.index + k] = now + 120; }

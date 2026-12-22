@@ -1091,23 +1091,26 @@ body.kids .kidshide {
   border-radius: 10px;
   border: 2px solid var(--bg);
 }
-@media (max-width: 860px) {
-  .app {
-    grid-template-columns: 1fr;
-  }
-  .side {
-    display: none;
-  }
-  .detail {
-    left: 0;
-  }
-  .dbody {
-    grid-template-columns: 1fr;
-  }
-  .brand {
-    width: auto;
-  }
-}
+/* a narrow window (html.narrow, set by applySize): the sidebar slides in from the left */
+.narrow .app { grid-template-columns: 1fr; }
+.narrow .top { grid-column: 1; gap: 8px; padding: 0 10px; }
+.narrow .side { position: fixed; top: 56px; bottom: 0; left: 0; width: min(270px, 85vw); z-index: 16; transform: translateX(-102%); visibility: hidden; transition: transform .2s, visibility .2s; box-shadow: 0 0 40px #000c; }
+.narrow .side.open { transform: none; visibility: visible; }
+.narrow .detail { left: 0; }
+.narrow .dbody { grid-template-columns: 1fr; padding: 10px 18px 60px; }
+.narrow .hcontent { left: 18px; right: 18px; }
+.narrow .brand { width: auto; font-size: 0; gap: 0; }
+.narrow #size, .narrow #status { display: none; }
+.narrow .search { min-width: 90px; }
+.tiny .lbl, .tiny #sort { display: none; }
+.tiny .top .btn { padding: 8px 9px; }
+.tiny .tb { gap: 5px; }
+.tiny .hcover { display: none; }
+#menubtn { display: none; }
+.narrow #menubtn { display: inline-flex; }
+body.couch #menubtn { display: none; }
+#sideshade { display: none; }
+.narrow .side.open + #sideshade { display: block; position: fixed; inset: 56px 0 0; z-index: 15; background: #0009; }
 .cfoot{display:flex;gap:8px;justify-content:space-between}.cfoot span{overflow:hidden;text-overflow:ellipsis;line-height:1.5}.cfoot .cstore{flex:0 1 auto;opacity:.75;text-align:right}
 .card.picked .poster{outline:4px solid var(--accent);outline-offset:-4px}.card.picked .poster::after{content:"✓";position:absolute;top:8px;left:8px;width:26px;height:26px;border-radius:50%;background:var(--accent);color:#160b05;display:grid;place-items:center;font-weight:800;z-index:3}
 .selecting .play-mini{display:none}.selecting .main{padding-bottom:90px}
@@ -1115,10 +1118,51 @@ body.kids .kidshide {
 .bulk:empty{display:none}.bulk .in{width:170px;padding:5px 9px}.bulk b{min-width:80px}
 .more{position:relative;display:inline-flex}.moremenu{display:none;position:absolute;top:calc(100% + 6px);left:0;z-index:20;min-width:210px;padding:6px;background:var(--panel2);border:1px solid var(--line);border-radius:12px;box-shadow:0 16px 40px #000c}
 .moremenu.show{display:block}.moremenu button{display:block;width:100%;text-align:left;background:none;border:0;border-radius:8px;padding:9px 12px}.moremenu button:hover,.moremenu button:focus{background:color-mix(in srgb,var(--accent) 18%,transparent);outline:none}
-.hist{margin-top:10px;border-top:1px solid var(--line);padding-top:8px}.hist summary{cursor:pointer;color:var(--mute)}.hist .row{padding:7px 0;border-bottom:1px solid var(--line)}.hist .row:last-child{border:0}
+.hist .row{padding:7px 0;border-bottom:1px solid var(--line)}.hist .row:last-child{border:0}
 .logbox{white-space:pre-wrap;font:12px/1.5 monospace;background:var(--bg);padding:12px;border-radius:9px;max-height:calc(60vh / var(--z,1));overflow:auto}
 .themes{margin-bottom:14px;display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:10px}.theme{background:var(--panel2);border:2px solid var(--line);border-radius:12px;padding:8px;text-align:left}.theme span{display:block;height:54px;border-radius:8px;margin-bottom:8px;border:1px solid #ffffff22}.theme[aria-pressed="true"]{border-color:var(--accent)}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+/* home */
+.page.wide{max-width:none}.homehero{position:relative;border-radius:18px;overflow:hidden;min-height:290px;display:flex;align-items:flex-end;background:var(--panel) center 25%/cover no-repeat;margin-bottom:26px}
+.homehero::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,color-mix(in srgb,var(--bg) 92%,transparent),transparent 75%),linear-gradient(0deg,color-mix(in srgb,var(--bg) 75%,transparent),transparent 60%)}
+.homehero>div{position:relative;z-index:1;padding:26px 30px;max-width:640px}.homehero h1{margin:4px 0 6px;font-size:34px;line-height:1.1;text-shadow:0 2px 20px #000}.homehero img{max-width:340px;max-height:120px;object-fit:contain;object-position:left bottom;display:block;margin:4px 0 10px;filter:drop-shadow(0 4px 16px #000)}
+.kick{color:var(--accent);font-weight:700;font-size:12px;letter-spacing:.8px;text-transform:uppercase}
+.hrowt{display:flex;align-items:baseline;gap:12px;margin:0 0 10px}.hrowt h3{margin:0;font-size:17px}.hrowt button{background:none;border:0;color:var(--mute);font-size:13px}.hrowt button:hover{color:var(--accent2)}
+.strip{display:grid;grid-auto-flow:column;grid-auto-columns:var(--card,158px);gap:16px;overflow-x:auto;padding:6px 4px 12px;margin:0 -4px 18px;scrollbar-width:thin}
+.salecard{background:var(--panel);border:1px solid var(--line);border-radius:12px;overflow:hidden;color:inherit;text-decoration:none;display:block}.salecard img{width:100%;aspect-ratio:21/9;object-fit:cover;display:block;background:var(--panel2)}.salecard div{padding:9px 11px}.strip.sales{grid-auto-columns:220px}
+/* headings in a grouped grid, list view */
+.gsep{grid-column:1/-1;display:flex;align-items:baseline;gap:10px;margin:10px 0 -6px;font-size:16px;font-weight:700}.gsep small{color:var(--mute);font-weight:400}
+.grid.aslist{grid-template-columns:1fr;gap:0}.grid.aslist .gsep{margin:20px 0 6px}
+.lcard,.lhead{display:grid;grid-template-columns:34px minmax(160px,3fr) minmax(90px,1.2fr) minmax(90px,1.2fr) 90px 90px 100px 80px 44px;gap:14px;align-items:center}
+.lcard{padding:6px 10px;border-radius:9px;border-bottom:1px solid var(--line)}.lcard:hover{background:var(--panel2)}.lcard:not(:hover):not(:focus){contain-intrinsic-size:auto 100% auto 57px}
+.lcard>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--mute);font-size:13px}.lcard>b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}.lcard .num,.lhead .num{text-align:right}
+.lthumb{width:32px;height:44px;border-radius:5px;overflow:hidden;background:var(--panel2);position:relative}.lthumb img{width:100%;height:100%;object-fit:cover;display:block}.lthumb .ph{padding:0;font-size:0}
+.lcard.off{opacity:.55}.lcard.picked{background:color-mix(in srgb,var(--accent) 18%,transparent)}.lcard.picked .lthumb::after{content:"✓";position:absolute;inset:0;display:grid;place-items:center;background:color-mix(in srgb,var(--accent) 80%,transparent);color:#160b05;font-weight:800}
+.lhead{position:sticky;top:0;z-index:4;background:var(--bg);padding:8px 10px;border-bottom:1px solid var(--line)}.lhead button{background:none;border:0;padding:0;color:var(--mute);font-size:12px;font-weight:700;text-align:left;letter-spacing:.3px}.lhead button.num{text-align:right}.lhead button.on{color:var(--accent2)}
+.lplay{width:32px;height:32px;border-radius:50%;border:0;background:var(--accent);color:#1a0d06;opacity:0}.lcard:hover .lplay,.lcard:focus .lplay,.lplay:focus{opacity:1}
+.narrow .lcard,.narrow .lhead{grid-template-columns:34px minmax(0,1fr) 90px 44px}.narrow .lcard>.opt,.narrow .lhead>.opt{display:none}
+/* right-click menu, command bar */
+.ctx{position:fixed;z-index:40;min-width:220px;max-height:calc(90vh / var(--z,1));overflow:auto;padding:6px;background:var(--panel2);border:1px solid var(--line);border-radius:12px;box-shadow:0 16px 44px #000d}
+.ctx>button{display:flex;gap:10px;width:100%;text-align:left;background:none;border:0;border-radius:8px;padding:8px 12px}.ctx>button:hover,.ctx>button:focus{background:color-mix(in srgb,var(--accent) 18%,transparent);outline:none}
+.ctx hr{border:0;border-top:1px solid var(--line);margin:6px 4px}.ctx .st{display:grid;grid-template-columns:1fr 1fr;gap:5px;padding:4px 6px}.ctx .st button{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:6px 8px;font-size:13px;text-align:left}.ctx .st button.on,.ctx .st button:focus{border-color:var(--accent);color:var(--accent2)}
+.ctx .t{padding:6px 12px 8px;color:var(--mute);font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:260px}
+dialog.cmd{background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:16px;padding:0;width:min(620px,94vw);margin-top:12vh;box-shadow:0 30px 90px #000}dialog.cmd::backdrop{background:#000a}
+.cmd input{width:100%;background:none;border:0;border-bottom:1px solid var(--line);padding:17px 20px;font-size:17px;outline:none}.cmdlist{max-height:calc(52vh / var(--z,1));overflow:auto;padding:6px}
+.cmdlist>div{display:flex;align-items:center;gap:12px;padding:8px 12px;border-radius:9px;cursor:pointer}.cmdlist>div.on{background:color-mix(in srgb,var(--accent) 18%,transparent)}.cmdlist small{margin-left:auto;color:var(--mute);white-space:nowrap}.cmdlist i{width:26px;text-align:center;font-style:normal;flex:none}.cmdlist .lthumb{width:26px;height:36px;flex:none}
+.cmdfoot{border-top:1px solid var(--line);padding:9px 18px;color:var(--mute);font-size:12.5px;display:flex;gap:18px}
+kbd{background:var(--panel2);border:1px solid var(--line);border-bottom-width:2px;border-radius:6px;padding:1px 7px;font:600 12px/1.6 inherit;font-family:inherit;white-space:nowrap}
+.keys{display:grid;grid-template-columns:max-content 1fr;gap:9px 18px;align-items:center}
+/* game page tabs, settings search */
+.gtabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin:0 0 16px;overflow-x:auto}.gtabs button{background:none;border:0;border-bottom:2px solid transparent;padding:10px 14px;color:var(--mute);font-weight:600;white-space:nowrap}.gtabs button[aria-selected="true"]{color:var(--text);border-color:var(--accent)}.gtabs button:hover{color:var(--text)}
+.gpanel{display:none}.gpanel.show{display:block}.gtabs .dotn{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--ok);margin-left:7px;vertical-align:2px}
+.setfind{margin:0 0 12px}.setres{margin:-4px 0 14px;border:1px solid var(--line);border-radius:10px;max-height:300px;overflow:auto}.setres:empty{display:none}.setres button{display:block;width:100%;text-align:left;background:none;border:0;border-bottom:1px solid var(--line);padding:9px 13px}.setres button:last-child{border:0}.setres button:hover,.setres button:focus{background:var(--panel2)}.setres small{display:block;color:var(--mute)}
+.flash{animation:flash 1.6s ease-out}@keyframes flash{0%,40%{background:color-mix(in srgb,var(--accent) 30%,transparent);box-shadow:0 0 0 6px color-mix(in srgb,var(--accent) 30%,transparent);border-radius:6px}}
+#setsaved{margin-right:auto;color:var(--mute);font-size:13px}
+.toast button{margin-left:14px;background:none;border:1px solid var(--line);border-radius:8px;padding:3px 11px;color:var(--accent2);font-weight:700}.toast:not(.show){pointer-events:none}
+.welc{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:10px;margin:0 0 18px}.welc div{background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:12px 14px}.welc b{display:block;font-size:22px}.welc span{color:var(--mute);font-size:13px}
+/* reduced motion: when your system asks for it, or Settings → Look */
+@media (prefers-reduced-motion: reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}.card:hover .poster,.card:focus .poster{transform:none}}
+[data-motion="less"] *,[data-motion="less"] *::before,[data-motion="less"] *::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}[data-motion="less"] .card:hover .poster,[data-motion="less"] .card:focus .poster{transform:none}
 .biosdrop{margin-top:12px;padding:16px;border:2px dashed var(--line,#444);border-radius:12px;text-align:center;color:var(--mute);cursor:pointer;font-size:13px}
 .biosdrop.over,.biosdrop:hover{border-color:var(--acc,#7c5cff);color:inherit}
 .achbar{height:8px;border-radius:6px;background:var(--line,#333);overflow:hidden;margin:4px 0 10px}
@@ -1142,26 +1186,27 @@ body.kids .kidshide {
 <body>
 <div class="app">
   <div class="top">
-    <div class="brand"><i></i>Gameshelf</div>
+    <button class="btn ghost" id="menubtn" aria-label="Menu" aria-expanded="false" onclick="toggleDrawer()">☰</button>
+    <div class="brand" role="button" tabindex="0" title="Home" onclick="goHome()" style="cursor:pointer"><i></i>Gameshelf</div>
     <div class="search"><input id="q" aria-label="Search" placeholder="Search — try “ps2 coop short” or “unplayed rpg”  ( / )" autocomplete="off" title="Words like ps2, steam, coop, short, long, unplayed, backlog, rpg, 90s, 4★ or gold filter your games; anything else searches titles. Put words in quotes to search them as text."></div>
     <select class="btn" id="sort" title="Sort" aria-label="Sort">
       <option value="recent">Recently played</option><option value="name">A → Z</option>
-      <option value="added">Recently added</option><option value="playtime">Most played</option><option value="year">Release date</option><option value="rating">Your rating</option>
+      <option value="added">Recently added</option><option value="playtime">Most played</option><option value="year">Release date</option><option value="rating">Your rating</option><option value="platform">Platform</option><option value="status">Status</option><option value="size">Size on disk</option>
     </select>
     <input type="range" id="size" min="120" max="240" value="158" title="Cover size" aria-label="Cover size" style="width:90px;accent-color:var(--accent)">
     <div class="tb">
       <span class="status" id="status"><span class="dot"></span><span>Ready</span></span>
       <button class="btn" onclick="randomPick()" title="What should I play?" aria-label="What should I play?">🎲</button>
       <button class="btn" onclick="toggleCouch()" title="Couch mode (controller, fullscreen)" aria-label="Couch mode (controller, fullscreen)">🎮</button>
-      <button class="btn" onclick="openAdd()">＋ Add game</button>
+      <button class="btn" onclick="openAdd()" aria-label="Add game">＋<span class="lbl">Add game</span></button>
       <span id="profbtn"></span>
       <button class="btn ghost kidshide" onclick="openSettings()" title="Settings" aria-label="Settings">⚙</button>
     </div>
   </div>
-  <aside class="side" id="side"></aside>
+  <aside class="side" id="side"></aside><div id="sideshade" onclick="toggleDrawer(false)"></div>
   <main class="main" id="main">
     <div class="couchnav" id="couchnav"></div>
-    <div class="bar"><h2 id="vtitle">All games</h2><span class="count" id="vcount"></span><span id="qchips" class="row" style="gap:6px;flex-wrap:wrap;margin-left:10px"></span><button class="btn sm ghost kidshide" id="selbtn" style="margin-left:auto" onclick="startSelect()" title="Pick several games to change at once (or Ctrl-click them)">☑ Select</button></div>
+    <div class="bar"><h2 id="vtitle">All games</h2><span class="count" id="vcount"></span><span id="qchips" class="row" style="gap:6px;flex-wrap:wrap;margin-left:10px"></span><span id="viewctl" class="row" style="margin-left:auto;gap:6px;flex-wrap:nowrap"><span id="smartctl"></span><select class="btn sm" id="group" aria-label="Group by" title="Group by"><option value="">No groups</option><option value="platform">By platform</option><option value="series">By series</option><option value="status">By status</option><option value="decade">By decade</option></select><button class="btn sm ghost" id="layoutbtn" onclick="setLayout(S.layout==='list'?'grid':'list')"></button><button class="btn sm ghost kidshide" id="selbtn" onclick="startSelect()" title="Pick several games to change at once (or Ctrl-click them)">☑ Select</button></span></div>
     <div class="grid" id="grid"></div>
   </main>
 </div>
@@ -1179,6 +1224,8 @@ function applySize() {
   const set = +document.documentElement.dataset.size || 0;
   const z = set ? set / 100 : innerWidth > 2600 ? Math.min(2, Math.round((innerWidth / 2560) * 20) / 20) : 1;
   document.documentElement.style.setProperty("--z", z);
+  document.documentElement.classList.toggle("narrow", innerWidth / z <= 860);
+  document.documentElement.classList.toggle("tiny", innerWidth / z <= 620);
   return z;
 }
 applySize();
@@ -1193,7 +1240,12 @@ const S = {
   showHidden: false,
   settings: null,
   cur: null,
+  layout: localStorage.getItem("gs_layout") || "grid",
+  group: localStorage.getItem("gs_group") || "",
+  rev: localStorage.getItem("gs_rev") === "1",
 };
+const lessMotion = () => document.documentElement.dataset.motion === "less" || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+const isCouch = () => document.body.classList.contains("couch");
 const jsq = (x) => esc(JSON.stringify(x ?? "")); // embed a value as a JS string inside an HTML attribute
 const $ = (s) => document.querySelector(s),
   esc = (s) =>
@@ -1210,12 +1262,38 @@ async function api(path, body) {
   if (!r.ok) throw new Error(j.error || "Error " + r.status);
   return j;
 }
-function toast(m, err) {
+function toast(m, err, undo) {
   const t = $("#toast");
   t.textContent = m;
+  S._undo = undo || S._undo;
+  if (undo) {
+    const b = document.createElement("button");
+    b.textContent = "Undo";
+    b.onclick = doUndo;
+    t.append(b);
+  }
   t.className = "toast show" + (err ? " err" : "");
   clearTimeout(t._t);
-  t._t = setTimeout(() => (t.className = "toast"), err ? 5000 : 2600);
+  t._t = setTimeout(() => (t.className = "toast"), undo ? 8000 : err ? 5000 : 2600);
+}
+/* ---------- undo: puts back status, collections, favorite and hidden as they were ---------- */
+const undoable = (ids) => {
+  const was = S.games.filter((g) => ids.includes(g.id)).map((g) => ({ id: g.id, status: g.status || "", collections: g.collections || [], favorite: g.favorite ? 1 : 0, hidden: g.hidden ? 1 : 0 }));
+  return was.length ? () => api("/api/games/restore", { items: was }) : null;
+};
+async function doUndo() {
+  const f = S._undo;
+  if (!f) return toast("Nothing to undo");
+  S._undo = null;
+  try {
+    await f();
+    await load();
+    if (S.cur && $("#detail").classList.contains("show")) await openGame(S.cur.id);
+    if (S.sel) markPicked();
+    toast("Undone");
+  } catch (e) {
+    toast(e.message, 1);
+  }
 }
 const hue = (s) => {
   let h = 0;
@@ -1260,6 +1338,7 @@ function inView(g) {
   const v = S.view;
   if (g.hidden && v.kind !== "hidden") return false;
   if (v.kind === "hidden") return !!g.hidden;
+  if (v.kind === "smart") return !!S._smart && S._smart.has(g.id);
   if (!g.primary && !["store", "platform", "uninstalled"].includes(v.kind)) return false;
   const day = 86400,
     now = Date.now() / 1000;
@@ -1294,23 +1373,132 @@ function inView(g) {
   if (v.kind === "uninstalled") return !g.installed;
   return true;
 }
+const byTitle = (a, b) => a.title.localeCompare(b.title);
+const hoursOf = (g) => g.group_playtime || g.playtime || 0;
+const STATUS_ORDER = { playing: 0, backlog: 1, beaten: 2, dropped: 3 };
+const SORTS = {
+  name: byTitle,
+  added: (a, b) => (b.added_at || 0) - (a.added_at || 0),
+  playtime: (a, b) => hoursOf(b) - hoursOf(a) || byTitle(a, b),
+  year: (a, b) => (b.year || 0) - (a.year || 0) || byTitle(a, b),
+  rating: (a, b) => (b.rating || 0) - (a.rating || 0) || (b.playtime || 0) - (a.playtime || 0),
+  platform: (a, b) => (a.platform || "").localeCompare(b.platform || "") || byTitle(a, b),
+  status: (a, b) => (STATUS_ORDER[a.status] ?? 9) - (STATUS_ORDER[b.status] ?? 9) || byTitle(a, b),
+  size: (a, b) => (b.size || 0) - (a.size || 0) || byTitle(a, b),
+  recent: (a, b) => (b.last_played || 0) - (a.last_played || 0) || byTitle(a, b),
+};
 function sorted(list) {
-  const s = S.sort;
-  return list.sort(
-    s === "name"
-      ? (a, b) => a.title.localeCompare(b.title)
-      : s === "added"
-        ? (a, b) => (b.added_at || 0) - (a.added_at || 0)
-        : s === "playtime"
-          ? (a, b) => (b.group_playtime || b.playtime || 0) - (a.group_playtime || a.playtime || 0) || a.title.localeCompare(b.title)
-          : s === "year"
-            ? (a, b) => (b.year || 0) - (a.year || 0) || a.title.localeCompare(b.title)
-            : s === "rating"
-              ? (a, b) => (b.rating || 0) - (a.rating || 0) || (b.playtime || 0) - (a.playtime || 0)
-              : (a, b) => (b.last_played || 0) - (a.last_played || 0) || a.title.localeCompare(b.title),
-  );
+  list.sort(SORTS[S.sort] || SORTS.recent);
+  return S.rev ? list.reverse() : list;
+}
+function setSort(k, rev) {
+  S.rev = rev === undefined ? (S.sort === k ? !S.rev : false) : rev;
+  S.sort = k;
+  localStorage.setItem("gs_sort", k);
+  localStorage.setItem("gs_rev", S.rev ? "1" : "0");
+  $("#sort").value = k;
+  renderGrid();
+}
+/* ---------- smart collections: a saved search (and the list it was made in) that stays up to date ---------- */
+const smarts = () => (S.settings && S.settings.smart) || [];
+function smartGames(c) {
+  const v = S.view, q = S._qp;
+  S.view = c.view || { kind: "all" };
+  S._qp = qparse(c.q);
+  try {
+    return S.games.filter((g) => inView(g) && qmatch(g));
+  } finally {
+    S.view = v;
+    S._qp = q;
+  }
+}
+async function saveSmarts(list) {
+  S.settings.smart = list;
+  await api("/api/settings", { smart: list });
+  renderSide();
+}
+async function addSmart() {
+  const q = S.q.trim();
+  const name = await askText("Name this smart collection", (qparse(q).filters.map((f) => f.label).join(" · ") || q).slice(0, 40), { ok: "Save" });
+  if (!name || !name.trim()) return;
+  const c = { id: "s" + Date.now().toString(36), name: name.trim().slice(0, 60), q, ...(S.view.kind === "all" || S.view.kind === "smart" ? {} : { view: { kind: S.view.kind, val: S.view.val } }) };
+  await saveSmarts([...smarts(), c]);
+  $("#q").value = S.q = "";
+  setView({ kind: "smart", val: c.id, label: c.name });
+  toast("Saved. New games that match show up here by themselves");
+}
+async function editSmart(id, what) {
+  const c = smarts().find((x) => x.id === id);
+  if (!c) return;
+  if (what === "remove") {
+    const before = smarts();
+    await saveSmarts(before.filter((x) => x.id !== id));
+    setView({ kind: "all" });
+    return toast(`Removed “${c.name}” (your games aren't touched)`, 0, () => saveSmarts(before));
+  }
+  const name = await askText("Rename this smart collection", c.name, { ok: "Rename" });
+  if (!name || !name.trim()) return;
+  await saveSmarts(smarts().map((x) => (x.id === id ? { ...x, name: name.trim().slice(0, 60) } : x)));
+  $("#vtitle").textContent = name.trim();
+}
+/* ---------- groups ---------- */
+function seriesKeys(list) {
+  // "Jak II", "Jak 3" and "Jak and Daxter: The Precursor Legacy" belong together: the part before a colon or dash, without
+  // numbers; a key that another one starts with is the same series
+  const key = (t) => {
+    const k = t.replace(/\((?:pc port|recomp)[^)]*\)|[™®©]/gi, "").split(/\s*[:–]\s*|\s+-\s+/)[0].toLowerCase().replace(/^the\s+/, "").replace(/[^\p{L}\p{N}&' ]+/gu, " ");
+    return k.replace(/\s+(?:\d{1,2}|[ivx]+|remastered|remake|hd|reignited|trilogy|collection|legacy edition)\b.*$/, "").trim() || k.trim();
+  };
+  const all = [...new Set(list.map((g) => key(g.title)))].sort((a, b) => a.length - b.length);
+  const root = {};
+  for (const k of all) root[k] = k.length >= 3 ? all.find((x) => x.length >= 3 && x.length < k.length && k.startsWith(x + " ")) || k : k;
+  return (g) => root[key(g.title)];
+}
+function groupsOf(list) {
+  let of, order;
+  if (S.group === "platform") of = (g) => g.platform || "Other";
+  else if (S.group === "status") (of = (g) => (STATUSES.find((x) => x[0] === g.status) || [0, "No status"])[1]), (order = [...STATUSES.map((x) => x[1]), "No status"]);
+  else if (S.group === "decade") of = (g) => (g.year ? Math.floor(g.year / 10) * 10 + "s" : "Unknown year");
+  else {
+    const k = seriesKeys(list);
+    of = k;
+  }
+  const m = new Map();
+  for (const g of list) {
+    const k = of(g);
+    m.has(k) ? m.get(k).push(g) : m.set(k, [g]);
+  }
+  let e = [...m];
+  if (S.group === "series") {
+    const rest = e.filter((x) => x[1].length < 2).flatMap((x) => x[1]);
+    // the name as the games write it ("TimeSplitters"), found again in one of their titles
+    const proper = (k, l) => {
+      const re = new RegExp(k.split(" ").map((w) => w.replace(/[^\p{L}\p{N}]/gu, "\\$&")).join("[^\\p{L}\\p{N}&']+").replace(/\\'/g, "'").replace(/\\&/g, "&"), "iu");
+      const m = l.map((g) => re.exec(g.title)).find(Boolean);
+      return m ? m[0] : k[0].toUpperCase() + k.slice(1);
+    };
+    e = e.filter((x) => x[1].length > 1).map(([k, l]) => [proper(k, l), l]);
+    e.sort((a, b) => a[0].localeCompare(b[0]));
+    return rest.length ? [...e, ["Everything else", sorted(rest)]] : e;
+  }
+  if (order) return e.sort((a, b) => order.indexOf(a[0]) - order.indexOf(b[0]));
+  if (S.group === "decade") return e.sort((a, b) => (a[0] === "Unknown year") - (b[0] === "Unknown year") || b[0].localeCompare(a[0]));
+  return e.sort((a, b) => a[0].localeCompare(b[0]));
+}
+function setGroup(v) {
+  S.group = v;
+  localStorage.setItem("gs_group", v);
+  renderGrid();
+}
+function setLayout(v) {
+  S.layout = v;
+  if (v === "grid" && S.rev) setSort(S.sort, false);        // the arrow that shows a reversed order is in the list's header
+  localStorage.setItem("gs_layout", v);
+  renderGrid();
 }
 function visible() {
+  const sm = S.view.kind === "smart" && smarts().find((x) => x.id === S.view.val);
+  S._smart = sm ? new Set(smartGames(sm).map((g) => g.id)) : null;
   S._qp = qparse(S.q);
   let list = S.games.filter((g) => inView(g) && qmatch(g));
   S._qtext = false;
@@ -1342,7 +1530,7 @@ function renderSide() {
     `<div class="nav ${S.view.kind === kind && S.view.val === val ? "on" : ""}" role="button" tabindex="0" onclick="setView(${esc(JSON.stringify({ kind, val, label }))})"><span>${esc(label)}</span><small>${n}</small></div>`;
   const off = S.games.filter((g) => !g.installed && !g.hidden).length,
     hid = S.games.filter((g) => g.hidden).length;
-  $("#side").innerHTML = `<h4>Library</h4>${nav(
+  $("#side").innerHTML = `<h4>Library</h4>${nav("page", "home", "🏠 Home", "")}${nav(
     "all",
     undefined,
     "All games",
@@ -1368,6 +1556,7 @@ function renderSide() {
      const e = Object.entries(m).sort();
      return e.length ? `<h4>Collections</h4>${e.map(([k, n]) => nav("coll", k, k, n)).join("")}` : "";
    })()}
+   ${smarts().length ? `<h4>Smart collections</h4>${smarts().map((c) => nav("smart", c.id, c.name, smartGames(c).length)).join("")}` : ""}
    <h4>Shelves</h4>${(() => {
      const d = 86400,
        n = Date.now() / 1000;
@@ -1431,7 +1620,7 @@ function renderSide() {
   foldSide();
 }
 /* sidebar sections you can fold: the open/closed choice is remembered; the one holding the page you're on opens */
-const SIDE_OPEN_DEFAULT = { library: 1, shelves: 1, collections: 1 };
+const SIDE_OPEN_DEFAULT = { library: 1, shelves: 1, collections: 1, smartcollections: 1 };
 function sideState() {
   if (!S.sideOpen) {
     try {
@@ -1483,15 +1672,42 @@ function toggleSide(k) {
   } catch (e) {}
   if (g) g.classList.toggle("open", st[k]);
 }
+const viewKey = (v) => v.kind + ":" + (v.val ?? "");
+function goHome() {
+  setView(startView());
+}
+function startView() {
+  const st = ((S.settings && S.settings.ui) || {}).start || "home";
+  return st === "all" || isCouch() ? { kind: "all", label: "All games" } : { kind: "page", val: "home", label: "Home" };
+}
+function toggleDrawer(on) {
+  const d = $("#side");
+  on = d.classList.toggle("open", on);
+  $("#menubtn").setAttribute("aria-expanded", on);
+  if (on) (d.querySelector(".nav.on") || d.querySelector(".nav")).focus();
+}
 function setView(v) {
   if (S.sel) stopSelect();
+  S.places = S.places || {};                  // where you were in each list, so going back puts you there
+  if (S.view) S.places[viewKey(S.view)] = $("#main").scrollTop;
+  S._place = S.places[viewKey(v)] || 0;
+  toggleDrawerOff();
   S.view = v;
   S._page = null;
   $("#vtitle").textContent = v.label || (v.kind === "decade" ? v.val + "s" : "All games");
   closeDetail();
   renderSide();
   renderGrid();
-  $("#main").scrollTop = 0;
+  goPlace();
+}
+function goPlace() {
+  if (S._place === undefined) return;
+  $("#main").scrollTop = S._place;
+  if (S.view.kind !== "page") S._place = undefined;      // (pages load a moment later: renderPage does it then)
+}
+function toggleDrawerOff() {
+  $("#side").classList.remove("open");
+  $("#menubtn").setAttribute("aria-expanded", "false");
 }
 function toggleBeaten(on) {
   S.hideBeaten = on;
@@ -1556,11 +1772,39 @@ function cardHtml(g) {
    ${g.installed ? `<button class="play-mini" title="Play" aria-label="Play ${esc(g.title)}" onclick="event.stopPropagation();play(${jsq(g.id)})">▶</button>` : ""}</div>
    <div class="cname">${esc(g.title)}</div><div class="csub cfoot"><span>${g.installed ? (g.last_played ? ago(g.last_played) : esc(g.platform)) : "Not installed"}</span><span class="cstore" title="${esc(g.store)}">${esc(g.store)}</span></div></div>`;
 }
+const LCOLS = [["name", "Name"], ["platform", "Platform", "opt"], [null, "Store", "opt"], ["status", "Status", "opt"], ["playtime", "Played", "num opt"], ["recent", "Last played", "num"], ["size", "Size", "num opt"]];
+function listHead() {
+  return `<div class="lhead"><span></span>${LCOLS.map(([k, l, c]) => (k ? `<button class="${c || ""} ${S.sort === k ? "on" : ""}" onclick="setSort('${k}')" aria-label="Sort by ${l}">${l}${S.sort === k ? (S.rev ? " ▲" : " ▼") : ""}</button>` : `<button class="${c}" disabled>${l}</button>`)).join("")}<span></span></div>`;
+}
+function rowHtml(g) {
+  const st = STATUSES.find((x) => x[0] === g.status);
+  return `<div class="card lcard ${g.installed ? "" : "off"}" tabindex="0" data-id="${esc(g.id)}" aria-label="${esc(g.title)}" onclick="cardClick(event,this)" onkeydown="cardKey(event,this)">
+   <div class="lthumb">${g.cover ? `<img loading="lazy" decoding="async" src="${esc(coverUrl(g.cover, 40))}" alt="" onerror="this.remove()">` : ""}</div>
+   <b>${g.favorite ? '<span style="color:#ffcf6b">★</span> ' : ""}${esc(g.title)}</b><span class="opt">${esc(g.platform || "")}</span><span class="opt">${esc(g.store || "")}</span><span class="opt">${st ? st[1] : ""}</span>
+   <span class="num opt">${hoursOf(g) ? fmtTime(hoursOf(g)) : "—"}</span><span class="num">${g.installed ? (g.last_played ? ago(g.last_played) : "Never") : "Not installed"}</span><span class="num opt">${g.size ? fmtBytes(g.size) : "—"}</span>
+   ${g.installed ? `<button class="lplay" title="Play" aria-label="Play ${esc(g.title)}" onclick="event.stopPropagation();play(${jsq(g.id)})">▶</button>` : "<span></span>"}</div>`;
+}
+function renderViewCtl() {
+  $("#viewctl").style.display = isCouch() ? "none" : "";
+  const list = S.layout === "list";
+  const lb = $("#layoutbtn");
+  lb.textContent = list ? "▦ Covers" : "☰ List";
+  lb.title = list ? "Show covers" : "Show a list with columns";
+  $("#group").value = S.group;
+  const c = S.view.kind === "smart" && smarts().find((x) => x.id === S.view.val);
+  $("#smartctl").innerHTML = c
+    ? `<button class="btn sm ghost" title="Finds: ${esc(c.q)}" onclick="editSmart('${esc(c.id)}')">✎ Rename</button> <button class="btn sm ghost" onclick="editSmart('${esc(c.id)}','remove')">Remove</button>`
+    : S.q.trim() && !(S.profile && S.profile.kids)
+      ? `<button class="btn sm" title="Keep this search in the sidebar; it stays up to date" onclick="addSmart()">☆ Save search</button>`
+      : "";
+}
 function renderGrid() {
   if (S.view.kind === "page") return renderPage();
-  $("#selbtn").style.display = "";
+  renderViewCtl();
   const list = visible();
   const grid = $("#grid");
+  const asList = S.layout === "list" && !isCouch();
+  grid.classList.toggle("aslist", asList);
   $("#vcount").textContent = `${list.length} game${list.length == 1 ? "" : "s"}`;
   if (!list.length) {
     grid.innerHTML = `<div class="empty">${S.games.length ? "Nothing here." : "Looking for your games…"}</div>`;
@@ -1571,24 +1815,111 @@ function renderGrid() {
   const old = new Map();
   for (const c of grid.children) if (c._h) old.set(c.dataset.id, c);
   const tmp = document.createElement("div");
-  const nodes = list.map((g, i) => {
-    const h = cardHtml(g);
+  const make = asList ? rowHtml : cardHtml;
+  let i = 0;
+  const node = (g) => {
+    const h = make(g);
     let n = old.get(g.id);
     if (!n || n._h !== h) {
       tmp.innerHTML = h;
       n = tmp.firstElementChild;
       n._h = h;
     }
-    n.dataset.i = i;
+    n.dataset.i = i++;
     return n;
-  });
+  };
+  const el = (h) => {
+    tmp.innerHTML = h;
+    return tmp.firstElementChild;
+  };
+  const nodes = asList ? [el(listHead())] : [];
+  if (S.group && !isCouch())
+    for (const [name, games] of groupsOf(list)) nodes.push(el(`<h3 class="gsep">${esc(name)}<small>${games.length}</small></h3>`), ...games.map(node));
+  else nodes.push(...list.map(node));
   grid.replaceChildren(...nodes);
   if (S.sel) markPicked();
 }
 
+/* ---------- right-click menu ---------- */
+document.addEventListener("contextmenu", (e) => {
+  const card = e.target.closest && e.target.closest("#grid .card");
+  if (!card || !S.games.some((g) => g.id === card.dataset.id)) return;
+  e.preventDefault();
+  const r = card.getBoundingClientRect(), key = e.button !== 2;          // the keyboard's menu key: next to the card
+  openCtx(card.dataset.id, key ? r.left + r.width / 2 : e.clientX, key ? r.top + r.height / 3 : e.clientY, card);
+});
+function closeCtx(refocus) {
+  const m = $(".ctx");
+  if (!m) return;
+  m.remove();
+  if (refocus && S._ctxFrom && document.body.contains(S._ctxFrom)) S._ctxFrom.focus();
+}
+function openCtx(id, x, y, from) {
+  closeCtx();
+  S._ctxFrom = from;
+  const g = S.games.find((z) => z.id === id);
+  const ids = S.sel && S.sel.has(id) ? [...S.sel] : [id], many = ids.length > 1;
+  const kids = S.profile && S.profile.kids;
+  const acts = {
+    play: () => play(id),
+    open: () => openGame(id),
+    fav: () => quick(ids, { favorite: g.favorite ? 0 : 1 }, g.favorite ? "Removed from favorites" : "Added to favorites"),
+    coll: async () => {
+      const c = await askText(many ? `Add ${ids.length} games to a collection` : `Add ${g.title} to a collection`, "", { ok: "Add" });
+      if (c && c.trim()) quick(ids, { collection: c.trim() }, `Added to ${c.trim()}`);
+    },
+    cover: () => openGame(id).then(() => openCovers()),
+    edit: () => openGame(id).then(() => openEdit()),
+    sel: () => pickCard(from),
+    hide: () => quick(ids, { hidden: g.hidden ? 0 : 1 }, g.hidden ? "Unhidden" : "Hidden"),
+  };
+  const b = (k, l) => `<button role="menuitem" data-k="${k}">${l}</button>`;
+  const m = document.createElement("div");
+  m.className = "ctx";
+  m.setAttribute("role", "menu");
+  m.innerHTML = `<div class="t">${many ? `${ids.length} games` : esc(g.title)}</div>
+   ${many ? "" : b("play", g.installed ? "▶ Play" : "⬇ Install") + b("open", "Open its page")}${b("fav", g.favorite ? "☆ Remove from favorites" : "★ Add to favorites")}
+   <hr><div class="st">${[...STATUSES, ["", "No status"]].map(([k, l]) => `<button role="menuitem" data-s="${k}" class="${!many && (g.status || "") === k ? "on" : ""}">${l}</button>`).join("")}</div><hr>
+   ${b("coll", "＋ Add to collection…")}${many ? "" : b("cover", "🖼 Change cover") + (kids ? "" : b("edit", "✎ Edit…"))}${S.view.kind === "page" || kids || S.sel ? "" : b("sel", "☑ Select")}${kids ? "" : b("hide", g.hidden ? "👁 Unhide" : "🚫 Hide")}`;
+  m.onclick = (e) => {
+    const t = e.target.closest("button");
+    if (!t) return;
+    closeCtx(true);
+    if ("s" in t.dataset) return quick(ids, { status: t.dataset.s }, t.dataset.s ? `Marked as ${t.dataset.s}` : "Status removed");
+    if (t.dataset.k === "play" && !g.installed) return g.source === "heroic" ? heroicInstall(id) : play(id);
+    acts[t.dataset.k]();
+  };
+  m.onkeydown = (e) => {
+    const l = [...m.querySelectorAll("button")], i = l.indexOf(document.activeElement);
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") l[(i + (e.key === "ArrowDown" ? 1 : l.length - 1)) % l.length].focus();
+    else if (e.key === "Escape" || e.key === "Tab") closeCtx(true);
+    else return e.key === "Enter" || e.key === " " ? e.stopPropagation() : undefined;
+    e.preventDefault();
+    e.stopPropagation();
+  };
+  document.body.append(m);
+  const z = applySize(), w = innerWidth / z, h = innerHeight / z;       // positions inside a zoomed page
+  m.style.left = Math.max(6, Math.min(x / z, w - m.offsetWidth - 8)) + "px";
+  m.style.top = Math.max(6, Math.min(y / z, h - m.offsetHeight - 8)) + "px";
+  m.querySelector("button").focus();
+}
+document.addEventListener("mousedown", (e) => e.target.closest(".ctx") || closeCtx());
+document.addEventListener("scroll", (e) => e.target.closest && e.target.closest(".ctx") ? 0 : closeCtx(), true);
+async function quick(ids, change, msg) {
+  const undo = undoable(ids);
+  try {
+    await api("/api/games/bulk", { ids, ...change });
+    await load();
+    if (S.sel) markPicked();
+    toast(ids.length > 1 ? `${msg} · ${ids.length} games` : msg, 0, undo);
+  } catch (e) {
+    toast(e.message, 1);
+  }
+}
+
 /* ---------- select several games ---------- */
 function cardClick(e, el) {
-  if (S.sel || e.ctrlKey || e.metaKey) return pickCard(el, e.shiftKey);
+  if (S.view.kind !== "page" && (S.sel || e.ctrlKey || e.metaKey)) return pickCard(el, e.shiftKey);
   openGame(el.dataset.id);
 }
 function pickCard(el, range) {
@@ -1642,10 +1973,10 @@ async function bulk(change, el) {
     if (el.tagName === "SELECT") el.value = "";
     return toast("Pick some games first");
   }
-  if (change.hidden && ids.length > 1 && !confirm(`Hide ${ids.length} games? They stay in Filters → Hidden, where you can unhide them.`)) return;
+  const undo = change.refresh ? null : undoable(ids);
   try {
     const r = await api("/api/games/bulk", { ids, ...change });
-    toast(`${r.changed} game${r.changed === 1 ? "" : "s"} changed`);
+    toast(`${r.changed} game${r.changed === 1 ? "" : "s"} changed`, 0, undo);
     if (el.tagName === "INPUT" || el.tagName === "SELECT") el.value = "";
     if ("hidden" in change) S.sel.clear();
     await load();
@@ -1661,11 +1992,15 @@ async function openGame(id) {
     S.obsProfiles ? null : api("/api/obs").then((o) => (S.obsProfiles = o.profiles)).catch(() => (S.obsProfiles = [])),
     S.protons ? null : api("/api/protons").then((p) => (S.protons = p)).catch(() => (S.protons = [])),
     S.ctl && Date.now() - S.ctl.t < 30000 ? null : api("/api/controllers").then((c) => (S.ctl = { ...c, t: Date.now() })).catch(() => {})]);
+  const d = $("#detail"),
+    same = d.classList.contains("show") && S.cur && S.cur.id === id,       // refreshed after a change: stay where you are
+    was = d.scrollTop;
+  if (!same) S.gtab = "overview";
   S.cur = g;
   const hero = g.hero || g.header || g.cover || "";
-  const d = $("#detail");
+  colorPage(g, d);
   d.innerHTML = `<div class="hero" style="background-image:url(&quot;${esc(hero)}&quot;)">
-   <button class="btn back" onclick="closeDetail()">← Library</button>
+   <button class="btn back" onclick="closeDetail()">← Back</button>
    <div class="hcontent"><div class="hcover">${poster(g, "", 300)}</div><div style="flex:1;min-width:0">
     ${g.logo ? `<img class="hlogo" src="${esc(g.logo)}" data-t="${esc(g.title)}" onerror="logoFail(this)">` : `<h1 class="htitle">${esc(g.title)}</h1>`}
     <div class="hmeta"><span class="pill">${esc(g.store)}</span><span class="pill">${esc(g.platform)}</span>${g.discs ? `<span class="pill">${g.discs} discs</span>` : ""}${g.serial ? `<span class="pill">${esc(g.serial)}</span>` : ""}${(
@@ -1696,7 +2031,7 @@ async function openGame(id) {
      ${g.installed ? `<button role="menuitem" onclick="troubleshoot()">🩺 Troubleshoot</button>` : ""}
      <button role="menuitem" class="kidshide" onclick="${g.source === "manual" ? "removeGame()" : `flag('hidden',${g.hidden ? 0 : 1})`}">${g.source === "manual" ? "🗑 Remove from Gameshelf" : g.hidden ? "👁 Unhide" : "🚫 Hide"}</button></div></span></div>
    </div></div></div>
-   <div class="dbody"><div>${detailExtras(g)}<div class="sec"><h5>Notes</h5><textarea class="in" id="notes" style="min-height:70px" placeholder="Where you left off, codes, tips…" onblur="saveNotes()">${esc(g.notes || "")}</textarea></div><div id="news"></div>${g.description ? `<p>${esc(g.description)}</p>` : `<p style="color:var(--mute)">${g.meta === "pending" ? "Looking up info for this game…" : "No description yet. Use ✎ Edit to add one, or ↻ Refresh info to search again."}</p>`}</div>
+   <div class="dbody"><div>${detailTabs(g)}</div>
    <div class="facts">${[
      ["Played", (g.versions || []).length > 1 && g.group_playtime > (g.playtime || 0) ? `${fmtTime(g.group_playtime)} (all versions)` : fmtTime(g.playtime)],
      ["Last played", ago(g.last_played)],
@@ -1721,8 +2056,9 @@ async function openGame(id) {
      .map(([a, b]) => `<div class="fact"><span>${a}</span><span>${esc(b)}</span></div>`)
      .join("")}<div id="xinfo"></div></div></div>`;
   d.classList.add("show");
-  d.scrollTop = 0;
-  history.pushState({ g: id }, "");
+  gameTab(S.gtab);
+  d.scrollTop = same ? was : 0;
+  if (!same) history.pushState({ g: id }, "");
   loadShots(id);
   loadAch(id);
   loadExtras(id);
@@ -1877,9 +2213,11 @@ async function forceQuit(id, btn) {
   poll();
 }
 async function flag(k, v) {
+  const undo = undoable([S.cur.id]);
   await api("/api/game/flag", { id: S.cur.id, [k]: v });
   await load();
   openGame(S.cur.id);
+  toast(k === "hidden" ? (v ? "Hidden from your library" : "Back in your library") : v ? "Added to favorites" : "Removed from favorites", 0, undo);
 }
 async function refreshMeta() {
   await api("/api/game/refresh", { id: S.cur.id });
@@ -1987,7 +2325,65 @@ function detailExtras(g) {
     ${isWin ? `<label class="f" style="margin-top:10px"><span>Controller mode</span><select class="in" onchange="setCtl('controller_mode', this.value)">${Object.entries((S.ctl && S.ctl.modes) || { auto: "Automatic" }).map(([k, v]) => `<option value="${k}" ${(g.controller_mode || "auto") === k ? "selected" : ""}>${esc(v)}</option>`).join("")}</select></label>
       <p class="hint" style="margin:-4px 0 6px">Automatic works for most games. Xbox: for games that only understand Xbox controllers. PlayStation: PlayStation button prompts, light bar and haptics. DualShock 4 mode: for games that know the PS4 pad but not the DualSense. Steam's layout: uses Steam's copy of your controller and its key mappings.</p>` : ""}
     <small style="color:var(--mute)">${real.length ? "Connected: " + real.map((c) => esc(c.name)).join(", ") + (copy ? " · Steam's copy of your controller is hidden from games Gameshelf starts, so presses don't count twice" : "") : "No controller connected right now."}</small></div>`;
-  return lastExitLine(g) + vers + upd + st + ctl + rec + emu + discSec(g) + wine + saves + '<div id="ach"></div><div id="shots"></div>';
+  return { vers, upd, st, ctl, rec, emu, wine, saves };
+}
+const GTABS = [["overview", "Overview"], ["settings", "Settings"], ["saves", "Saves & recordings"], ["history", "History"]];
+function detailTabs(g) {
+  const x = detailExtras(g);
+  const newer = g.gh_latest && g.gh_latest !== g.gh_tag;
+  const failed = g.last_exit && (g.last_exit.why || (g.last_exit.code && g.last_exit.seconds < 60));
+  const panel = (k, h) => `<div class="gpanel" role="tabpanel" data-p="${k}">${h}</div>`;
+  const text = g.description ? `<p>${esc(g.description)}</p>` : `<p style="color:var(--mute)">${g.meta === "pending" ? "Looking up info for this game…" : "No description yet. Use ✎ Edit to add one, or ⋯ More → Refresh info to search again."}</p>`;
+  const notes = `<div class="sec"><h5>Notes</h5><textarea class="in" id="notes" style="min-height:70px" placeholder="Where you left off, codes, tips…" onblur="saveNotes()">${esc(g.notes || "")}</textarea></div>`;
+  return `<div class="gtabs" role="tablist">${GTABS.map(([k, l]) => `<button role="tab" data-t="${k}" onclick="gameTab('${k}')">${l}${k === "history" && failed ? '<span class="dotn" style="background:#ff5d5d" title="The last launch failed"></span>' : ""}</button>`).join("")}</div>
+   ${panel("overview", (failed ? lastExitLine(g) : "") + (newer ? x.upd : "") + text + x.st + notes + x.vers + '<div id="ach"></div><div id="shots"></div><div id="news"></div>')}
+   ${panel("settings", x.ctl + x.emu + x.wine + discSec(g) + (newer ? "" : x.upd))}
+   ${panel("saves", x.rec + (x.saves || '<p class="hint">This game keeps its saves inside its emulator, which Gameshelf doesn\'t back up yet.</p>'))}
+   ${panel("history", (failed ? "" : lastExitLine(g)) + launchHistory(g))}`;
+}
+function gameTab(k) {
+  S.gtab = k;
+  document.querySelectorAll(".gtabs button").forEach((b) => b.setAttribute("aria-selected", b.dataset.t === k));
+  document.querySelectorAll(".gpanel").forEach((p) => p.classList.toggle("show", p.dataset.p === k));
+}
+function stepGameTab(d) {
+  const i = GTABS.findIndex((x) => x[0] === S.gtab);
+  gameTab(GTABS[(i + d + GTABS.length) % GTABS.length][0]);
+}
+/* ---------- a game's page takes its accent colour from its own artwork ---------- */
+const PAGE_COLORS = new Map();
+function setPageColor(d, c) {
+  for (const [k, v] of [["--accent", c && c[0]], ["--accent2", c && c[1]]]) v ? d.style.setProperty(k, v) : d.style.removeProperty(k);
+}
+async function colorPage(g, d) {
+  const ui = (S.settings && S.settings.ui) || {};
+  const url = [g.cover, g.hero].find((u) => /^\/img\?/.test(u || ""));      // pictures kept on this PC (others can't be read)
+  if (!url || ui.colors === false || document.documentElement.dataset.theme === "contrast") return setPageColor(d, null);
+  if (!PAGE_COLORS.has(url)) PAGE_COLORS.set(url, mainColor(coverUrl(url, 120)).catch(() => null));
+  const c = await PAGE_COLORS.get(url);
+  if (S.cur && S.cur.id === g.id) setPageColor(d, c);
+}
+async function mainColor(url) {
+  const im = new Image();
+  im.src = url;
+  await im.decode();
+  const c = document.createElement("canvas");
+  c.width = 40;
+  c.height = 60;
+  const x = c.getContext("2d", { willReadFrequently: true });
+  x.drawImage(im, 0, 0, 40, 60);
+  const px = x.getImageData(0, 0, 40, 60).data, hues = new Array(24).fill(0), sat = new Array(24).fill(0);
+  for (let i = 0; i < px.length; i += 4) {
+    const r = px[i] / 255, gr = px[i + 1] / 255, b = px[i + 2] / 255, mx = Math.max(r, gr, b), mn = Math.min(r, gr, b), dl = mx - mn;
+    if (dl < 0.18 || mx < 0.25) continue;                        // greys and near-blacks say nothing
+    const h = (mx === r ? ((gr - b) / dl + 6) % 6 : mx === gr ? (b - r) / dl + 2 : (r - gr) / dl + 4) * 4;
+    hues[Math.floor(h) % 24] += dl * mx;
+    sat[Math.floor(h) % 24] += 1;
+  }
+  const top = hues.indexOf(Math.max(...hues));
+  if (sat[top] < 70) return null;                                // hardly any colour: keep the theme's
+  const h = top * 15 + 7;
+  return [`hsl(${h} 82% ${h > 215 && h < 295 ? 74 : 66}%)`, `hsl(${h} 90% 82%)`];              // bright enough for the dark text on buttons
 }
 function dropColl(i) {
   const c = [...(S.cur.collections || [])];
@@ -1995,10 +2391,12 @@ function dropColl(i) {
   setMeta({ collections: c });
 }
 async function setMeta(b) {
+  const undo = "status" in b || "collections" in b ? undoable([S.cur.id]) : null;
   try {
     await api("/api/game/meta", { id: S.cur.id, ...b });
     await load();
     openGame(S.cur.id);
+    if (undo) toast("status" in b ? (b.status ? `Marked as ${b.status}` : "Status removed") : "Collections changed", 0, undo);
   } catch (e) {
     toast(e.message, 1);
   }
@@ -2229,17 +2627,17 @@ function lastExitLine(g) {
   const w = x.why;
   const why = w
     ? `<div style="margin:8px 0 4px"><b>${esc(w.why)}</b><br><span style="color:var(--mute)">${esc(w.fix)}</span>${w.line ? `<pre style="white-space:pre-wrap;font-size:12px;margin:6px 0 0;opacity:.8">${esc(w.line)}</pre>` : ""}</div>
-       <div class="row" style="margin-bottom:6px"><button class="btn sm primary" onclick="play(${jsq(g.id)})">↻ Launch again</button>${w.retry_proton ? `<button class="btn sm" onclick="document.querySelector('#winesec')?.scrollIntoView({behavior:'smooth'})" title="Automatic already moves on to the next Proton version on the next launch">Choose a Proton version…</button>` : ""}</div>`
+       <div class="row" style="margin-bottom:6px"><button class="btn sm primary" onclick="play(${jsq(g.id)})">↻ Launch again</button>${w.retry_proton ? `<button class="btn sm" onclick="gameTab('settings');document.querySelector('#winesec')?.scrollIntoView()" title="Automatic already moves on to the next Proton version on the next launch">Choose a Proton version…</button>` : ""}</div>`
     : "";
-  return `<div class="sec" style="${bad ? "border-color:#ff5d5d80" : ""}"><h5>${w ? "⚠ Didn't start" : "Last launch"}</h5>${why}<div class="row"><span style="flex:1">${bad ? `Closed with error ${x.code} after ${x.seconds}s` : `Ran for ${fmtTime(Math.round(x.seconds / 60)) || "under a minute"}`} · ${ago(x.time)}</span><button class="btn sm" onclick="showLog(${jsq(g.id)})">Show log</button><button class="btn sm" onclick="copyDebug(${jsq(g.id)})">Copy debug info</button></div>${launchHistory(g)}</div>`;
+  return `<div class="sec" style="${bad ? "border-color:#ff5d5d80" : ""}"><h5>${w ? "⚠ Didn't start" : "Last launch"}</h5>${why}<div class="row"><span style="flex:1">${bad ? `Closed with error ${x.code} after ${x.seconds}s` : `Ran for ${fmtTime(Math.round(x.seconds / 60)) || "under a minute"}`} · ${ago(x.time)}</span><button class="btn sm" onclick="showLog(${jsq(g.id)})">Show log</button><button class="btn sm" onclick="copyDebug(${jsq(g.id)})">Copy debug info</button></div></div>`;
 }
 function launchHistory(g) {
   const l = g.launches || [];
-  if (l.length < 2) return "";
+  if (!l.length) return `<p class="hint">${g.last_exit ? "" : "Nothing yet. "}Each launch from Gameshelf is listed here, with its log.</p>`;
   const how = (x) => (x.forced ? "Force quit" : x.why ? esc(x.why) : x.code ? `Ended with error ${x.code}` : "Closed normally");
-  return `<details class="hist"><summary>Last ${l.length} launches</summary>${l
+  return `<div class="sec hist"><h5>${l.length === 1 ? "Launches" : `The last ${l.length} launches`}</h5>${l
     .map((x) => `<div class="row"><span style="flex:1">${new Date(x.start * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })} · ${x.seconds < 60 ? x.seconds + " s" : fmtTime(Math.round(x.seconds / 60))}<br><small style="color:var(--mute)">${how(x)}${x.proton ? " · " + esc(x.proton) : ""}</small></span><button class="btn sm ghost" onclick="showOldLog(${jsq(g.id)},${x.start})">Log</button></div>`)
-    .join("")}</details>`;
+    .join("")}</div>`;
 }
 async function showOldLog(id, t) {
   try {
@@ -2485,6 +2883,8 @@ function biosDropZone() {
 }
 /* ---------- modals ---------- */
 function modal(html) {
+  if ($("#setsaved")) saveSettings();
+  S._setWas = S._guard = null;
   $("#sheet").innerHTML = html;
   $("#modal").classList.add("show");
   setTimeout(() => {
@@ -2493,7 +2893,14 @@ function modal(html) {
   }, 50);
 }
 function closeModal() {
+  if ($("#setsaved")) saveSettings();           // a field you were still typing in
+  S._setWas = S._guard = null;
   $("#modal").classList.remove("show");
+}
+/* Esc, a click beside the window and the controller's B: ask first if you'd lose what you typed in ✎ Edit */
+function tryClose() {
+  if (S._guard && S._guard() && !confirm("Close without saving your changes?")) return;
+  closeModal();
 }
 /* A question with one answer. The browser's own question box doesn't exist in Gameshelf's app window. */
 function askText(label, value = "", { type = "text", ok = "OK", options } = {}) {
@@ -2517,7 +2924,7 @@ function askText(label, value = "", { type = "text", ok = "OK", options } = {}) 
   });
 }
 $("#modal").addEventListener("mousedown", (e) => {
-  if (e.target.id === "modal") closeModal();
+  if (e.target.id === "modal") tryClose();
 });
 async function pick(kind, target) {
   try {
@@ -2525,6 +2932,7 @@ async function pick(kind, target) {
     if (r.path) {
       $(target).value = r.path;
       $(target).dispatchEvent(new Event("input"));
+      $(target).dispatchEvent(new Event("change", { bubbles: true }));
     } else if (r.path === null && kind) toast("No file chosen");
   } catch (e) {
     toast(e.message, 1);
@@ -2616,6 +3024,8 @@ async function openEdit() {
   ${isFile && /\.exe$/i.test(L.file || "") ? `<label class="f"><span>Wine/Proton prefix for this game (where its saves live)</span><div class="row"><input class="in" id="e_prefix" value="${esc(g.prefix || "")}" placeholder="${esc(S.settings.wineprefix)}"><button class="btn" onclick="pick('dir','#e_prefix')">Browse…</button></div></label>` : ""}
  </div><div class="etab" style="display:none" id="fixtab"><p class="hint">Loading…</p></div></div><footer><button class="btn" onclick="closeModal()">Cancel</button><button class="btn primary" onclick="saveEdit()">Save</button></footer>`);
   loadFixes();
+  const f = () => [...document.querySelectorAll('#sheet [id^="e_"]:not(#e_q)')].map((x) => (x.type === "checkbox" ? x.checked : x.value)).join("\u0001"), was = f();
+  S._guard = () => !!$("#e_title") && f() !== was;
 }
 function etab(i) {
   document.querySelectorAll(".tab").forEach((t, j) => t.classList.toggle("on", i === j));
@@ -2736,6 +3146,7 @@ async function openSettings() {
   const P = s.platforms;
   const det = s.detected;
   modal(`<header><h3>Settings</h3><button class="btn ghost" onclick="closeModal()" aria-label="Close">✕</button></header><div class="body">
+ <input class="in setfind" id="setfind" type="search" placeholder="Search settings…" aria-label="Search settings" oninput="findSetting(this.value)" autocomplete="off"><div class="setres" id="setres"></div>
  <div class="tabs">${["Sources", "Game folders", "Emulators", "Windows games", "Artwork", "Game Mode", "Saves", "Phone", ...(S.deck ? ["Steam Deck"] : []), "Backup", "Updates", "Look"].map((t, i) => `<div class="tab ${i ? "" : "on"}" role="tab" tabindex="0" onclick="etab(${i})">${t}</div>`).join("")}</div>
  <div class="etab">${[
    ["steam", "Steam", det.steam],
@@ -2822,10 +3233,84 @@ async function openSettings() {
    <p class="hint" style="margin-top:10px">Each update is tested on a copy of your library before it's installed. If it still won't start afterwards, Gameshelf goes back to the version you had.</p>
    ${S.upd && S.upd.skip_version ? `<p class="hint">${esc(S.upd.skip_version)} was rolled back, so it won't be installed by itself. “Check for updates now” tries it again.</p>` : ""}
    ${S.upd && S.upd.previous ? `<p style="margin-top:10px">Something wrong since the last update? <button class="btn sm" onclick="rollBack(this, '${esc(S.upd.previous)}')">Go back to ${esc(S.upd.previous)}</button></p>` : ""}</div>
- <div class="etab" style="display:none"><h5 style="margin:0 0 10px">Theme</h5><div class="themes">${THEMES.map(([k, l, c]) => `<button class="theme" data-t="${k}" aria-pressed="${document.documentElement.dataset.theme === k}" onclick="setLook('theme','${k}')"><span style="background:linear-gradient(135deg,${c[0]} 55%,${c[1]} 55%)"></span>${l}</button>`).join("")}</div>
+ <div class="etab" style="display:none"><h5 style="margin:0 0 10px">Theme</h5>${themePicker()}
    <p class="hint">Couch mode follows the theme too. True black turns an OLED TV's pixels off, so it's easy on the screen.</p>
-   <label class="f" style="max-width:340px;margin-top:16px"><span>Interface size</span><select class="in" onchange="setLook('size',+this.value)">${[[0, "Automatic (bigger on a 4K screen)"], [100, "100%"], [125, "125%"], [150, "150%"], [175, "175%"], [200, "200%"]].map(([v, l]) => `<option value="${v}" ${+document.documentElement.dataset.size === v ? "selected" : ""}>${l}</option>`).join("")}</select></label></div>
- </div><footer><button class="btn" onclick="closeModal()">Cancel</button><button class="btn primary" onclick="saveSettings()">Save</button></footer>`);
+   <label class="f" style="max-width:340px;margin-top:16px"><span>Interface size</span><select class="in" onchange="setLook('size',+this.value)">${[[0, "Automatic (bigger on a 4K screen)"], [100, "100%"], [125, "125%"], [150, "150%"], [175, "175%"], [200, "200%"]].map(([v, l]) => `<option value="${v}" ${+document.documentElement.dataset.size === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+   <label class="f" style="max-width:340px"><span>Gameshelf opens on</span><select class="in" onchange="setLook('start',this.value)"><option value="home">Home</option><option value="all" ${(s.ui || {}).start === "all" ? "selected" : ""}>All games</option></select></label>
+   <label class="toggle" style="padding-left:0"><input type="checkbox" ${(s.ui || {}).colors !== false ? "checked" : ""} onchange="setLook('colors',this.checked)"> Color each game's page from its artwork</label>
+   <label class="toggle" style="padding-left:0"><input type="checkbox" ${(s.ui || {}).motion === "less" ? "checked" : ""} onchange="setLook('motion',this.checked?'less':'system')"> Reduce motion <span style="color:var(--mute)">(also on by itself when your system asks for it)</span></label></div>
+ </div><footer><span id="setsaved" role="status">Changes are saved as you make them</span><button class="btn primary" onclick="closeModal()">Done</button></footer>`);
+  S._setWas = settingsBody();
+  $("#sheet .body").addEventListener("change", queueSettings);
+}
+/* ---------- settings save themselves: only what changed is sent, a moment after each change and when you close ---------- */
+function queueSettings() {
+  if (!S._setWas) return;
+  clearTimeout(S._setT);
+  S._setT = setTimeout(saveSettings, 500);
+}
+async function saveSettings() {
+  clearTimeout(S._setT);
+  if (!S._setWas || !$("#setsaved")) return;
+  const now = settingsBody(), was = S._setWas;
+  const diff = Object.fromEntries(Object.entries(now).filter(([k, v]) => JSON.stringify(v) !== JSON.stringify(was[k])));
+  if (!Object.keys(diff).length) return;
+  S._setWas = JSON.parse(JSON.stringify(now));
+  Object.assign(S.settings, diff);
+  const note = (t) => $("#setsaved") && ($("#setsaved").textContent = t);
+  try {
+    await api("/api/settings", diff);
+    note("✓ Saved");
+    if (diff.sources || diff.folders) {
+      note("✓ Saved, looking for games…");
+      setTimeout(load, 2500);
+    }
+  } catch (e) {
+    S._setWas = was;
+    note("Not saved");
+    toast("Couldn't save that setting: " + e.message, 1);
+  }
+}
+/* ---------- finding a setting ---------- */
+const SET_EXTRA = {
+  Emulators: ["Emulator check: missing emulators and BIOS files", "Widescreen and higher resolution for PCSX2, DuckStation and Dolphin"],
+  Saves: ["Cloud copy of save backups: Google Drive, Dropbox, OneDrive"],
+  Phone: ["Phone access: browse and start games from your phone", "Pair a phone"],
+};
+function settingIndex() {
+  const tabs = [...document.querySelectorAll("#sheet .tab")].map((t) => t.textContent), out = [];
+  document.querySelectorAll("#sheet .etab").forEach((p, i) => {
+    const seen = new Set();
+    for (const el of p.querySelectorAll("label.f > span, label.toggle, h5, .btn, .themes")) {
+      const t = (el.matches(".themes") ? "Theme and colours" : el.textContent).replace(/\s+/g, " ").trim();
+      if (t.length > 2 && !seen.has(t)) seen.add(t), out.push({ tab: tabs[i], i, t, el });
+    }
+    for (const t of SET_EXTRA[tabs[i]] || []) out.push({ tab: tabs[i], i, t });
+    out.push({ tab: tabs[i], i, t: tabs[i] });
+  });
+  return out;
+}
+function findSetting(q) {
+  const w = q.toLowerCase().split(/\s+/).filter(Boolean);
+  const hits = w.length ? settingIndex().filter((x) => w.every((y) => (x.t + " " + x.tab).toLowerCase().includes(y))).slice(0, 12) : [];
+  S._setHits = hits;
+  $("#setres").innerHTML = hits.map((x, i) => `<button onclick="goSetting(S._setHits[${i}])">${esc(x.t.slice(0, 110))}<small>${esc(x.tab)}</small></button>`).join("") || (w.length ? '<p class="hint" style="margin:10px 13px">No setting matches that.</p>' : "");
+}
+function goSetting(x) {
+  $("#setfind").value = "";
+  $("#setres").innerHTML = "";
+  etab(x.i);
+  if (!x.el) return;
+  x.el.scrollIntoView({ block: "center" });
+  x.el.classList.add("flash");
+  setTimeout(() => x.el.classList.remove("flash"), 1700);
+  const f = x.el.closest("label") && x.el.closest("label").querySelector("input,select,textarea");
+  if (f) f.focus({ preventScroll: true });
+}
+async function openSetting(q, tab) {
+  await openSettings();
+  const l = settingIndex().filter((x) => x.tab === tab);
+  goSetting(l.find((x) => x.t.toLowerCase().includes(q.toLowerCase())) || l[l.length - 1]);
 }
 const THEMES = [
   ["midnight", "Midnight", ["#11141b", "#ff7a45"]],
@@ -2835,11 +3320,16 @@ const THEMES = [
   ["forest", "Forest", ["#111b14", "#6fce7c"]],
   ["violet", "Violet", ["#171124", "#b48cff"]],
 ];
+const themePicker = () => `<div class="themes">${THEMES.map(([k, l, c]) => `<button class="theme" data-t="${k}" aria-pressed="${document.documentElement.dataset.theme === k}" onclick="setLook('theme','${k}')"><span style="background:linear-gradient(135deg,${c[0]} 55%,${c[1]} 55%)"></span>${l}</button>`).join("")}</div>`;
 async function setLook(k, v) {
-  document.documentElement.dataset[k] = v;
+  if (k === "theme" || k === "size") document.documentElement.dataset[k] = v;
+  if (k === "motion") document.documentElement.dataset.motion = v;
+  S.settings.ui = { ...(S.settings.ui || {}), [k]: v };
   applySize();
   document.querySelectorAll(".theme").forEach((b) => b.setAttribute("aria-pressed", b.dataset.t === document.documentElement.dataset.theme));
-  await api("/api/settings", { ui: { theme: document.documentElement.dataset.theme, size: +document.documentElement.dataset.size } });
+  await api("/api/settings", { ui: { [k]: v } });
+  if ($("#setsaved")) $("#setsaved").textContent = "✓ Saved";
+  if (S.cur) colorPage(S.cur, $("#detail"));
 }
 function fset(i, k, v) {
   S.settings.folders[i][k] = v;
@@ -2847,32 +3337,36 @@ function fset(i, k, v) {
     if (v === "roms" && !S.settings.folders[i].platform) S.settings.folders[i].platform = "ps2";
     redrawFolders();
   }
+  queueSettings();
 }
 function fdel(i) {
   S.settings.folders.splice(i, 1);
   redrawFolders();
+  queueSettings();
 }
 async function fadd() {
   const r = await api("/api/pick", { kind: "dir" });
   if (r.path) {
     S.settings.folders.push({ path: r.path, type: "games" });
     redrawFolders();
+    queueSettings();
   }
 }
 async function fdetect() {
   const r = await api("/api/settings/detect", {});
   S.settings.folders = r.folders;
   redrawFolders();
+  queueSettings();
   toast(`Found ${r.folders.length} folders`);
 }
 function redrawFolders() {
   $("#flist").innerHTML = frows();
 }
-async function saveSettings() {
+function settingsBody() {
   const s = S.settings;
   const em = {};
   document.querySelectorAll("[data-emu]").forEach((e) => (em[e.dataset.emu] = e.value.trim()));
-  const body = {
+  return {
     sources: {
       steam: $("#src_steam").checked,
       heroic: $("#src_heroic").checked,
@@ -2882,7 +3376,7 @@ async function saveSettings() {
       wine: $("#src_wine").checked,
       folders: $("#src_folders").checked,
     },
-    folders: s.folders,
+    folders: s.folders.map((f) => ({ ...f })),
     emulators: em,
     auto_update: $("#s_auto").checked,
     autostart: $("#s_autostart").checked,
@@ -2903,10 +3397,6 @@ async function saveSettings() {
     discord: { on: $("#s_dc_on").checked, app_id: $("#s_dc_id").value.replace(/\D/g, "") },
     drop: { enabled: $("#s_drop_en").checked, path: $("#s_drop_path").value.trim() },
   };
-  await api("/api/settings", body);
-  closeModal();
-  toast("Saved — rescanning…");
-  setTimeout(load, 2500);
 }
 async function raConnect(btn) {
   btn.disabled = true;
@@ -3044,15 +3534,19 @@ const PDB = {
   pending: "Pending",
 };
 async function renderPage(force) {
-  $("#selbtn").style.display = "none";
+  $("#viewctl").style.display = "none";
+  $("#grid").classList.remove("aslist");
   const v = S.view.val;
+  if (v === "home" && S._page === v && S._homeTag !== S._gamesTag + S.q) force = 2;      // the library changed
   if (!force && S._page === v && !(v === "storage" && S._stBusy)) return;
   S._page = v;
   $("#vcount").textContent = "";
   if (force !== 2 && !$("#grid .page"))
     $("#grid").innerHTML = '<div class="page"><p class="hint" style="margin:20px 0">Loading…</p></div>';
   try {
-    const html = await (v === "stats"
+    const html = await (v === "home"
+      ? pageHome()
+      : v === "stats"
       ? pageStats()
       : v === "storage"
         ? pageStorage()
@@ -3070,8 +3564,13 @@ async function renderPage(force) {
                   ? pageShots()
                   : pageWish());
     if (S.view.kind === "page" && S.view.val === v) {
-      const keep = $("#main").scrollTop;
-      $("#grid").innerHTML = `<div class="page">${html}</div>`;
+      const keep = S._place !== undefined && force !== 2 ? S._place : $("#main").scrollTop;
+      const at = v === "home" && force === 2 ? [...document.querySelectorAll(".strip")].map((x) => [x.dataset.k, x.scrollLeft]) : [];
+      const foc = document.activeElement && document.activeElement.closest(".page .card") ? [document.activeElement.closest(".strip")?.dataset.k, document.activeElement.dataset.id] : null;
+      $("#grid").innerHTML = `<div class="page ${v === "home" ? "wide" : ""}">${html}</div>`;
+      for (const [k, x] of at) if ($(`.strip[data-k="${k}"]`)) $(`.strip[data-k="${k}"]`).scrollLeft = x;
+      if (foc && foc[0] && v === "home") $(`.strip[data-k="${foc[0]}"] .card[data-id="${CSS.escape(foc[1])}"]`)?.focus({ preventScroll: true });
+      S._place = undefined;
       $("#main").scrollTop = keep;
       if (v === "plan") planWire();
     }
@@ -3091,6 +3590,38 @@ const hbars = (rows, mx) =>
     )
     .join("");
 
+/* ---------- home ---------- */
+async function pageHome() {
+  S._homeTag = S._gamesTag + S.q;
+  const L = S.games.filter((g) => g.primary && g.installed && !g.hidden);
+  if (!S.games.length) return '<div class="empty">Looking for your games…</div>';
+  if (!S._wish || Date.now() - S._wish.t > 600000) S._wish = { t: Date.now(), l: await api("/api/wishlist").catch(() => []) };
+  const played = L.filter((g) => g.last_played).sort(SORTS.recent);
+  const run = (S.running || [])[0];
+  const h = (run && L.find((g) => g.id === run.id)) || played[0] || L[0];
+  const rows = [
+    ["continue", "Continue playing", played.filter((g) => g !== h && g.status !== "beaten" && g.status !== "dropped").slice(0, 14), { kind: "recent", label: "Recently played" }],
+    ["series", "Your recording series", L.filter((g) => g.parts || g.record_on).sort((a, b) => (b.last_recorded || 0) - (a.last_recorded || 0)).slice(0, 14)],
+    ["new", "Recently added", [...L].sort(SORTS.added).slice(0, 14)],
+    ["fav", "Favorites", L.filter((g) => g.favorite).sort(SORTS.recent).slice(0, 14), { kind: "fav", label: "★ Favorites" }],
+    ["backlog", "From your backlog", L.filter((g) => g.status === "backlog").sort((a, b) => (a.hltb_main || 999) - (b.hltb_main || 999)).slice(0, 14), { kind: "status", val: "backlog", label: "☰ Backlog" }],
+  ].filter((r) => r[2].length);
+  const sales = S._wish.l.filter((x) => x.price != null && x.retail && x.price < x.retail - 0.01 && !x.owned).sort((a, b) => a.price / a.retail - b.price / b.retail).slice(0, 12);
+  const all = (v) => (v ? `<button onclick="setView(${esc(JSON.stringify(v))})">See all ›</button>` : "");
+  const art = h && (h.hero || h.cover);
+  return `${
+    h
+      ? `<div class="homehero" ${art ? `style="background-image:url(&quot;${esc(art)}&quot;)"` : ""}><div><span class="kick">${run ? "Playing now" : h.last_played ? "Continue playing" : "Your library"}</span>
+    ${h.logo ? `<img src="${esc(h.logo)}" alt="${esc(h.title)}" data-t="${esc(h.title)}" onerror="logoFail(this)">` : `<h1>${esc(h.title)}</h1>`}
+    <div style="color:#d7dce6;margin-bottom:14px">${[hoursOf(h) ? fmtTime(hoursOf(h)) + " played" : "", h.last_played && !run ? "last played " + ago(h.last_played).toLowerCase() : "", h.parts ? `${h.parts} part${h.parts > 1 ? "s" : ""} recorded` : "", esc(h.platform || "")].filter(Boolean).join(" · ")}</div>
+    <div class="row">${run ? "" : `<button class="btn primary play" onclick="play(${jsq(h.id)})">▶ ${h.last_played ? "Resume" : "Play"}</button>`}<button class="btn" onclick="openGame(${jsq(h.id)})">Details</button></div></div></div>`
+      : ""
+  }${rows.map(([k, t, l, v]) => `<div class="hrowt"><h3>${t}</h3>${all(v)}</div><div class="strip" data-k="${k}">${l.map(cardHtml).join("")}</div>`).join("")}${
+    sales.length
+      ? `<div class="hrowt"><h3>On sale from your wishlist</h3>${all({ kind: "page", val: "wish", label: "🛒 Wishlist" })}</div><div class="strip sales" data-k="sales">${sales.map((x) => `<a class="salecard" ${x.deal ? `href="https://www.cheapshark.com/redirect?dealID=${encodeURIComponent(x.deal)}" target="_blank" rel="noopener"` : ""}><img src="${esc(x.thumb || "")}" alt="" loading="lazy" onerror="this.style.visibility='hidden'"><div><b>${esc(x.title)}</b><br><b>${money(x.price)}</b> <span class="strike">${money(x.retail)}</span> <span class="sale">−${Math.round(100 * (1 - x.price / x.retail))}%</span></div></a>`).join("")}</div>`
+      : ""
+  }`;
+}
 async function pageStats() {
   const s = await api("/api/stats");
   const md = (d) => new Date(d + "T12:00").toLocaleDateString(undefined, { month: "short", day: "numeric" });
@@ -4289,6 +4820,107 @@ async function poll() {
   }
 }
 
+/* ---------- command bar (Ctrl + K) ---------- */
+const PAGES = [["home", "🏠", "Home"], ["stats", "📊", "Play stats"], ["storage", "💾", "Storage"], ["wish", "🛒", "Wishlist"], ["recomps", "🧩", "Recomp finder"], ["dups", "🧬", "Duplicates"], ["plan", "📋", "Backlog planner"], ["health", "🩺", "Health check"], ["discs", "💿", "Disc check"], ["shots", "📷", "Screenshots"]];
+const SETS = [["Theme", "Look"], ["Interface size", "Look"], ["Reduce motion", "Look"], ["Game folders", "Game folders"], ["Drop-in folder", "Game folders"], ["Emulators", "Emulators"], ["Proton version", "Windows games"], ["SteamGridDB", "Artwork"],
+  ["Keep Steam updated", "Game Mode"], ["Open couch mode when I turn on a controller", "Game Mode"], ["FPS limit", "Saves"], ["Back up a game's saves", "Saves"], ["Cloud copy", "Saves"], ["Phone", "Phone"], ["Backup and restore", "Backup"], ["Check for updates", "Updates"], ["Discord", "Sources"], ["RetroAchievements", "Sources"], ["Sources", "Sources"]];
+function commands() {
+  const kids = S.profile && S.profile.kids;
+  return [
+    { i: "🎮", t: "Couch mode", go: () => toggleCouch() },
+    { i: "🎲", t: "Pick a random game", go: () => randomPick() },
+    { i: "⌨", t: "Keyboard and controller shortcuts", go: showKeys },
+    { i: S.layout === "list" ? "▦" : "☰", t: S.layout === "list" ? "Show covers" : "Show as a list", go: () => { if (S.view.kind === "page") setView({ kind: "all" }); setLayout(S.layout === "list" ? "grid" : "list"); } },
+    ...PAGES.map(([v, i, t]) => ({ i, t, k: "Page", go: () => setView({ kind: "page", val: v, label: t }) })),
+    { i: "▦", t: "All games", k: "Page", go: () => setView({ kind: "all" }) },
+    ...smarts().map((c) => ({ i: "☆", t: c.name, k: "Smart collection", go: () => setView({ kind: "smart", val: c.id, label: c.name }) })),
+    ...(kids ? [] : [{ i: "＋", t: "Add a game", go: openAdd }, { i: "↻", t: "Rescan games", go: rescan }, { i: "⚙", t: "Settings", go: openSettings }, { i: "👋", t: "Welcome screen", go: showWelcome },
+      ...SETS.map(([t, tab]) => ({ i: "⚙", t, k: "Setting", go: () => openSetting(t, tab) }))]),
+  ];
+}
+function openCommands() {
+  if ($("dialog.cmd")) return;
+  const d = document.createElement("dialog");
+  d.className = "cmd";
+  d.setAttribute("aria-label", "Command bar");
+  d.innerHTML = `<input role="combobox" aria-expanded="true" aria-controls="cmdlist" placeholder="Play a game, open a page, find a setting…" aria-label="Search games, pages and settings" autocomplete="off"><div class="cmdlist" id="cmdlist" role="listbox"></div><div class="cmdfoot"><span><kbd>Enter</kbd> play or open</span><span><kbd>Ctrl</kbd> <kbd>Enter</kbd> open a game's page</span><span><kbd>Esc</kbd> close</span></div>`;
+  const q = d.querySelector("input"), box = d.querySelector(".cmdlist"), cmds = commands();
+  let hits = [], at = 0;
+  const score = (t, w) => {
+    t = t.toLowerCase();
+    if (!w.every((x) => t.includes(x))) return 0;
+    return t.startsWith(w[0]) ? 3 : new RegExp("(^|[^a-z0-9])" + w[0].replace(/[^a-z0-9]/g, "\\$&")).test(t) ? 2 : 1;
+  };
+  const draw = () => {
+    const w = q.value.toLowerCase().split(/\s+/).filter(Boolean);
+    const games = S.games.filter((g) => g.primary && !g.hidden).map((g) => ({ g, t: g.title, s: w.length ? score(g.title, w) + (g.installed ? 0.5 : 0) : g.last_played && g.installed ? 1 : 0 })).filter((x) => x.s >= 1)
+      .sort((a, b) => b.s - a.s || (b.g.last_played || 0) - (a.g.last_played || 0)).slice(0, w.length ? 8 : 5);
+    const other = cmds.map((c) => ({ ...c, s: w.length ? score(c.t + " " + (c.k || ""), w) : c.k ? 0 : 1 })).filter((x) => x.s).sort((a, b) => b.s - a.s).slice(0, 8);
+    hits = [...games, ...other].sort((a, b) => (w.length ? Math.floor(b.s) - Math.floor(a.s) : 0));
+    at = 0;
+    box.innerHTML = hits.map((x, i) => `<div role="option" id="cmd${i}" data-i="${i}" aria-selected="${!i}" class="${i ? "" : "on"}">${x.g ? `<span class="lthumb">${x.g.cover ? `<img src="${esc(coverUrl(x.g.cover, 40))}" alt="" onerror="this.remove()">` : ""}</span>` : `<i>${x.i}</i>`}<span>${esc(x.t)}</span><small>${x.g ? (x.g.installed ? "▶ Play · " : "") + esc(x.g.platform || "") : x.k || ""}</small></div>`).join("") || '<p class="hint" style="margin:14px">Nothing matches that.</p>';
+    q.setAttribute("aria-activedescendant", hits.length ? "cmd0" : "");
+  };
+  const mark = (i) => {
+    at = (i + hits.length) % hits.length;
+    [...box.children].forEach((c, j) => (c.classList.toggle("on", j === at), c.setAttribute("aria-selected", j === at)));
+    box.children[at].scrollIntoView({ block: "nearest" });
+    q.setAttribute("aria-activedescendant", "cmd" + at);
+  };
+  const run = (x, page) => {
+    if (!x) return;
+    d.close();
+    if (!x.g) return x.go();
+    page || !x.g.installed ? openGame(x.g.id) : play(x.g.id);
+  };
+  q.oninput = draw;
+  d.onkeydown = (e) => {
+    e.stopPropagation();
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") hits.length && mark(at + (e.key === "ArrowDown" ? 1 : -1)), e.preventDefault();
+    else if (e.key === "Enter") e.preventDefault(), run(hits[at], e.ctrlKey || e.metaKey);
+    else if (e.key.toLowerCase() === "k" && (e.ctrlKey || e.metaKey)) e.preventDefault(), d.close();
+  };
+  box.onclick = (e) => e.target.closest("[data-i]") && run(hits[+e.target.closest("[data-i]").dataset.i], e.ctrlKey || e.metaKey);
+  d.onmousedown = (e) => e.target === d && d.close();
+  d.onclose = () => d.remove();
+  document.body.append(d);
+  d.showModal();
+  draw();
+  q.focus();
+}
+/* ---------- shortcuts (?) ---------- */
+function showKeys() {
+  const K = [["Ctrl|K", "Command bar: play a game, open a page, find a setting"], ["/", "Search your library"], ["?", "This list"], ["Ctrl|Z", "Undo the last change"], ["↑|↓|←|→", "Move between games"], ["Enter", "Open the game; on its page, play it"], ["Right-click", "Quick menu for a game (or the Menu key)"], ["Ctrl|click", "Select several games; Shift-click picks a range"], ["Esc", "Close or go back"], ["F11", "Full screen (app window)"], ["Ctrl|+|−", "Zoom (app window)"]];
+  const P = [["D-pad", "Move"], ["A", "Open or press"], ["B", "Back"], ["X", "Pick a random game"], ["Y", "Search; on a game's page, favorite"], ["LB|RB", "Switch lists; on a game's page, switch tabs"], ["Start", "Couch mode"], ["Select", "Settings"], ["Select|Start", "In a game: overlay (hold)"], ["Select|RB", "While recording: mark a highlight (hold)"]];
+  const t = (l) => `<div class="keys">${l.map(([k, d]) => `<span>${k.split("|").map((x) => `<kbd>${esc(x)}</kbd>`).join(" ")}</span><span>${d}</span>`).join("")}</div>`;
+  modal(`<header><h3>Shortcuts</h3><button class="btn ghost" onclick="closeModal()" aria-label="Close">✕</button></header><div class="body"><h5 style="margin:0 0 12px">Keyboard and mouse</h5>${t(K)}<h5 style="margin:24px 0 12px">Controller</h5>${t(P)}</div>`);
+}
+/* ---------- welcome: once, on a new install ---------- */
+async function showWelcome() {
+  const draw = async () => {
+    const st = await api("/api/status").catch(() => ({})), em = await api("/api/emulators/health").catch(() => []);
+    const box = $("#welc");
+    if (!box) return;
+    const L = S.games.filter((g) => !g.hidden && g.installed), n = {};
+    L.forEach((g) => (n[g.store] = (n[g.store] || 0) + 1));
+    const e = Object.entries(n).sort((a, b) => b[1] - a[1]), need = em.filter((x) => !x.ok && !x.info_only);
+    box.innerHTML = `<p style="margin:0 0 12px">${st.scanning ? "Looking for your games…" : L.length ? `Found <b>${L.length} games</b> so far. Covers and info fill in by themselves.` : "No games found yet. Add the folder where you keep them, and they show up within seconds."}</p>
+     ${e.length ? `<div class="welc">${e.slice(0, 8).map(([k, c]) => `<div><b>${c}</b><span>${esc(k)}</span></div>`).join("")}</div>` : ""}
+     ${need.length ? `<div class="sec"><h5>Emulators to set up</h5><p style="margin:0 0 8px">${need.map((x) => `<b>${esc(x.name)}</b> <span style="color:var(--mute)">${esc((x.problems || []).join(", "))}</span>`).join("<br>")}</p><button class="btn sm primary" onclick="setupAllEmus(this)">Set up all emulators</button></div>` : ""}`;
+    if (st.scanning || !L.length) setTimeout(async () => { if ($("#welc")) { await load(); draw(); } }, 3000);
+  };
+  modal(`<header><h3>Welcome to Gameshelf</h3><button class="btn ghost" onclick="endWelcome()" aria-label="Close">✕</button></header><div class="body"><div id="welc"><p class="hint">Looking for your games…</p></div>
+   <h5 style="margin:6px 0 10px">Pick a look</h5>${themePicker()}
+   <p class="hint" style="margin:14px 0 0"><kbd>Ctrl</kbd> <kbd>K</kbd> finds anything, <kbd>?</kbd> lists the shortcuts, and 🎮 opens couch mode for the TV.</p></div>
+   <footer><button class="btn" onclick="endWelcome();openSetting('Add folder','Game folders')">＋ Add a game folder</button><button class="btn primary" onclick="endWelcome()">Start</button></footer>`);
+  draw();
+}
+function endWelcome() {
+  closeModal();
+  S.settings.welcomed = true;
+  api("/api/settings", { welcomed: true }).catch(() => {});
+}
+
 /* ---------- keyboard & controller ---------- */
 function cols() {
   const g = $("#grid");
@@ -4306,6 +4938,7 @@ function cardKey(e, el) {
   const m = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: cols(), ArrowUp: -cols() };
   if (m[e.key] !== undefined) {
     e.preventDefault();
+    if (S.view.kind === "page" || (S.group && !isCouch())) return padMove(e.key.slice(5).toLowerCase());     // rows of different lengths
     focusCard(i + m[e.key]);
   } else if (e.key === "Enter" || (e.key === " " && S.sel)) {
     if (e.target !== el) return;      // Play has the focus, not the card
@@ -4319,13 +4952,27 @@ document.addEventListener("keydown", (e) => {
     e.preventDefault();       // things that act like buttons work from the keyboard too
     return t.click();
   }
+  const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable;
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+    e.preventDefault();
+    return openCommands();
+  }
+  if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "z" && !typing) {
+    e.preventDefault();
+    return doUndo();
+  }
+  if (e.key === "?" && !typing) {
+    e.preventDefault();
+    return $("#modal").classList.contains("show") ? undefined : showKeys();
+  }
   if (e.key === "/" && document.activeElement.tagName !== "INPUT" && document.activeElement.tagName !== "TEXTAREA") {
     e.preventDefault();
     $("#q").focus();
   }
   if (e.key === "Escape") {
     if ($(".moremenu.show")) closeMore();
-    else if ($("#modal").classList.contains("show")) closeModal();
+    else if ($("#modal").classList.contains("show")) tryClose();
+    else if ($("#side").classList.contains("open")) toggleDrawer(false);
     else if (S.sel) stopSelect();
     else if ($("#detail").classList.contains("show")) closeDetail();
     else {
@@ -4354,9 +5001,11 @@ function padActive() {
   return document.hasFocus() && !document.hidden && (!(S.running && S.running.length) || S.padOverride === runKey());
 }
 /* ---------- controller: D-pad / stick navigation on every page, dialog and setting ---------- */
+const padMenu = () => $(".ctx");
 const PADSEL =
   "button:not([disabled]),a[href],input:not([type=hidden]):not([disabled]),select:not([disabled]),textarea,.card,.nav,.tab,[onclick]";
 function padRoot() {
+  if (padMenu()) return padMenu();
   return $("#modal").classList.contains("show")
     ? $("#modal")
     : $("#detail").classList.contains("show")
@@ -4379,7 +5028,7 @@ function padFocus(el) {
   el.classList.add("padfocus");
   if (!el.matches("button,a,input,select,textarea") && !el.hasAttribute("tabindex")) el.tabIndex = -1;
   el.focus({ preventScroll: true });
-  el.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "smooth" });
+  el.scrollIntoView({ block: "nearest", inline: "nearest", behavior: lessMotion() ? "auto" : "smooth" });
 }
 function padMove(dir) {
   const all = padTargets();
@@ -4457,11 +5106,12 @@ function padPress() {
   el.click();
 }
 function padBack() {
-  if ($("#modal").classList.contains("show")) return closeModal();
+  if (padMenu()) return closeCtx(true);
+  if ($("#modal").classList.contains("show")) return tryClose();
   if ($("#detail").classList.contains("show")) return closeDetail();
   if (document.activeElement && /^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName))
     return document.activeElement.blur();
-  if (S.view.kind !== "all") return setView({ kind: "all", label: "All games" });
+  if (viewKey(S.view) !== viewKey(startView())) return goHome();
 }
 function padScroll(dy) {
   const box = $("#modal").classList.contains("show")
@@ -4556,8 +5206,8 @@ function pad() {
       }
     }
     if (hit("x") && !det && !mod) randomPick();
-    if (hit("lb") && !mod) couchStep(-1);
-    if (hit("rb") && !mod) couchStep(1);
+    if (hit("lb") && !mod) det ? stepGameTab(-1) : couchStep(-1);
+    if (hit("rb") && !mod) det ? stepGameTab(1) : couchStep(1);
     if (hit("start")) toggleCouch();
     if (hit("select") && !mod) openSettings();
     if (st.ry) padScroll(st.ry * 22);
@@ -4593,15 +5243,17 @@ document.addEventListener("mousedown", () =>
 /* ---------- boot ---------- */
 $("#q").addEventListener("input", (e) => {
   S.q = e.target.value;
-  if (S.view.kind === "page") setView({ kind: "all" });
-  else renderGrid();
+  if (S.view.kind === "page") {
+    if (!S.q.trim()) return;
+    setView({ kind: "all" });
+  } else renderGrid();
 });
 $("#sort").value = S.sort;
 $("#sort").onchange = (e) => {
-  S.sort = e.target.value;
-  localStorage.setItem("gs_sort", S.sort);
-  renderGrid();
+  if (S.view.kind === "page") setView({ kind: "all" });
+  setSort(e.target.value, false);
 };
+$("#group").onchange = (e) => setGroup(e.target.value);
 const sz = localStorage.getItem("gs_size");
 if (sz) {
   $("#size").value = sz;
@@ -4657,8 +5309,14 @@ setTimeout(makeThumbs, 8000);
 }
 S.deck = !!new URLSearchParams(location.search).get("deck") || /Valve|SteamOS|Steam Deck/i.test(navigator.userAgent);
 if (S.deck) document.body.classList.add("deck");
-load().then(() => {
-  api("/api/settings").then((x) => (S.settings = x));
+S._place = 0;
+api("/api/settings").then((x) => {
+  S.settings = x;
+  const v = startView();
+  if (S.view.kind === "all") (S.view = v), ($("#vtitle").textContent = v.label);
+}).catch(() => {}).then(load).then(() => {
+  // a new install (its first scan was under an hour ago): say hello once
+  if (S.settings && !S.settings.welcomed && !isCouch() && Date.now() / 1000 - (S.settings.library_created || Date.now() / 1000) < 3600 && !new URLSearchParams(location.search).get("game")) showWelcome();
   api("/api/update/auto", {}).catch(() => {});
   poll();
   document.addEventListener("visibilitychange", () => {

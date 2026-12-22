@@ -138,7 +138,8 @@ def themed(page: str) -> str:
     ui = load_config().get("ui") or {}
     theme = ui.get("theme") if ui.get("theme") in THEMES else THEMES[0]
     size = ui.get("size") if ui.get("size") in (100, 125, 150, 175, 200) else 0
-    return page.replace('<html lang="en">', f'<html lang="en" data-theme="{theme}" data-size="{size}">', 1)
+    motion = "less" if ui.get("motion") == "less" else "system"
+    return page.replace('<html lang="en">', f'<html lang="en" data-theme="{theme}" data-size="{size}" data-motion="{motion}">', 1)
 
 
 def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updater: "Updater", sizes: "Sizes | None" = None):
@@ -583,6 +584,16 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
                         self.route("/api/game/refresh", {"id": gid})
                     n += 1
                 return {"changed": n}
+            if path == "/api/games/restore":  # undo: put these back as they were
+                n = 0
+                for x in (b.get("items") or [])[:20000]:
+                    if not isinstance(x, dict) or not db.get(x.get("id") or ""):
+                        continue
+                    self.route("/api/game/meta", {"id": x["id"], "status": str(x.get("status") or ""),
+                                                  "collections": [str(c) for c in x.get("collections") or []]})
+                    self.route("/api/game/flag", {"id": x["id"], "favorite": x.get("favorite"), "hidden": x.get("hidden")})
+                    n += 1
+                return {"changed": n}
             if path == "/api/discs/check":
                 ids = [g["id"] for g in discs.games()] if b.get("all") else [i for i in b.get("ids") or [] if db.get(i)]
                 discs.add(ids)
@@ -668,11 +679,13 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
             if path == "/api/pick":
                 return {"path": pick_path(b.get("kind", "file"), b.get("start", ""))}
             if path == "/api/settings":
+                if isinstance(b.get("ui"), dict):         # one choice at a time: keep the others
+                    b["ui"] = {**(load_config().get("ui") or {}), **b["ui"]}
                 old_sgdb = load_config().get("steamgriddb_key") or ""
                 update_config(**{k: b[k] for k in ("sources", "folders", "emulators", "steamgriddb_key", "proton", "wineprefix",
                                                    "show_uninstalled", "hide_beaten", "auto_update", "perf_defaults", "backup_before_launch",
                                                    "steam_sync", "autostart", "drop", "auto_hide_nongames", "recap", "battery_saver",
-                                                   "couch_on_controller", "window_ready", "discord", "ui") if k in b})
+                                                   "couch_on_controller", "window_ready", "discord", "ui", "smart", "welcomed") if k in b})
                 if b.get("auto_hide_nongames"):
                     threading.Thread(target=hide_non_games, args=(db,), daemon=True).start()
                 if "autostart" in b:
