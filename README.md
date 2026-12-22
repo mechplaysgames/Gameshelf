@@ -27,6 +27,17 @@ That's it. Gameshelf opens in its own app window and appears in your app menu, w
 
 The window uses a Chromium-family browser (Chromium, Chrome, Brave, Edge or Vivaldi) in app mode if you have one. Otherwise it uses Firefox with a separate Gameshelf profile, set up as an app window with no tabs or address bar, so it never opens in your own browser.
 
+## Being tested right now (1.31.0)
+
+These are new in 1.31.0. They pass the automated tests, but haven't been confirmed yet with real games, emulators and cloud accounts:
+
+- **Zipped ROMs** (`.zip` and `.7z`): do they show up, and do they start?
+- **PS3 games kept as folders:** do they show up, and do they start in RPCS3?
+- **Save backups and Restore** for GameCube, Wii, PSP, Switch (Ryujinx), RetroArch, mGBA and melonDS. **Switch is the least certain.**
+- **Getting save backups from the cloud** on another PC or a Steam Deck.
+
+**Before you use Restore with one of these, copy any save you can't afford to lose somewhere safe yourself.** Tried one? [Say how it went](https://github.com/mechplaysgames/Gameshelf/issues), also when it worked: the console, the emulator and what happened. Please leave out anything private.
+
 ## What it finds automatically
 | Source | How games launch |
 |---|---|
