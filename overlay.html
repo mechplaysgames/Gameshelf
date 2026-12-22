@@ -43,7 +43,9 @@ async function api(path, body) {
 let game = null, sel = 0, armed = false, busy = false;
 const fmt = (s) => { const m = Math.floor(s / 60); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`; };
 
-function resume() { window.close(); }          // the app hides the overlay and the game gets focus back
+// The app stops any navigation here and hides the overlay (nothing is loaded), and the game gets focus back. Not window.close(): that destroys the
+// overlay's window, and the next Select + Start stopped with a JavaScript error.
+function resume() { location.href = "http://resume.invalid/"; }
 function library() { location.href = "/?from=overlay"; }
 
 async function quit() {
@@ -113,7 +115,7 @@ function padLoop() {
     if (Math.abs(q.axes[1] || 0) < 0.3) centered[p.index] = true;      // ignore a stick until it has rested in the middle
     const ay = centered[p.index] ? q.axes[1] || 0 : 0;
     const st = { up: b(12) || ay < -0.6, down: b(13) || ay > 0.6, a: b(0), b: b(1), start: b(9) };
-    const was = prev[p.index] || {};
+    const was = prev[p.index] || { start: st.start };      // Start still held from the combo isn't a press
     if (ready) {
       if (st.up && !was.up) once("up", p.index, () => move(-1));
       if (st.down && !was.down) once("down", p.index, () => move(1));

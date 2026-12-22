@@ -103,6 +103,21 @@ class Opening(unittest.TestCase):
         wc.assert_not_called()
 
 
+class Overlay(unittest.TestCase):
+    def test_opening_it_leaves_the_window_where_it_was(self):
+        update_config(desktop_app=True)
+        (DATA_DIR / "desktop/failed").unlink(missing_ok=True)
+        _env.write(APP, "#!/bin/sh\nexit 0\n", 0o755)
+        for port, args in ((8766, []), (9000, ["--url=http://127.0.0.1:9000/"])):
+            with mock.patch.object(gs_app, "PORT", port), mock.patch.object(gs_app.subprocess, "Popen") as popen:
+                self.assertTrue(gs_app.open_overlay())
+            self.assertEqual(popen.call_args[0][0], [str(APP), *args, "--overlay"])
+
+    def test_resume_never_closes_its_window(self):
+        page = (_env.REPO / "overlay.html").read_text()
+        self.assertIn('function resume() { location.href = "http://resume.invalid/"; }', page)     # window.close() destroys it
+
+
 class ReadyInTheTray(unittest.TestCase):
     """At start-up the app window opens hidden in the tray, so opening Gameshelf later is instant."""
 

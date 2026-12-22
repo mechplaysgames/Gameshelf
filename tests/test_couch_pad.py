@@ -27,7 +27,7 @@ class GameHasTheController(unittest.TestCase):
         const handlers = {{}};
         const window = {{ addEventListener: (k, f) => (handlers[k] = f) }};
         const S = {{ running: [] }};
-        const diag = () => {{}};
+        const diag = () => {{}}, active = () => {{}};
         {block()}
         const out = [];
         const ok = () => out.push(padAllowed());

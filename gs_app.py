@@ -526,6 +526,8 @@ def prepare_window():
 def open_overlay():
     """Show the in-game overlay on top of the game (needs Gameshelf's app window)."""
     app = desktop_app_command(f"http://127.0.0.1:{PORT}/")
+    if app and PORT == 8766:
+        app = app[:1]           # no address: given one, the window leaves couch mode for the library (8766 is its default)
     if not app:
         log("overlay: Gameshelf's app window isn't installed, so the overlay can't open")
         return False

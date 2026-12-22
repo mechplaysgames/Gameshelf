@@ -894,6 +894,7 @@ function padAllowed() {
 }
 window.addEventListener("focus", () => {
   if (padBlocked) diag("pad-back", { running: S.running.length });
+  active();
   padBlocked = false;       // you came back to Gameshelf yourself
   padBlockTold = false;
 });
