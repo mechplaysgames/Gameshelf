@@ -17,8 +17,10 @@ from gs_util import log
 EV_KEY = 0x01
 BTN_GAMEPAD = 0x130          # BTN_SOUTH / A: every gamepad has it
 BTN_SELECT, BTN_START, BTN_MODE = 0x13A, 0x13B, 0x13C
+BTN_TL, BTN_TR = 0x136, 0x137     # LB / RB
 EVENT = struct.Struct("llHHi")          # struct input_event: timeval, type, code, value
-COMBOS = {"select+start": {BTN_SELECT, BTN_START}, "guide": {BTN_MODE}, "guide+select": {BTN_MODE, BTN_SELECT}}
+COMBOS = {"select+start": {BTN_SELECT, BTN_START}, "guide": {BTN_MODE}, "guide+select": {BTN_MODE, BTN_SELECT},
+          "select+rb": {BTN_SELECT, BTN_TR}, "select+lb": {BTN_SELECT, BTN_TL}}
 
 
 def has_key(caps_hex: str, code: int) -> bool:

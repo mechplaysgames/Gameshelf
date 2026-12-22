@@ -10,7 +10,7 @@ NOT_CALLS = {
     "couch.html": {"async", "calc", "log", "min", "repeat", "screen", "sounds", "translate", "translateY", "var"},
     "ui.html": {"async", "automatically", "away", "by", "card", "code", "date", "download", "esc", "file", "game", "here",
                 "host", "it", "itself", "library", "limit", "menu", "min", "minmax", "not", "online", "played", "prefix",
-                "project", "repeat", "size", "start", "syncing", "too", "tool", "upscaling", "var", "version", "week"},
+                "calc", "gradient", "project", "repeat", "size", "start", "syncing", "too", "tool", "upscaling", "var", "version", "week"},
     "phone.html": {"esc", "phone", "var"},
     "overlay.html": set(),
     "padmap.js": set(),

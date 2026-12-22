@@ -515,6 +515,13 @@ class Library:
             if src.get("folders", True):
                 run("folder", import_folder_games, cfg["folders"])
                 run("rom", import_roms, cfg["folders"])
+            import gs_stores  # noqa: PLC0415 (it builds on this file)
+            if src.get("itch", True):
+                run("itch", gs_stores.import_itch)
+            if src.get("bottles", True):
+                run("bottles", gs_stores.import_bottles)
+            if src.get("wine", True):
+                run("wine", gs_stores.import_wine_stores)
             self.merge(found, cfg.get("folders"))
             if not cfg.get("library_created"):
                 update_config(library_created=int(time.time()) + 600)

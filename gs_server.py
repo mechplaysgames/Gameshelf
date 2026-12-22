@@ -59,6 +59,7 @@ from gs_emulators import (
 from gs_saves import (BACKUP_DIR, cloud_connect, cloud_info, cloud_upload, ludusavi_cmd, save_backup)
 from gs_launch import (previous_version, vtuple)
 from gs_emu import (game_settings, save_game_settings)
+import gs_discs
 import gs_obs
 import gs_thumbs
 import gs_vault
@@ -79,6 +80,7 @@ from gs_cleanup import (
     remove_leftovers,
     Sizes,
 )
+from gs_stores import (detected as stores_detected)
 from gs_sharing import (build_share_page, PAIRING, PHONE, phone_cfg, phone_info)
 from gs_deck import (add_gameshelf_to_steam, deck_setup, deck_status)
 
@@ -128,6 +130,17 @@ def version_group(db, g) -> list:
 
 
 TOKEN = secrets.token_urlsafe(24)
+THEMES = ("midnight", "oled", "contrast", "ocean", "forest", "violet")
+
+
+def themed(page: str) -> str:
+    """The page with your theme and size on it from the start (no flash of the default look)."""
+    ui = load_config().get("ui") or {}
+    theme = ui.get("theme") if ui.get("theme") in THEMES else THEMES[0]
+    size = ui.get("size") if ui.get("size") in (100, 125, 150, 175, 200) else 0
+    return page.replace('<html lang="en">', f'<html lang="en" data-theme="{theme}" data-size="{size}">', 1)
+
+
 def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updater: "Updater", sizes: "Sizes | None" = None):
     def waiting_for(gid: str) -> str | None:
         """A game Gameshelf started that's still waiting for umu to download Proton (first launch after a release)."""
@@ -143,6 +156,7 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
         return next((Path(p) for p in screenshots(db, g) if shot_key(p) == f), None)
 
     sizes = sizes or Sizes(db)
+    discs = gs_discs.Checker(db)
     ui_path = HERE / "ui.html"
 
     class H(BaseHTTPRequestHandler):
@@ -186,13 +200,13 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
             u = urllib.parse.urlparse(self.path)
             q = dict(urllib.parse.parse_qsl(u.query))
             if u.path == "/":
-                page = ui_path.read_text().replace("__TOKEN__", TOKEN).replace("__VERSION__", VERSION)
+                page = themed(ui_path.read_text()).replace("__TOKEN__", TOKEN).replace("__VERSION__", VERSION)
                 return self.send(200, page, "text/html; charset=utf-8", {"Cache-Control": "no-store"})
             if u.path == "/couch":        # couch mode: the living-room view
-                page = (HERE / "couch.html").read_text().replace("__TOKEN__", TOKEN)
+                page = themed((HERE / "couch.html").read_text()).replace("__TOKEN__", TOKEN)
                 return self.send(200, page, "text/html; charset=utf-8", {"Cache-Control": "no-store"})
             if u.path == "/overlay":      # the in-game overlay (opened by the controller combo)
-                page = (HERE / "overlay.html").read_text().replace("__TOKEN__", TOKEN)
+                page = themed((HERE / "overlay.html").read_text()).replace("__TOKEN__", TOKEN)
                 return self.send(200, page, "text/html; charset=utf-8", {"Cache-Control": "no-store"})
             if u.path == "/padmap.js":    # turns controllers the browser doesn't recognise into the standard layout
                 return self.send(200, (HERE / "padmap.js").read_text(), "text/javascript; charset=utf-8", {"Cache-Control": "no-store"})
@@ -295,6 +309,8 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
                 if game_exe(g):
                     pg["wine_prefix"] = {"path": game_prefix(g), "shared": bool(gex.get("prefix_shared")) and not gex.get("prefix"),
                                          "custom": bool(gex.get("prefix"))}
+                pg["launches"] = gex.get("launches") or []
+                pg["disc_check"] = gex.get("disc_check")
                 pg["recordings"] = [r for r in (gex.get("recordings") or [])[-10:]][::-1]
                 ov = overlay_profile(db, [pg])
                 if not ov:
@@ -306,6 +322,13 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
                                  {"Content-Disposition": f'attachment; filename="{name}"'})
             if u.path == "/api/debug":
                 return self.send(200, {"text": debug_info(db, q.get("id"), launcher)})
+            if u.path == "/api/game/log":      # the log of one of a game's last launches
+                g = db.get(q.get("id", ""))
+                from gs_launch import history_log  # noqa: PLC0415
+                text = history_log(g["id"], q["t"]) if g and (q.get("t") or "").isdigit() else None
+                return self.send(200, {"text": text}) if text is not None else self.send(404, {"error": "That log isn't kept any more"})
+            if u.path == "/api/discs":
+                return self.send(200, discs.report())
             if u.path == "/api/screens":
                 g = db.get(q.get("id", ""))
                 return self.send(200, [shot_info(g, p) for p in screenshots(db, g)] if g else [])
@@ -373,7 +396,7 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
                                                     "heroic": [str(r) for r, _ in heroic_roots()],
                                                     "lutris": [str(p) for p in (HOME / ".local/share/lutris/pga.db",
                                                                HOME / ".var/app/net.lutris.Lutris/data/lutris/pga.db") if p.exists()],
-                                                    "umu": which_any("umu-run")}})
+                                                    "umu": which_any("umu-run"), **stores_detected()}})
             self.send(404, {"error": "unknown"})
 
         def do_POST(self):
@@ -543,6 +566,35 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
                 upd["locked"] = json.dumps(sorted(locked))
                 db.update(g["id"], **upd)
                 return public(db.get(g["id"]), True)
+            if path == "/api/games/bulk":     # one change to several games at once
+                n = 0
+                for gid in dict.fromkeys(b.get("ids") or []):
+                    g = db.get(gid)
+                    if not g:
+                        continue
+                    if "status" in b:
+                        self.route("/api/game/meta", {"id": gid, "status": b["status"]})
+                    if b.get("collection"):
+                        now = (overlay_profile(db, [public(g)]) or [{}])[0].get("collections") or []
+                        self.route("/api/game/meta", {"id": gid, "collections": [*now, str(b["collection"])]})
+                    if "favorite" in b or "hidden" in b:
+                        self.route("/api/game/flag", {"id": gid, **{k: b[k] for k in ("favorite", "hidden") if k in b}})
+                    if b.get("refresh"):
+                        self.route("/api/game/refresh", {"id": gid})
+                    n += 1
+                return {"changed": n}
+            if path == "/api/discs/check":
+                ids = [g["id"] for g in discs.games()] if b.get("all") else [i for i in b.get("ids") or [] if db.get(i)]
+                discs.add(ids)
+                return {"ok": True, "games": len(ids)}
+            if path == "/api/discs/stop":
+                discs.stop()
+                return {"ok": True}
+            if path == "/api/highlight":
+                if not gs_obs.CURRENT:
+                    raise RuntimeError("Gameshelf isn't recording a game right now")
+                r = gs_obs.CURRENT.highlight()
+                return {**r, "message": f"Highlight {r['count']} at {gs_obs.stamp(r['at'])}"}
             if path == "/api/game/link":
                 # you say these are versions of the same game: link them (and whatever each is already linked to)
                 a, b2 = db.get(b["id"]), db.get(b["other"])
@@ -620,7 +672,7 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
                 update_config(**{k: b[k] for k in ("sources", "folders", "emulators", "steamgriddb_key", "proton", "wineprefix",
                                                    "show_uninstalled", "hide_beaten", "auto_update", "perf_defaults", "backup_before_launch",
                                                    "steam_sync", "autostart", "drop", "auto_hide_nongames", "recap", "battery_saver",
-                                                   "couch_on_controller", "window_ready") if k in b})
+                                                   "couch_on_controller", "window_ready", "discord", "ui") if k in b})
                 if b.get("auto_hide_nongames"):
                     threading.Thread(target=hide_non_games, args=(db,), daemon=True).start()
                 if "autostart" in b:

@@ -65,6 +65,47 @@ def split_launch_options(raw: str) -> tuple[list[str], list[str], dict]:
     return post, pre, env
 
 
+HISTORY_KEEP = 10
+HISTORY_LOG_MAX = 400_000      # the start and the end of a very long log are what matter
+
+
+def history_dir(gid: str) -> Path:
+    return DATA_DIR / "logs/history" / re.sub(r"[^A-Za-z0-9]+", "_", gid)[-80:]
+
+
+def add_history(db: "DB", gid: str, start: int, entry: dict, logpath: Path):
+    """Remember this launch (the last 10 per game), with a copy of its log."""
+    d = history_dir(gid)
+    d.mkdir(parents=True, exist_ok=True)
+    try:
+        with open(logpath, "rb") as f:
+            data = f.read(HISTORY_LOG_MAX // 2)
+            size = os.fstat(f.fileno()).st_size
+            if size > HISTORY_LOG_MAX:
+                f.seek(-HISTORY_LOG_MAX // 2, os.SEEK_END)
+                data += b"\n\n... (the middle of this long log was left out) ...\n\n"
+            data += f.read()
+        (d / f"{start}.log").write_bytes(data)
+    except OSError as e:
+        log("launch history: couldn't keep the log:", repr(e))
+    with db.lock:
+        g = db.get(gid)
+        if not g:
+            return
+        old = json.loads(g.get("extra") or "{}").get("launches") or []
+        keep = [{"start": start, **entry}, *old][:HISTORY_KEEP]
+        set_extra(db, gid, launches=keep)
+    names = {f"{x['start']}.log" for x in keep}
+    for f in d.glob("*.log"):
+        if f.name not in names:
+            f.unlink(missing_ok=True)
+
+
+def history_log(gid: str, start) -> str | None:
+    f = history_dir(gid) / f"{int(start)}.log"
+    return f.read_text(errors="replace") if f.is_file() else None
+
+
 class Launcher:
     FAIL_SECONDS = 25      # a Windows game that dies faster than this (with an error) "didn't start"
     GOOD_SECONDS = 90      # ...and one that runs this long "works" with that Proton
@@ -321,6 +362,8 @@ class Launcher:
                         except Exception as e:  # noqa: BLE001
                             log("diagnose:", repr(e))
                     set_extra(self.db, gid, **ex)
+                    add_history(self.db, gid, start, {"code": rc, "seconds": secs, "proton": pname, "why": (ex["last_exit"].get("why") or {}).get("why"),
+                                                      "forced": bool(getattr(p, "gs_force_quit", False))}, logpath)
                     cur = self.db.get(gid)
                 if cur and secs >= 60:
                     self.db.update(gid, playtime=(cur.get("playtime") or 0) + secs // 60)

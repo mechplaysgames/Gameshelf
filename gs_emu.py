@@ -520,6 +520,10 @@ SETTINGS = {
          "Video/Anisotropic Filter Override"),
         ("scale", "Upscaling filter", [("Bilinear", "Bilinear"), ("Nearest", "Nearest"), ("FidelityFX Super Resolution", "FSR (sharper)")],
          "Video/Output Scaling Mode"),
+        ("xfloat", "Sound and physics accuracy (SPU XFloat)", [("Approximate", "Approximate (RPCS3's default)"),
+                                                               ("Accurate", "Accurate (slower; can bring back missing sounds)"),
+                                                               ("Relaxed", "Relaxed (faster)"), ("Inaccurate", "Inaccurate (fastest)")],
+         "Core/SPU XFloat Accuracy"),
     ],
 }
 

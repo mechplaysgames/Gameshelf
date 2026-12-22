@@ -85,7 +85,7 @@ class Server(unittest.TestCase):
         gid = (games["games"] if isinstance(games, dict) else games)[0]["id"]
         for path in ["/api/status", "/api/settings", "/api/stats", "/api/storage", "/api/wishlist", "/api/duplicates",
                      "/api/protons", "/api/tools", "/api/profiles", "/api/plan", "/api/health_check", "/api/deck",
-                     "/api/emulators/health", "/api/emu_display", "/api/cloud", "/api/phone", "/api/screens",
+                     "/api/emulators/health", "/api/emu_display", "/api/discs", "/api/cloud", "/api/phone", "/api/screens",
                      "/api/recomps", "/api/game?id=" + urllib.request.quote(gid)]:
             with self.subTest(path=path):
                 self.assertIsInstance(self.get(path), (dict, list))
@@ -274,6 +274,26 @@ class Server(unittest.TestCase):
         g = self.get("/api/games")
         g = g if isinstance(g, list) else g["games"]
         self.assertIn("parts", g[0])
+
+    def test_changing_several_games(self):
+        ids = [g["id"] for g in self.get("/api/games")][:2]
+        self.assertEqual(self.get("/api/games/bulk", body={"ids": [*ids, "nope"], "status": "backlog", "collection": "Bulk", "favorite": 1})["changed"], 2)
+        now = {g["id"]: g for g in self.get("/api/games")}
+        for i in ids:
+            self.assertEqual((now[i]["status"], now[i]["collections"], bool(now[i]["favorite"])), ("backlog", ["Bulk"], True))
+        self.get("/api/games/bulk", body={"ids": ids, "status": "", "favorite": 0})
+        self.assertFalse(any(g["status"] for g in self.get("/api/games") if g["id"] in ids))
+
+    def test_theme_is_on_the_page_from_the_start(self):
+        self.get("/api/settings", body={"ui": {"theme": "oled", "size": 125}})
+        for path in ("/", "/couch"):
+            self.assertIn('data-theme="oled" data-size="125"', urllib.request.urlopen(self.base + path).read().decode()[:300])
+        self.get("/api/settings", body={"ui": {"theme": '"><script>', "size": 9}})
+        self.assertIn('data-theme="midnight" data-size="0"', urllib.request.urlopen(self.base + "/").read().decode()[:300])
+
+    def test_highlight_without_a_recording(self):
+        with self.assertRaises(urllib.error.HTTPError):
+            self.get("/api/highlight", body={})
 
     def test_overlay_page(self):
         req = urllib.request.Request(self.base + "/overlay")

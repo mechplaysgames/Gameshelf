@@ -153,7 +153,7 @@ USER_SET_EXTRA = ("rating", "notes", "plan_hours", "fixes", "perf", "proton", "a
 
 
 # info background jobs fill in that the library grid doesn't show (only a game's own page does)
-QUIET_KEYS = {"steamf", "hltb", "news", "size"}
+QUIET_KEYS = {"steamf", "hltb", "news", "size", "launches", "disc_check"}
 
 
 def set_extra(db: "DB", gid: str, **kv):

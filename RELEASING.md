@@ -11,6 +11,7 @@
 | `gs_identify.py` | working out what a ROM or game folder really is |
 | `gs_steam.py` | Steam: its shortcut file (non-Steam games in Game Mode), library folders, whether it's running |
 | `gs_sources.py` | importers (Steam, Heroic, Lutris, your folders, ROMs) and library sync |
+| `gs_stores.py` | more importers: itch.io, Bottles, and EA/Ubisoft/Battle.net games inside Wine prefixes |
 | `gs_watch.py` | watching your game folders (inotify) so new games are added within seconds |
 | `gs_online.py` | info from the web: ProtonDB, HowLongToBeat, Steam news, co-op/age tags, cover choices |
 | `gs_metadata.py` | covers, artwork and descriptions; one-time SteamGridDB upgrade when a key is added |
@@ -23,13 +24,15 @@
 | `couch.html` | couch mode: the living-room view at /couch |
 | `overlay.html` | the in-game overlay page, shown by the app window |
 | `padmap.js` | shared by the pages: reads a controller in the standard layout, including controllers the browser doesn't recognise (their raw layout comes from `gs_controllers.layouts`) |
-| `gs_obs.py` | recording with OBS (a small obs-websocket client) and filing the videos |
+| `gs_obs.py` | recording with OBS (a small obs-websocket client), filing the videos, highlights and chapters |
 | `gs_emu.py` | DuckStation/PCSX2/RPCS3 up close: settings folders, disc IDs, settings checks, per-game settings |
+| `gs_discs.py` | disc check: PS1/PS2 images against Redump's list, PS3 copies for missing parts |
+| `gs_discord.py` | Discord status over Discord's local socket |
 | `gs_saves.py` | save backups (Ludusavi) and cloud copies (rclone) |
 | `gs_ge.py` | fetching each new GE-Proton release in the background, and spotting a launch that's waiting for one |
 | `gs_thumbs.py` | small copies of covers for the library, couch mode and the phone page (made once in the background, or by the app window) |
 | `gs_vault.py` | the save vault: versioned PS1/PS2/PS3 save backups before each launch, putting back one game's saves |
-| `gs_launch.py` | launching games and the self-updater (self-test before switching, going back to the previous version) |
+| `gs_launch.py` | launching games, launch history and the self-updater (self-test before switching, going back to the previous version) |
 | `gs_installs.py` | installing and updating games: recomps, GitHub projects, Heroic installs |
 | `gs_system.py` | autostart, debug info, screenshots, file picker |
 | `gs_view.py` | how games are grouped (versions) and shaped for the UI |

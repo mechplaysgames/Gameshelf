@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 import threading
 import time
+import urllib.error
+import urllib.request
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
@@ -40,6 +43,7 @@ from gs_db import (DB, set_extra)
 from gs_steam import (fill_steam_store_cache, owned_steam_appids, sync_steam)
 from gs_sources import (Library, wait_for_drives)
 from gs_watch import FolderWatcher
+import gs_obs
 from gs_obs import Recorder
 from gs_pad import PadArrival, PadWatcher
 from gs_view import running_games as _running_games
@@ -68,6 +72,7 @@ fills in covers, artwork and info. Click Play and it launches the right way for 
   gameshelf            open the library window (starts the background service if needed)
   gameshelf serve      run the background service in the foreground (for debugging)
   gameshelf scan       rescan all sources once and exit
+  gameshelf highlight  mark this moment in the OBS recording that's running (for a keyboard shortcut)
 """
 
 SELFTEST_PAGES = ("/", "/couch", "/overlay", "/api/status", "/api/games", "/api/tools")
@@ -406,6 +411,13 @@ def serve():
                    should_listen=lambda: overlay_on and bool(_running_games(launcher)),
                    combo=ocfg.get("overlay_combo", "select+start"), hold=float(ocfg.get("overlay_hold", 1.0)),
                    on_wake=arrival.wake if arrival else None).start()
+    if ocfg.get("highlight_combo", "select+rb"):
+        def mark():                  # marks the moment in the recording; nothing pops up, or it would be in the video
+            gs_obs.CURRENT.highlight()
+        PadWatcher(mark, should_listen=lambda: bool(gs_obs.CURRENT and gs_obs.CURRENT.status.get("recording")),
+                   combo=ocfg.get("highlight_combo", "select+rb"), hold=0.3).start()
+    from gs_discord import Presence  # noqa: PLC0415
+    Presence(db, lambda: _running_games(launcher)).start()
     srv.serve_forever()
 
 
@@ -578,6 +590,19 @@ def main(argv=None):
         subprocess.Popen([sys.executable, str(HERE / "gameshelf.py"), "serve"],
                          stdout=open(LOG_FILE, "a"), stderr=subprocess.STDOUT, start_new_session=True)
         return 0
+    if cmd == "highlight":           # for a keyboard shortcut: marks this moment in the recording that's running
+        try:
+            base = f"http://127.0.0.1:{PORT}"
+            tok = re.search(r'const TOKEN = "([^"]+)"', http_get(base + "/overlay", timeout=5, raw=True).decode())
+            req = urllib.request.Request(base + "/api/highlight", data=b"{}", headers={"X-Token": tok.group(1) if tok else ""})
+            with urllib.request.urlopen(req, timeout=8) as r:
+                print(json.loads(r.read()).get("message"))
+            return 0
+        except urllib.error.HTTPError as e:
+            print(json.loads(e.read() or b"{}").get("error", e))
+        except (OSError, ValueError) as e:
+            print("Gameshelf isn't running:", e)
+        return 1
     if cmd == "sync-steam":
         print(json.dumps(sync_steam(DB()), indent=2))
         return 0

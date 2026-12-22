@@ -421,7 +421,7 @@ def load_config() -> dict:
         except json.JSONDecodeError:
             log("config.json unreadable - starting fresh")
     changed = False
-    defaults = {"sources": {"steam": True, "heroic": True, "lutris": True, "folders": True},
+    defaults = {"sources": {"steam": True, "heroic": True, "lutris": True, "itch": True, "bottles": True, "wine": True, "folders": True},
                 "folders": None, "emulators": None, "steamgriddb_key": "",
                 "proton": "GE-Proton", "wineprefix": str(HOME / "Games/umu/umu-default"),
                 "show_uninstalled": False, "hide_beaten": False, "auto_update": True, "update_repo": UPDATE_REPO,

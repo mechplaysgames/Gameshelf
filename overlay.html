@@ -57,10 +57,16 @@ async function quit() {
   busy = false; armed = false; render();
 }
 
+async function highlight() {
+  try { const r = await api("/api/highlight", {}); game.highlights = r.count; render(); $("#msg").textContent = r.message; }
+  catch (e) { $("#msg").textContent = e.message; }
+}
+
 function buttons() {
   return [
     { label: "▶ Resume", key: "B", act: resume },
     { label: armed ? "⏹ Press again to quit" : "⏹ Quit game", key: armed ? "A" : "", act: quit, danger: true, off: !game || busy },
+    ...(game && game.recording ? [{ label: game.highlights ? `★ Mark a highlight (${game.highlights} so far)` : "★ Mark a highlight", key: "", act: highlight }] : []),
     { label: "☰ Go to Gameshelf", key: "", act: library },
   ];
 }
@@ -122,7 +128,7 @@ async function load() {
   try {
     const st = await api("/api/status");
     const r = (st.running || [])[0] || null;
-    game = r && { ...r, recording: st.recording && st.recording.recording === r.id };
+    game = r && { ...r, recording: st.recording && st.recording.recording === r.id, highlights: (st.recording || {}).highlights };
   } catch { game = null; }
   render();
 }

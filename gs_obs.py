@@ -20,6 +20,7 @@ import time
 from pathlib import Path
 
 from gs_util import HOME, flatpaks, log
+from gs_db import set_extra
 
 OBS_FLATPAK = "com.obsproject.Studio"
 CURRENT: "Recorder | None" = None        # the running recorder, for the overlay's "● Recording"
@@ -261,6 +262,24 @@ def file_recording(src: str, folder: Path, series: str) -> Path:
     return dest
 
 
+MIN_CHAPTER = 10        # YouTube: chapters are at least 10 seconds long, the first one is at 0:00, and there are 3 or more
+
+
+def stamp(sec: float) -> str:
+    s = int(sec)
+    return f"{s // 3600}:{s // 60 % 60:02d}:{s % 60:02d}" if s >= 3600 else f"{s // 60}:{s % 60:02d}"
+
+
+def chapters(marks: list[float]) -> str:
+    """Highlight times as YouTube chapters, ready to paste into a description."""
+    out, last = ["0:00 Start"], 0.0
+    for m in sorted(marks):
+        if m - last >= MIN_CHAPTER:
+            out.append(f"{stamp(m)} Highlight {len(out)}")
+            last = m
+    return "\n".join(out)
+
+
 # --------------------------------------------------------------------------- #
 # Watching for games to record
 # --------------------------------------------------------------------------- #
@@ -325,6 +344,24 @@ class Recorder:
             self.active[g["id"]] = {"failed": True}
             self.note(f"Couldn't start recording {g['title']}: {e}")
 
+    def highlight(self) -> dict:
+        """Mark this moment of the recording. {"at": seconds, "count": marks so far}."""
+        gid, a = next(((i, x) for i, x in self.active.items() if x.get("started")), (None, None))
+        if not a:
+            raise RuntimeError("Gameshelf isn't recording a game right now")
+        at = time.time() - a["since"]
+        try:                    # OBS knows best: it leaves out pauses and its own start-up time
+            with OBS() as obs:
+                at = obs.call("GetRecordStatus")["outputDuration"] / 1000
+        except (OSError, OBSError, KeyError, TypeError) as e:
+            log("highlight: using Gameshelf's own clock:", repr(e))
+        marks = a.setdefault("marks", [])
+        if not marks or at - marks[-1] >= 2:         # not twice for one press
+            marks.append(round(at, 1))
+            log(f"highlight {len(marks)} in {a['series']} at {stamp(at)}")
+        self.status = {**self.status, "highlights": len(marks)}
+        return {"at": at, "count": len(marks)}
+
     def end(self, gid: str):
         a = self.active.pop(gid, {})
         self.status = {}
@@ -343,13 +380,14 @@ class Recorder:
         def move():
             try:
                 dest = file_recording(out, Path(a["folder"]), a["series"])
-                cur = self.db.get(gid)
-                if cur:
-                    ex = json.loads(cur.get("extra") or "{}")
-                    ex.setdefault("recordings", []).append({"file": str(dest), "time": int(time.time()),
-                                                            "minutes": int((time.time() - a["since"]) // 60)})
-                    ex["recordings"] = ex["recordings"][-200:]
-                    self.db.update(gid, extra=json.dumps(ex))
+                rec = {"file": str(dest), "time": int(time.time()), "minutes": int((time.time() - a["since"]) // 60)}
+                if a.get("marks"):
+                    rec["chapters"] = chapters(a["marks"])
+                    dest.with_name(dest.stem + " - chapters.txt").write_text(rec["chapters"] + "\n")
+                with self.db.lock:
+                    cur = self.db.get(gid)
+                    if cur:
+                        set_extra(self.db, gid, recordings=[*(json.loads(cur.get("extra") or "{}").get("recordings") or []), rec][-200:])
                 self.note(f"Saved the recording as {dest.name}.")
             except OSError as e:
                 self.note(f"Recording saved, but couldn't move it into {a['folder']}: {e}")

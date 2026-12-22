@@ -12,10 +12,22 @@
   --accent: #ff7a45;
   --accent2: #ffb38f;
   --ok: #62d394;
+  --top1: #0e1117;
+  --top2: #0b0d12;
+  --side: #0c0e13;
   --r: 12px;
 }
+/* themes (Settings → Look): only the colours change */
+[data-theme="oled"] { --bg: #000; --panel: #080a0e; --panel2: #10131a; --line: #1d222d; --top1: #000; --top2: #000; --side: #000; }
+[data-theme="contrast"] { --bg: #000; --panel: #0b0b0b; --panel2: #161616; --line: #7d7d7d; --text: #fff; --mute: #d6d6d6; --accent: #ffd400; --accent2: #ffe873; --top1: #000; --top2: #000; --side: #000; }
+[data-theme="ocean"] { --bg: #07111a; --panel: #0d1b27; --panel2: #132636; --line: #20394d; --mute: #8fa8ba; --accent: #37b6ff; --accent2: #a5dcff; --top1: #0b1824; --top2: #08131d; --side: #08131d; }
+[data-theme="forest"] { --bg: #0a100c; --panel: #111b14; --panel2: #18261c; --line: #26392b; --mute: #90a696; --accent: #6fce7c; --accent2: #b9edbf; --top1: #0e1711; --top2: #0b120d; --side: #0b120d; }
+[data-theme="violet"] { --bg: #0e0a16; --panel: #171124; --panel2: #1f1831; --line: #32284b; --mute: #a196b8; --accent: #b48cff; --accent2: #dcc8ff; --top1: #140e20; --top2: #100b19; --side: #100b19; }
 * {
   box-sizing: border-box;
+}
+html {
+  zoom: var(--z, 1);
 }
 html,
 body {
@@ -45,7 +57,7 @@ button {
   display: grid;
   grid-template-columns: 232px 1fr;
   grid-template-rows: 56px 1fr;
-  height: 100vh;
+  height: calc(100vh / var(--z, 1));
 }
 /* top bar */
 .top {
@@ -55,7 +67,7 @@ button {
   gap: 12px;
   padding: 0 16px;
   border-bottom: 1px solid var(--line);
-  background: linear-gradient(#0e1117, #0b0d12);
+  background: linear-gradient(var(--top1), var(--top2));
 }
 .brand {
   font-weight: 800;
@@ -72,7 +84,7 @@ button {
   border-radius: 7px;
   background: conic-gradient(from 200deg, var(--accent), #ffcf6b, #ff4f7b, var(--accent));
   display: inline-block;
-  box-shadow: 0 0 18px #ff7a4566;
+  box-shadow: 0 0 18px color-mix(in srgb, var(--accent) 40%, transparent);
 }
 .search {
   flex: 1;
@@ -116,8 +128,8 @@ button {
   white-space: nowrap;
 }
 .btn:hover {
-  border-color: #3a4257;
-  background: #1c2130;
+  border-color: color-mix(in srgb, var(--line) 75%, #fff);
+  background: color-mix(in srgb, var(--panel2) 88%, #fff);
 }
 .btn.danger {
   background: #7a2230;
@@ -131,7 +143,7 @@ button {
   font-weight: 700;
 }
 .btn.primary:hover {
-  background: #ff8c5e;
+  background: color-mix(in srgb, var(--accent) 85%, #fff);
 }
 .btn.ghost {
   background: transparent;
@@ -171,7 +183,7 @@ select.btn {
   border-right: 1px solid var(--line);
   overflow: auto;
   padding: 12px 10px 30px;
-  background: #0c0e13;
+  background: var(--side);
 }
 .side h4 {
   margin: 16px 10px 6px;
@@ -194,7 +206,7 @@ select.btn {
   background: var(--panel2);
 }
 .nav.on {
-  background: #ff7a4518;
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
   color: var(--accent2);
 }
 .nav small {
@@ -376,7 +388,7 @@ select.btn {
   position: absolute;
   inset: 0;
   background:
-    linear-gradient(180deg, #0a0c1000 30%, #0a0c10cc 75%, var(--bg)), linear-gradient(90deg, #0a0c10d0, #0a0c1000 60%);
+    linear-gradient(180deg, transparent 30%, color-mix(in srgb, var(--bg) 80%, transparent) 75%, var(--bg)), linear-gradient(90deg, color-mix(in srgb, var(--bg) 82%, transparent), #0a0c1000 60%);
 }
 .hcontent {
   position: absolute;
@@ -506,7 +518,7 @@ select.btn {
   border: 1px solid var(--line);
   border-radius: 16px;
   width: min(760px, 100%);
-  max-height: 90vh;
+  max-height: calc(90vh / var(--z, 1));
   overflow: auto;
   box-shadow: 0 30px 80px #000;
 }
@@ -1096,6 +1108,17 @@ body.kids .kidshide {
     width: auto;
   }
 }
+.cfoot{display:flex;gap:8px;justify-content:space-between}.cfoot span{overflow:hidden;text-overflow:ellipsis;line-height:1.5}.cfoot .cstore{flex:0 1 auto;opacity:.75;text-align:right}
+.card.picked .poster{outline:4px solid var(--accent);outline-offset:-4px}.card.picked .poster::after{content:"✓";position:absolute;top:8px;left:8px;width:26px;height:26px;border-radius:50%;background:var(--accent);color:#160b05;display:grid;place-items:center;font-weight:800;z-index:3}
+.selecting .play-mini{display:none}.selecting .main{padding-bottom:90px}
+.bulk{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:25;display:flex;flex-wrap:wrap;gap:8px;align-items:center;background:var(--panel2);border:1px solid var(--accent);border-radius:14px;padding:10px 14px;box-shadow:0 14px 40px #000c;width:max-content;max-width:calc(100% - 32px)}
+.bulk:empty{display:none}.bulk .in{width:170px;padding:5px 9px}.bulk b{min-width:80px}
+.more{position:relative;display:inline-flex}.moremenu{display:none;position:absolute;top:calc(100% + 6px);left:0;z-index:20;min-width:210px;padding:6px;background:var(--panel2);border:1px solid var(--line);border-radius:12px;box-shadow:0 16px 40px #000c}
+.moremenu.show{display:block}.moremenu button{display:block;width:100%;text-align:left;background:none;border:0;border-radius:8px;padding:9px 12px}.moremenu button:hover,.moremenu button:focus{background:color-mix(in srgb,var(--accent) 18%,transparent);outline:none}
+.hist{margin-top:10px;border-top:1px solid var(--line);padding-top:8px}.hist summary{cursor:pointer;color:var(--mute)}.hist .row{padding:7px 0;border-bottom:1px solid var(--line)}.hist .row:last-child{border:0}
+.logbox{white-space:pre-wrap;font:12px/1.5 monospace;background:var(--bg);padding:12px;border-radius:9px;max-height:calc(60vh / var(--z,1));overflow:auto}
+.themes{margin-bottom:14px;display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:10px}.theme{background:var(--panel2);border:2px solid var(--line);border-radius:12px;padding:8px;text-align:left}.theme span{display:block;height:54px;border-radius:8px;margin-bottom:8px;border:1px solid #ffffff22}.theme[aria-pressed="true"]{border-color:var(--accent)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .biosdrop{margin-top:12px;padding:16px;border:2px dashed var(--line,#444);border-radius:12px;text-align:center;color:var(--mute);cursor:pointer;font-size:13px}
 .biosdrop.over,.biosdrop:hover{border-color:var(--acc,#7c5cff);color:inherit}
 .achbar{height:8px;border-radius:6px;background:var(--line,#333);overflow:hidden;margin:4px 0 10px}
@@ -1106,7 +1129,7 @@ body.kids .kidshide {
 .achrow.locked{opacity:.55}.achrow .achdate{flex:none;white-space:nowrap}
 .shotgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:8px}
 .shotgrid img{width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:8px;cursor:pointer;background:#0003}
-.lb{position:relative;background:#000;border-radius:16px;overflow:hidden}.lb>img{width:100%;display:block;max-height:78vh;object-fit:contain}
+.lb{position:relative;background:#000;border-radius:16px;overflow:hidden}.lb>img{width:100%;display:block;max-height:calc(78vh / var(--z,1));object-fit:contain}
 .lbnav{position:absolute;top:45%}.lbbar{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 14px;color:#ccc;font-size:13px;flex-wrap:wrap}
 .sgrp h4{display:flex;align-items:center;gap:6px;cursor:pointer;user-select:none;border-radius:6px;padding:4px 0;margin:8px 10px 2px}
 .sgrp h4:hover{color:#c9cfdb}
@@ -1120,36 +1143,46 @@ body.kids .kidshide {
 <div class="app">
   <div class="top">
     <div class="brand"><i></i>Gameshelf</div>
-    <div class="search"><input id="q" placeholder="Search — try “ps2 coop short” or “unplayed rpg”  ( / )" autocomplete="off" title="Words like ps2, steam, coop, short, long, unplayed, backlog, rpg, 90s, 4★ or gold filter your games; anything else searches titles. Put words in quotes to search them as text."></div>
-    <select class="btn" id="sort" title="Sort">
+    <div class="search"><input id="q" aria-label="Search" placeholder="Search — try “ps2 coop short” or “unplayed rpg”  ( / )" autocomplete="off" title="Words like ps2, steam, coop, short, long, unplayed, backlog, rpg, 90s, 4★ or gold filter your games; anything else searches titles. Put words in quotes to search them as text."></div>
+    <select class="btn" id="sort" title="Sort" aria-label="Sort">
       <option value="recent">Recently played</option><option value="name">A → Z</option>
       <option value="added">Recently added</option><option value="playtime">Most played</option><option value="year">Release date</option><option value="rating">Your rating</option>
     </select>
-    <input type="range" id="size" min="120" max="240" value="158" title="Cover size" style="width:90px;accent-color:var(--accent)">
+    <input type="range" id="size" min="120" max="240" value="158" title="Cover size" aria-label="Cover size" style="width:90px;accent-color:var(--accent)">
     <div class="tb">
       <span class="status" id="status"><span class="dot"></span><span>Ready</span></span>
-      <button class="btn" onclick="randomPick()" title="What should I play?">🎲</button>
-      <button class="btn" onclick="toggleCouch()" title="Couch mode (controller, fullscreen)">🎮</button>
+      <button class="btn" onclick="randomPick()" title="What should I play?" aria-label="What should I play?">🎲</button>
+      <button class="btn" onclick="toggleCouch()" title="Couch mode (controller, fullscreen)" aria-label="Couch mode (controller, fullscreen)">🎮</button>
       <button class="btn" onclick="openAdd()">＋ Add game</button>
       <span id="profbtn"></span>
-      <button class="btn ghost kidshide" onclick="openSettings()" title="Settings">⚙</button>
+      <button class="btn ghost kidshide" onclick="openSettings()" title="Settings" aria-label="Settings">⚙</button>
     </div>
   </div>
   <aside class="side" id="side"></aside>
   <main class="main" id="main">
     <div class="couchnav" id="couchnav"></div>
-    <div class="bar"><h2 id="vtitle">All games</h2><span class="count" id="vcount"></span><span id="qchips" class="row" style="gap:6px;flex-wrap:wrap;margin-left:10px"></span></div>
+    <div class="bar"><h2 id="vtitle">All games</h2><span class="count" id="vcount"></span><span id="qchips" class="row" style="gap:6px;flex-wrap:wrap;margin-left:10px"></span><button class="btn sm ghost kidshide" id="selbtn" style="margin-left:auto" onclick="startSelect()" title="Pick several games to change at once (or Ctrl-click them)">☑ Select</button></div>
     <div class="grid" id="grid"></div>
   </main>
 </div>
 <section class="detail" id="detail"></section>
 <div class="modal" id="modal"><div class="sheet" id="sheet"></div></div>
-<div class="toast" id="toast"></div>
+<div class="bulk" id="bulk" role="toolbar" aria-label="Change the selected games"></div>
+<div class="toast" id="toast" role="status"></div>
 <div id="runbar" style="display:none;position:fixed;left:50%;transform:translateX(-50%);top:64px;z-index:30;background:#1d2330;border:1px solid var(--accent);border-radius:30px;padding:8px 10px 8px 16px;gap:10px;align-items:center;box-shadow:0 10px 30px #000a"><span></span><button class="btn sm" id="runquit" style="display:none" onclick="forceQuit(this.dataset.id,this)">⏹ Force quit</button><button class="btn sm" onclick="S.padOverride=runKey();this.parentNode.style.display='none'">Use controller anyway</button></div>
 
 <script src="/padmap.js"></script>
 <script>
 const TOKEN = "__TOKEN__";
+/* Interface size: a 4K screen without display scaling would show everything tiny, so Automatic grows with the window. */
+function applySize() {
+  const set = +document.documentElement.dataset.size || 0;
+  const z = set ? set / 100 : innerWidth > 2600 ? Math.min(2, Math.round((innerWidth / 2560) * 20) / 20) : 1;
+  document.documentElement.style.setProperty("--z", z);
+  return z;
+}
+applySize();
+window.addEventListener("resize", applySize);
 const S = {
   games: [],
   view: { kind: "all" },
@@ -1306,7 +1339,7 @@ function renderSide() {
       return Object.entries(m).sort((a, b) => b[1] - a[1]);
     };
   const nav = (kind, val, label, n) =>
-    `<div class="nav ${S.view.kind === kind && S.view.val === val ? "on" : ""}" onclick="setView(${esc(JSON.stringify({ kind, val, label }))})"><span>${esc(label)}</span><small>${n}</small></div>`;
+    `<div class="nav ${S.view.kind === kind && S.view.val === val ? "on" : ""}" role="button" tabindex="0" onclick="setView(${esc(JSON.stringify({ kind, val, label }))})"><span>${esc(label)}</span><small>${n}</small></div>`;
   const off = S.games.filter((g) => !g.installed && !g.hidden).length,
     hid = S.games.filter((g) => g.hidden).length;
   $("#side").innerHTML = `<h4>Library</h4>${nav(
@@ -1328,7 +1361,7 @@ function renderSide() {
     const c = shown.filter((g) => g.primary && g.status === k).length;
     return c ? nav("status", k, l, c) : "";
   }).join("")}
-   <h4>Insights</h4>${nav("page", "stats", "📊 Play stats", "")}${nav("page", "storage", "💾 Storage", "")}${nav("page", "wish", "🛒 Wishlist", S.wishN || "")}${nav("page", "recomps", "🧩 Recomp finder", "")}${nav("page", "dups", "🧬 Duplicates", "")}${nav("page", "plan", "📋 Backlog planner", "")}${nav("page", "health", "🩺 Health check", "")}${nav("page", "shots", "📷 Screenshots", "")}<div class="nav" onclick="openShare()"><span>🔗 Share my collection</span><small></small></div>
+   <h4>Insights</h4>${nav("page", "stats", "📊 Play stats", "")}${nav("page", "storage", "💾 Storage", "")}${nav("page", "wish", "🛒 Wishlist", S.wishN || "")}${nav("page", "recomps", "🧩 Recomp finder", "")}${nav("page", "dups", "🧬 Duplicates", "")}${nav("page", "plan", "📋 Backlog planner", "")}${nav("page", "health", "🩺 Health check", "")}${nav("page", "discs", "💿 Disc check", "")}${nav("page", "shots", "📷 Screenshots", "")}<div class="nav" role="button" tabindex="0" onclick="openShare()"><span>🔗 Share my collection</span><small></small></div>
    ${(() => {
      const m = {};
      live.forEach((g) => (g.collections || []).forEach((c) => (m[c] = (m[c] || 0) + 1)));
@@ -1423,6 +1456,7 @@ function foldSide() {
       grp.dataset.k = key;
       n.setAttribute("onclick", `toggleSide(${JSON.stringify(key)})`);
       n.setAttribute("tabindex", "0");
+      n.setAttribute("role", "button");
       n.innerHTML = `<span class="chev">▸</span>${esc(title)}<small class="scount"></small>`;
       const body = document.createElement("div");
       body.className = "sbody";
@@ -1450,6 +1484,7 @@ function toggleSide(k) {
   if (g) g.classList.toggle("open", st[k]);
 }
 function setView(v) {
+  if (S.sel) stopSelect();
   S.view = v;
   S._page = null;
   $("#vtitle").textContent = v.label || (v.kind === "decade" ? v.val + "s" : "All games");
@@ -1487,7 +1522,7 @@ function fitCover(img) {
    screen's pixel density, rounded up to one of the sizes Gameshelf keeps. */
 function coverUrl(url, cssW) {
   if (!url || !/^\/img\?/.test(url)) return url;
-  const need = (cssW || cardPx()) * (window.devicePixelRatio || 1);
+  const need = (cssW || cardPx()) * (window.devicePixelRatio || 1) * applySize();
   return url + "&w=" + (need <= 240 ? 240 : need <= 360 ? 360 : need <= 480 ? 480 : 640);
 }
 let _cardPx = 0;
@@ -1515,14 +1550,15 @@ function phEl(t) {
   return d;
 }
 function cardHtml(g) {
-  return `<div class="card ${g.installed ? "" : "off"}" tabindex="0" data-id="${esc(g.id)}" onclick="openGame(this.dataset.id)" onkeydown="cardKey(event,this)">
-   <div class="poster">${poster(g)}<div class="badges"><span class="chip">${esc(g.store)}</span><span style="display:flex;gap:4px">${g.protondb && PDB[g.protondb] && g.protondb !== "pending" ? `<span class="chip pdb pdb-${g.protondb}" title="ProtonDB: ${PDB[g.protondb]}">${PDB[g.protondb]}</span>` : ""}${g.status === "beaten" ? '<span class="chip beat" title="Beaten">✔</span>' : ""}${g.favorite ? '<span class="chip star">★</span>' : ""}${achDone(g) ? '<span class="chip" title="Every achievement unlocked">🏆</span>' : ""}</span></div>
+  return `<div class="card ${g.installed ? "" : "off"}" tabindex="0" data-id="${esc(g.id)}" aria-label="${esc(g.title)}" onclick="cardClick(event,this)" onkeydown="cardKey(event,this)">
+   <div class="poster">${poster(g)}<div class="badges"><span></span><span style="display:flex;gap:4px">${g.protondb && PDB[g.protondb] && g.protondb !== "pending" ? `<span class="chip pdb pdb-${g.protondb}" title="ProtonDB: ${PDB[g.protondb]}">${PDB[g.protondb]}</span>` : ""}${g.status === "beaten" ? '<span class="chip beat" title="Beaten">✔</span>' : ""}${g.favorite ? '<span class="chip star">★</span>' : ""}${achDone(g) ? '<span class="chip" title="Every achievement unlocked">🏆</span>' : ""}</span></div>
    ${g.versions > 1 && g.primary ? `<span class="vbadge">${g.versions} versions</span>` : ""}${g.update_available ? '<span class="ubadge">UPDATE</span>' : ""}
-   ${g.installed ? `<button class="play-mini" title="Play" onclick="event.stopPropagation();play(${jsq(g.id)})">▶</button>` : ""}</div>
-   <div class="cname">${esc(g.title)}</div><div class="csub">${g.installed ? (g.last_played ? ago(g.last_played) : esc(g.platform)) : "Not installed"}</div></div>`;
+   ${g.installed ? `<button class="play-mini" title="Play" aria-label="Play ${esc(g.title)}" onclick="event.stopPropagation();play(${jsq(g.id)})">▶</button>` : ""}</div>
+   <div class="cname">${esc(g.title)}</div><div class="csub cfoot"><span>${g.installed ? (g.last_played ? ago(g.last_played) : esc(g.platform)) : "Not installed"}</span><span class="cstore" title="${esc(g.store)}">${esc(g.store)}</span></div></div>`;
 }
 function renderGrid() {
   if (S.view.kind === "page") return renderPage();
+  $("#selbtn").style.display = "";
   const list = visible();
   const grid = $("#grid");
   $("#vcount").textContent = `${list.length} game${list.length == 1 ? "" : "s"}`;
@@ -1547,6 +1583,76 @@ function renderGrid() {
     return n;
   });
   grid.replaceChildren(...nodes);
+  if (S.sel) markPicked();
+}
+
+/* ---------- select several games ---------- */
+function cardClick(e, el) {
+  if (S.sel || e.ctrlKey || e.metaKey) return pickCard(el, e.shiftKey);
+  openGame(el.dataset.id);
+}
+function pickCard(el, range) {
+  if (!S.sel) {
+    if (S.profile && S.profile.kids) return;
+    S.sel = new Set();
+  }
+  const id = el.dataset.id;
+  if (range && S._lastPick) {
+    const c = [...document.querySelectorAll("#grid .card")];
+    const [a, b] = [c.findIndex((x) => x.dataset.id === S._lastPick), c.indexOf(el)].sort((x, y) => x - y);
+    if (a >= 0) c.slice(a, b + 1).forEach((x) => S.sel.add(x.dataset.id));
+  } else S.sel.has(id) ? S.sel.delete(id) : S.sel.add(id);
+  S._lastPick = id;
+  markPicked();
+}
+function markPicked() {
+  document.querySelectorAll("#grid .card").forEach((c) => {
+    const on = !!S.sel && S.sel.has(c.dataset.id);
+    c.classList.toggle("picked", on);
+    S.sel ? c.setAttribute("aria-pressed", on) : c.removeAttribute("aria-pressed");
+  });
+  const bar = $("#bulk");
+  document.body.classList.toggle("selecting", !!S.sel);
+  if (!S.sel) return (bar.innerHTML = "");
+  const n = S.sel.size;
+  if (!bar.innerHTML)
+    bar.innerHTML = `<b id="bulkn"></b>
+     <select class="btn sm" aria-label="Set status" onchange="bulk({status:this.value==='none'?'':this.value},this)"><option value="" selected disabled>Set status…</option>${STATUSES.map(([k, l]) => `<option value="${k}">${l}</option>`).join("")}<option value="none">No status</option></select>
+     <input class="in" aria-label="Add to collection" list="bulkcolls" placeholder="+ Add to collection" onkeydown="if(event.key==='Enter'&&this.value.trim())bulk({collection:this.value.trim()},this)"><datalist id="bulkcolls">${[...new Set(S.games.flatMap((x) => x.collections || []))].map((c) => `<option value="${esc(c)}">`).join("")}</datalist>
+     <button class="btn sm" onclick="bulk({favorite:1},this)">★ Favorite</button>
+     <button class="btn sm" onclick="bulk({hidden:${S.view.kind === "hidden" ? 0 : 1}},this)">${S.view.kind === "hidden" ? "Unhide" : "Hide"}</button>
+     <button class="btn sm" onclick="bulk({refresh:1},this)">↻ Refresh info</button>
+     <button class="btn sm ghost" onclick="document.querySelectorAll('#grid .card').forEach((c)=>S.sel.add(c.dataset.id));markPicked()">Select all</button>
+     <button class="btn sm primary" onclick="stopSelect()">Done</button>`;
+  $("#bulkn").textContent = `${n} selected`;
+}
+function startSelect() {
+  if (S.view.kind === "page") return toast("Open a list of games first");
+  if (S.sel) return stopSelect();
+  S.sel = new Set();
+  markPicked();
+}
+function stopSelect() {
+  S.sel = null;
+  markPicked();
+}
+async function bulk(change, el) {
+  const ids = [...S.sel];
+  if (!ids.length) {
+    if (el.tagName === "SELECT") el.value = "";
+    return toast("Pick some games first");
+  }
+  if (change.hidden && ids.length > 1 && !confirm(`Hide ${ids.length} games? They stay in Filters → Hidden, where you can unhide them.`)) return;
+  try {
+    const r = await api("/api/games/bulk", { ids, ...change });
+    toast(`${r.changed} game${r.changed === 1 ? "" : "s"} changed`);
+    if (el.tagName === "INPUT" || el.tagName === "SELECT") el.value = "";
+    if ("hidden" in change) S.sel.clear();
+    await load();
+    markPicked();
+  } catch (e) {
+    toast(e.message, 1);
+  }
 }
 
 /* ---------- detail ---------- */
@@ -1582,11 +1688,13 @@ async function openGame(id) {
     <div class="actions">${g.installed ? `<button class="btn primary play" onclick="play(${jsq(g.id)})">▶ Play</button><button class="btn" id="detailquit" style="display:${(S.running || []).some((r) => r.id === g.id && r.can_quit) ? "" : "none"}" title="Close the game if it froze or won't quit" onclick="forceQuit(${jsq(g.id)},this)">⏹ Force quit</button>` : g.source === "heroic" ? `<button class="btn primary play" onclick="heroicInstall(${jsq(g.id)})">⬇ Install with Heroic</button>` : `<button class="btn primary play" onclick="play(${jsq(g.id)})">Install in ${esc(g.store === "Steam" ? "Steam" : "Heroic")}</button>`}
      <button class="btn" onclick="flag('favorite',${g.favorite ? 0 : 1})">${g.favorite ? "★ Favorited" : "☆ Favorite"}</button>
      <button class="btn" onclick="openEdit()">✎ Edit</button>
-     <button class="btn" onclick="openCovers()">🖼 Change cover</button>
-     <button class="btn" onclick="planAdd(${jsq(g.id)})">📋 Add to plan</button>
-     <button class="btn" onclick="refreshMeta()">↻ Refresh info</button>
-     ${g.installed ? `<button class="btn" onclick="troubleshoot()">🩺 Troubleshoot</button>` : ""}
-     <button class="btn ghost kidshide" onclick="${g.source === "manual" ? "removeGame()" : `flag('hidden',${g.hidden ? 0 : 1})`}">${g.source === "manual" ? "Remove" : g.hidden ? "Unhide" : "Hide"}</button></div>
+     <span class="more"><button class="btn" id="morebtn" aria-haspopup="menu" aria-expanded="false" aria-label="More actions" onclick="toggleMore(event)">⋯ More</button>
+     <div class="moremenu" role="menu" onclick="closeMore()">
+     <button role="menuitem" onclick="openCovers()">🖼 Change cover</button>
+     <button role="menuitem" onclick="planAdd(${jsq(g.id)})">📋 Add to plan</button>
+     <button role="menuitem" onclick="refreshMeta()">↻ Refresh info</button>
+     ${g.installed ? `<button role="menuitem" onclick="troubleshoot()">🩺 Troubleshoot</button>` : ""}
+     <button role="menuitem" class="kidshide" onclick="${g.source === "manual" ? "removeGame()" : `flag('hidden',${g.hidden ? 0 : 1})`}">${g.source === "manual" ? "🗑 Remove from Gameshelf" : g.hidden ? "👁 Unhide" : "🚫 Hide"}</button></div></span></div>
    </div></div></div>
    <div class="dbody"><div>${detailExtras(g)}<div class="sec"><h5>Notes</h5><textarea class="in" id="notes" style="min-height:70px" placeholder="Where you left off, codes, tips…" onblur="saveNotes()">${esc(g.notes || "")}</textarea></div><div id="news"></div>${g.description ? `<p>${esc(g.description)}</p>` : `<p style="color:var(--mute)">${g.meta === "pending" ? "Looking up info for this game…" : "No description yet. Use ✎ Edit to add one, or ↻ Refresh info to search again."}</p>`}</div>
    <div class="facts">${[
@@ -1620,6 +1728,20 @@ async function openGame(id) {
   loadExtras(id);
   if (g.steam_appid) loadNews(id);
 }
+function toggleMore(e) {
+  e.stopPropagation();
+  const m = $(".moremenu"),
+    on = m.classList.toggle("show");
+  $("#morebtn").setAttribute("aria-expanded", on);
+  if (on) m.querySelector("button").focus();
+}
+function closeMore() {
+  const m = $(".moremenu.show");
+  if (!m) return;
+  m.classList.remove("show");
+  $("#morebtn").setAttribute("aria-expanded", "false");
+}
+document.addEventListener("click", (e) => e.target.closest(".more") || closeMore());
 function closeDetail() {
   $("#detail").classList.remove("show");
   S.cur = null;
@@ -1815,7 +1937,7 @@ function detailExtras(g) {
   }<div class="row"><input class="in" style="flex:1;padding:5px 9px" list="verlist" id="verpick" placeholder="+ Link another version of this game…" onchange="linkVersion(this.value)">
     <datalist id="verlist">${S.games.filter((x) => !x.hidden && x.id !== g.id && !others.some((o) => o.id === x.id)).map((x) => `<option value="${esc(verOption(x))}">`).join("")}</datalist></div></div>`;
   const st = `<div class="sec"><h5>Status & collections</h5><div class="row" style="flex-wrap:wrap"><select class="btn sm" onchange="setMeta({status:this.value})"><option value="">No status</option>${STATUSES.map(([k, l]) => `<option value="${k}" ${g.status === k ? "selected" : ""}>${l}</option>`).join("")}</select>
-    <div class="chips">${(g.collections || []).map((c, i) => `<span class="chipx">${esc(c)}<button onclick="dropColl(${i})">✕</button></span>`).join("")}
+    <div class="chips">${(g.collections || []).map((c, i) => `<span class="chipx">${esc(c)}<button aria-label="Remove from ${esc(c)}" onclick="dropColl(${i})">✕</button></span>`).join("")}
     <input class="in" style="width:170px;padding:5px 9px" list="colls" placeholder="+ Add to collection" onkeydown="if(event.key==='Enter'&&this.value.trim()){setMeta({collections:[...(S.cur.collections||[]),this.value.trim()]})}"></div></div>
     <datalist id="colls">${[...new Set(S.games.flatMap((x) => x.collections || []))].map((c) => `<option value="${esc(c)}">`).join("")}</datalist></div>`;
   const upd = g.gh_repo
@@ -1831,18 +1953,18 @@ function detailExtras(g) {
       ? `<div class="sec"><h5>Saves</h5><div class="row"><span style="flex:1;color:var(--mute)">${S.tools && S.tools.ludusavi ? (autoBk ? "Backed up automatically before each launch" : "Automatic backups off for this game") : "Not backed up yet: save backups for PC games use Ludusavi, which isn't installed"}</span>
     ${S.tools && S.tools.ludusavi ? `<button class="btn sm" onclick="backup(false)">Back up now</button><button class="btn sm" onclick="backup(true)">Restore</button>` : `<button class="btn sm primary" onclick="installLudusavi(this)">Install Ludusavi (~10 MB)</button>`}</div></div>`
       : "";
-  const emu = g.source === "rom" && ["ps1", "ps2", "ps3"].includes(g.platform)
-    ? `<div class="sec" id="emuset"><h5>Emulator settings</h5><p class="hint" style="margin:0 0 6px">This game's own settings in its emulator: resolution, picture shape${g.platform === "ps3" ? ", patches" : ""} and more.</p><button class="btn sm" onclick="emuSettings()">⚙ Show settings</button></div>`
+  const emu = g.save_vault
+    ? `<div class="sec" id="emuset"><h5>Emulator settings</h5><p class="hint" style="margin:0 0 6px">This game's own settings in its emulator: resolution, picture shape${g.save_vault === "ps3" ? ", patches, sound accuracy" : ""} and more.</p><button class="btn sm" onclick="emuSettings()">⚙ Show settings</button></div>`
     : "";
   const rc = g.record || {};
-  const recs = (g.recordings || []).map((r) => `<br><small style="color:var(--mute)">${esc(r.file.split("/").pop())} · ${new Date(r.time * 1000).toLocaleDateString()}${r.minutes ? " · " + fmtTime(r.minutes) : ""}</small>`).join("");
+  const recs = (g.recordings || []).map((r, i) => `<br><small style="color:var(--mute)">${esc(r.file.split("/").pop())} · ${new Date(r.time * 1000).toLocaleDateString()}${r.minutes ? " · " + fmtTime(r.minutes) : ""}</small>${r.chapters ? ` <button class="btn sm ghost" onclick="copyText(S.cur.recordings[${i}].chapters,'Chapters copied: paste them into the video description')">Copy ${r.chapters.split("\n").length - 1} highlights</button>` : ""}`).join("");
   const rec = `<div class="sec" id="recsec"><h5>Recording</h5>
     <label class="row" style="gap:8px"><input type="checkbox" id="rec_on" ${rc.on ? "checked" : ""} onchange="saveRecord()"><span>🔴 Record with OBS whenever I play this</span></label>
     <div class="row" style="flex-wrap:wrap;margin-top:6px;${rc.on ? "" : "display:none"}" id="rec_more">
       <select class="btn sm" id="rec_profile" onchange="saveRecord()"><option value="">OBS's current profile</option>${(S.obsProfiles || []).map((p) => `<option ${rc.profile === p ? "selected" : ""}>${esc(p)}</option>`).join("")}</select>
       <input class="in" style="flex:1;min-width:220px;padding:5px 9px" id="rec_series" value="${esc(rc.series || "")}" placeholder="Series name: ${esc(g.title)}" onchange="saveRecord()">
     </div>
-    ${rc.on ? `<p class="hint" style="margin:6px 0 0">Saved to Videos/${esc(g.title)}/ as “${esc(rc.series || g.title)} - Part N”. OBS starts by itself if it isn't open.</p>` : ""}${recs ? `<p style="margin:6px 0 0"><small>Recorded:</small>${recs}</p>` : ""}</div>`;
+    ${rc.on ? `<p class="hint" style="margin:6px 0 0">Saved to Videos/${esc(g.title)}/ as “${esc(rc.series || g.title)} - Part N”. OBS starts by itself if it isn't open. While recording, hold <b>Select + RB</b> for a moment to mark a highlight: you get them as YouTube chapters afterwards.</p>` : ""}${recs ? `<p style="margin:6px 0 0"><small>Recorded:</small>${recs}</p>` : ""}</div>`;
   const wp = g.wine_prefix;
   const autoName = g.proton_auto && g.proton_auto.good ? ((S.protons || []).find((p) => p.value === g.proton_auto.good) || { name: g.proton_auto.good }).name : "";
   const wine = wp
@@ -1865,7 +1987,7 @@ function detailExtras(g) {
     ${isWin ? `<label class="f" style="margin-top:10px"><span>Controller mode</span><select class="in" onchange="setCtl('controller_mode', this.value)">${Object.entries((S.ctl && S.ctl.modes) || { auto: "Automatic" }).map(([k, v]) => `<option value="${k}" ${(g.controller_mode || "auto") === k ? "selected" : ""}>${esc(v)}</option>`).join("")}</select></label>
       <p class="hint" style="margin:-4px 0 6px">Automatic works for most games. Xbox: for games that only understand Xbox controllers. PlayStation: PlayStation button prompts, light bar and haptics. DualShock 4 mode: for games that know the PS4 pad but not the DualSense. Steam's layout: uses Steam's copy of your controller and its key mappings.</p>` : ""}
     <small style="color:var(--mute)">${real.length ? "Connected: " + real.map((c) => esc(c.name)).join(", ") + (copy ? " · Steam's copy of your controller is hidden from games Gameshelf starts, so presses don't count twice" : "") : "No controller connected right now."}</small></div>`;
-  return lastExitLine(g) + vers + upd + st + ctl + rec + emu + wine + saves + '<div id="ach"></div><div id="shots"></div>';
+  return lastExitLine(g) + vers + upd + st + ctl + rec + emu + discSec(g) + wine + saves + '<div id="ach"></div><div id="shots"></div>';
 }
 function dropColl(i) {
   const c = [...(S.cur.collections || [])];
@@ -1981,7 +2103,7 @@ function randomPick() {
   const src = back.length ? back : pool;
   if (!src.length) return toast("No installed games yet");
   const g = src[Math.floor(Math.random() * src.length)];
-  modal(`<header><h3>🎲 How about…</h3><button class="btn ghost" onclick="closeModal()">✕</button></header><div class="body" style="display:flex;gap:20px;align-items:center">
+  modal(`<header><h3>🎲 How about…</h3><button class="btn ghost" onclick="closeModal()" aria-label="Close">✕</button></header><div class="body" style="display:flex;gap:20px;align-items:center">
    <div style="width:160px;flex:none" class="poster">${poster(g, "", 160)}</div><div><h2 style="margin:0 0 6px">${esc(g.title)}</h2><p style="color:var(--mute);margin:0 0 14px">${esc(g.store)} · ${esc(g.platform)}${g.playtime ? ` · ${fmtTime(g.playtime)} played` : " · never played"}</p>
    <p class="hint">${back.length ? "Picked from your backlog." : "Picked from all installed games. Mark games as Backlog to pick from those."}</p>
    <div class="row" style="flex-wrap:wrap"><span class="csub">Or: I've got</span>${[1, 2, 4, 8].map((h) => `<button class="btn sm" onclick="timePick(${h})">${h >= 8 ? "all evening" : h + " hr" + (h > 1 ? "s" : "")}</button>`).join("")}</div></div></div>
@@ -2087,7 +2209,7 @@ async function copyDebug(id) {
       toast("Debug info copied — paste it to Claude");
     } catch (_) {
       modal(
-        `<header><h3>Debug info</h3><button class="btn ghost" onclick="closeModal()">✕</button></header><div class="body"><p class="hint">Copy this and paste it to Claude:</p><textarea class="in" style="min-height:360px;font:12px monospace">${esc(r.text)}</textarea></div>`,
+        `<header><h3>Debug info</h3><button class="btn ghost" onclick="closeModal()" aria-label="Close">✕</button></header><div class="body"><p class="hint">Copy this and paste it to Claude:</p><textarea class="in" style="min-height:360px;font:12px monospace">${esc(r.text)}</textarea></div>`,
       );
     }
   } catch (e) {
@@ -2097,7 +2219,7 @@ async function copyDebug(id) {
 async function showLog(id) {
   const r = await api("/api/debug?id=" + encodeURIComponent(id));
   modal(
-    `<header><h3>Last launch details</h3><button class="btn ghost" onclick="closeModal()">✕</button></header><div class="body"><pre style="white-space:pre-wrap;font:12px/1.5 monospace;background:var(--bg);padding:12px;border-radius:9px;max-height:60vh;overflow:auto">${esc(r.text)}</pre></div><footer><button class="btn" onclick="copyDebug(${jsq(id)})">Copy</button><button class="btn primary" onclick="closeModal()">Close</button></footer>`,
+    `<header><h3>Last launch details</h3><button class="btn ghost" onclick="closeModal()" aria-label="Close">✕</button></header><div class="body"><pre style="white-space:pre-wrap;font:12px/1.5 monospace;background:var(--bg);padding:12px;border-radius:9px;max-height:calc(60vh / var(--z,1));overflow:auto">${esc(r.text)}</pre></div><footer><button class="btn" onclick="copyDebug(${jsq(id)})">Copy</button><button class="btn primary" onclick="closeModal()">Close</button></footer>`,
   );
 }
 function lastExitLine(g) {
@@ -2109,7 +2231,67 @@ function lastExitLine(g) {
     ? `<div style="margin:8px 0 4px"><b>${esc(w.why)}</b><br><span style="color:var(--mute)">${esc(w.fix)}</span>${w.line ? `<pre style="white-space:pre-wrap;font-size:12px;margin:6px 0 0;opacity:.8">${esc(w.line)}</pre>` : ""}</div>
        <div class="row" style="margin-bottom:6px"><button class="btn sm primary" onclick="play(${jsq(g.id)})">↻ Launch again</button>${w.retry_proton ? `<button class="btn sm" onclick="document.querySelector('#winesec')?.scrollIntoView({behavior:'smooth'})" title="Automatic already moves on to the next Proton version on the next launch">Choose a Proton version…</button>` : ""}</div>`
     : "";
-  return `<div class="sec" style="${bad ? "border-color:#ff5d5d80" : ""}"><h5>${w ? "⚠ Didn't start" : "Last launch"}</h5>${why}<div class="row"><span style="flex:1">${bad ? `Closed with error ${x.code} after ${x.seconds}s` : `Ran for ${fmtTime(Math.round(x.seconds / 60)) || "under a minute"}`} · ${ago(x.time)}</span><button class="btn sm" onclick="showLog(${jsq(g.id)})">Show log</button><button class="btn sm" onclick="copyDebug(${jsq(g.id)})">Copy debug info</button></div></div>`;
+  return `<div class="sec" style="${bad ? "border-color:#ff5d5d80" : ""}"><h5>${w ? "⚠ Didn't start" : "Last launch"}</h5>${why}<div class="row"><span style="flex:1">${bad ? `Closed with error ${x.code} after ${x.seconds}s` : `Ran for ${fmtTime(Math.round(x.seconds / 60)) || "under a minute"}`} · ${ago(x.time)}</span><button class="btn sm" onclick="showLog(${jsq(g.id)})">Show log</button><button class="btn sm" onclick="copyDebug(${jsq(g.id)})">Copy debug info</button></div>${launchHistory(g)}</div>`;
+}
+function launchHistory(g) {
+  const l = g.launches || [];
+  if (l.length < 2) return "";
+  const how = (x) => (x.forced ? "Force quit" : x.why ? esc(x.why) : x.code ? `Ended with error ${x.code}` : "Closed normally");
+  return `<details class="hist"><summary>Last ${l.length} launches</summary>${l
+    .map((x) => `<div class="row"><span style="flex:1">${new Date(x.start * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })} · ${x.seconds < 60 ? x.seconds + " s" : fmtTime(Math.round(x.seconds / 60))}<br><small style="color:var(--mute)">${how(x)}${x.proton ? " · " + esc(x.proton) : ""}</small></span><button class="btn sm ghost" onclick="showOldLog(${jsq(g.id)},${x.start})">Log</button></div>`)
+    .join("")}</details>`;
+}
+async function showOldLog(id, t) {
+  try {
+    const r = await api(`/api/game/log?id=${encodeURIComponent(id)}&t=${t}`);
+    S._log = r.text;
+    modal(`<header><h3>Log from ${new Date(t * 1000).toLocaleString()}</h3><button class="btn ghost" onclick="closeModal()" aria-label="Close">✕</button></header><div class="body"><pre class="logbox">${esc(r.text)}</pre></div><footer><button class="btn" onclick="copyText(S._log,'Log copied')">Copy</button><button class="btn primary" onclick="closeModal()">Close</button></footer>`);
+  } catch (e) {
+    toast(e.message, 1);
+  }
+}
+async function copyText(t, msg) {
+  try {
+    await navigator.clipboard.writeText(t);
+    toast(msg);
+  } catch (e) {
+    toast("Couldn't copy it", 1);
+  }
+}
+/* ---------- disc check ---------- */
+const DISC = { good: ["✅", "Verified copy"], intact: ["👍", "Nothing missing"], bad: ["⛔", "Problem found"], unknown: ["❔", "Can't tell"], error: ["⚠️", "Not checked"] };
+function discSec(g) {
+  if (!g.save_vault) return "";
+  const r = g.disc_check,
+    d = r && DISC[r.state];
+  return `<div class="sec" id="discsec"><h5>Disc check</h5><div class="row"><span style="flex:1">${d ? `${d[0]} <b>${d[1]}</b> · ${ago(r.time)}<br><small style="color:var(--mute);white-space:pre-line">${esc(r.text)}</small>` : `<span style="color:var(--mute)">${g.save_vault === "ps3" ? "Check that nothing is missing from this copy." : "Compare this copy with Redump's list of verified discs. Takes up to a minute or two."}</span>`}</span>
+    <button class="btn sm" onclick="checkDisc(${jsq(g.id)},this)">${d ? "Check again" : "Check"}</button></div></div>`;
+}
+async function checkDisc(id, btn) {
+  btn.disabled = true;
+  try {
+    await api("/api/discs/check", { ids: [id] });
+    for (;;) {
+      const r = await api("/api/discs");
+      if (r.now.id !== id && !r.waiting) break;
+      btn.textContent = r.now.id === id && r.now.total ? `${Math.min(99, Math.floor((100 * r.now.done) / r.now.total))}%` : r.now.id === id ? "Checking…" : "Waiting…";
+      await new Promise((f) => setTimeout(f, 800));
+    }
+  } catch (e) {
+    toast(e.message, 1);
+  }
+  if (S.cur && S.cur.id === id) openGame(id);
+}
+async function pageDiscs() {
+  const r = await api("/api/discs");
+  const busy = !!r.now.id;
+  if (busy) setTimeout(() => S.view.kind === "page" && S.view.val === "discs" && !S.cur && renderPage(2), 1500);
+  const done = r.games.filter((g) => g.result).length;
+  return `<p class="csub" style="margin:0 0 14px;white-space:normal">Finds bad and incomplete copies of your PlayStation games. PS1 and PS2 discs are compared with Redump's list of verified discs. PS3 games are only checked for missing parts, because copies that play in RPCS3 are decrypted and never match the originals. Nothing is changed.</p>
+   <div class="sec"><div class="row"><span style="flex:1">${busy ? `Checking <b>${esc(r.now.title || "…")}</b>${r.now.total ? ` · ${Math.min(99, Math.floor((100 * r.now.done) / r.now.total))}%` : ""} · ${r.waiting} waiting` : `${done} of ${r.games.length} games checked`}</span>
+   ${busy ? `<button class="btn" onclick="api('/api/discs/stop',{}).then(()=>setTimeout(()=>renderPage(2),500))">Stop</button>` : `<button class="btn primary" onclick="api('/api/discs/check',{all:true}).then(()=>setTimeout(()=>renderPage(2),400))" ${r.games.length ? "" : "disabled"}>Check all</button>`}</div>
+   ${busy ? "" : '<p class="hint" style="margin:8px 0 0">Every disc is read in full, so a big library can take an hour or more. It runs in the background.</p>'}</div>
+   ${r.games.map((g) => { const x = g.result, d = x && DISC[x.state]; return `<div class="lrow" style="grid-template-columns:28px 1fr auto;padding:8px 0"><span>${d ? d[0] : "·"}</span><div style="min-width:0"><b style="font-weight:600">${esc(g.title)}</b> <small style="color:var(--mute)">${esc(g.platform)}</small><div class="csub" style="white-space:pre-line">${x ? esc(x.text) : "Not checked yet"}</div></div><button class="btn sm ghost" onclick="openGame(${jsq(g.id)})">Open</button></div>`; }).join("") || '<div class="empty">No PS1, PS2 or PS3 games found.</div>'}`;
 }
 /* ---------- achievements ---------- */
 const achPct = (g) => (g.ach_total ? Math.floor((100 * g.ach_got) / g.ach_total) : 0);
@@ -2167,8 +2349,8 @@ function lightbox(i) {
   S._lb = i;
   const x = s[i];
   modal(`<div class="lb"><img src="${x.url}">
-  <button class="btn lbnav" style="left:10px" onclick="lightbox(S._lb-1)" title="Previous (←)">‹</button><button class="btn lbnav" style="right:10px" onclick="lightbox(S._lb+1)" title="Next (→)">›</button>
-  <button class="btn" style="position:absolute;right:10px;top:10px" onclick="closeModal()">✕</button>
+  <button class="btn lbnav" style="left:10px" onclick="lightbox(S._lb-1)" title="Previous (←)" aria-label="Previous (←)">‹</button><button class="btn lbnav" style="right:10px" onclick="lightbox(S._lb+1)" title="Next (→)" aria-label="Next (→)">›</button>
+  <button class="btn" style="position:absolute;right:10px;top:10px" onclick="closeModal()" aria-label="Close">✕</button>
   <div class="lbbar"><span>${esc(x.title || "")} · ${x.t ? new Date(x.t * 1000).toLocaleString() : ""} · ${i + 1} / ${s.length}</span>
    <span class="row"><button class="btn sm" onclick="shotBackground()">Use as background</button><button class="btn sm" onclick="shotFolder()">Open folder</button></span></div></div>`);
   $("#sheet").style.width = "min(1280px,100%)";
@@ -2350,7 +2532,7 @@ async function pick(kind, target) {
 }
 
 function openAdd() {
-  modal(`<header><h3>Add a game</h3><button class="btn ghost" onclick="closeModal()">✕</button></header><div class="body">
+  modal(`<header><h3>Add a game</h3><button class="btn ghost" onclick="closeModal()" aria-label="Close">✕</button></header><div class="body">
  <label class="f"><span>Game file — a .exe, AppImage, Linux program, script or ROM</span><div class="row"><input class="in" id="a_file" placeholder="~/Games/My Game/game.exe"><button class="btn" onclick="pick('file','#a_file')">Browse…</button></div></label>
  <p class="hint">Windows games run through Proton automatically. ROMs open in the right emulator.</p>
  <label class="f"><span>…or a command to run</span><input class="in" id="a_cmd" placeholder="e.g. flatpak run com.example.Game"></label>
@@ -2385,8 +2567,8 @@ async function openEdit() {
   const g = S.cur;
   const L = g.launch || {};
   const isFile = L.type === "file";
-  modal(`<header><h3>Edit ${esc(g.title)}</h3><button class="btn ghost" onclick="closeModal()">✕</button></header><div class="body">
- <div class="tabs">${["Details", "Artwork", "Launch", "Fixes"].map((t, i) => `<div class="tab ${i ? "" : "on"}" onclick="etab(${i})">${t}</div>`).join("")}</div>
+  modal(`<header><h3>Edit ${esc(g.title)}</h3><button class="btn ghost" onclick="closeModal()" aria-label="Close">✕</button></header><div class="body">
+ <div class="tabs">${["Details", "Artwork", "Launch", "Fixes"].map((t, i) => `<div class="tab ${i ? "" : "on"}" role="tab" tabindex="0" onclick="etab(${i})">${t}</div>`).join("")}</div>
  <div class="etab"><label class="f"><span>Name</span><input class="in" id="e_title" value="${esc(g.title)}"></label>
   <label class="f"><span>Description</span><textarea class="in" id="e_desc">${esc(g.description || "")}</textarea></label>
   <div class="row"><label class="f" style="flex:1"><span>Developer</span><input class="in" id="e_dev" value="${esc(g.developer || "")}"></label><label class="f" style="flex:1"><span>Released</span><input class="in" id="e_rel" value="${esc(g.release || "")}"></label></div>
@@ -2553,17 +2735,20 @@ async function openSettings() {
   const s = S.settings;
   const P = s.platforms;
   const det = s.detected;
-  modal(`<header><h3>Settings</h3><button class="btn ghost" onclick="closeModal()">✕</button></header><div class="body">
- <div class="tabs">${["Sources", "Game folders", "Emulators", "Windows games", "Artwork", "Game Mode", "Saves", "Phone", ...(S.deck ? ["Steam Deck"] : []), "Backup", "Updates"].map((t, i) => `<div class="tab ${i ? "" : "on"}" onclick="etab(${i})">${t}</div>`).join("")}</div>
+  modal(`<header><h3>Settings</h3><button class="btn ghost" onclick="closeModal()" aria-label="Close">✕</button></header><div class="body">
+ <div class="tabs">${["Sources", "Game folders", "Emulators", "Windows games", "Artwork", "Game Mode", "Saves", "Phone", ...(S.deck ? ["Steam Deck"] : []), "Backup", "Updates", "Look"].map((t, i) => `<div class="tab ${i ? "" : "on"}" role="tab" tabindex="0" onclick="etab(${i})">${t}</div>`).join("")}</div>
  <div class="etab">${[
    ["steam", "Steam", det.steam],
    ["heroic", "Heroic (Epic, GOG, Amazon)", det.heroic],
    ["lutris", "Lutris", det.lutris],
+   ["itch", "itch.io", det.itch],
+   ["bottles", "Bottles", det.bottles],
+   ["wine", "EA, Ubisoft and Battle.net games inside Wine", det.wine],
    ["folders", "Game & ROM folders", s.folders.map((f) => f.path)],
  ]
    .map(
      ([k, n, d]) =>
-       `<label class="toggle" style="padding-left:0"><input type="checkbox" id="src_${k}" ${s.sources[k] ? "checked" : ""}> <b>${n}</b> <span style="color:var(--mute)">— ${d && d.length ? "found" : "not found"}</span></label>`,
+       `<label class="toggle" style="padding-left:0"><input type="checkbox" id="src_${k}" ${s.sources[k] !== false ? "checked" : ""}> <b>${n}</b> <span style="color:var(--mute)">— ${d && d.length ? "found" : "not found"}</span></label>`,
    )
    .join("")}
    <p class="hint" style="margin-top:10px">Gameshelf checks for new games every 15 minutes and whenever you click Rescan.</p><button class="btn" onclick="rescan()">↻ Rescan now</button>
@@ -2571,7 +2756,10 @@ async function openSettings() {
    <button class="btn sm" onclick="rerunNongames(this)">Check again now</button>
    <label class="toggle" style="padding-left:0;margin-top:12px"><input type="checkbox" id="s_recap" ${s.recap !== false ? "checked" : ""}> Weekly recap notification on Sunday evenings</label>
    <button class="btn sm" onclick="showRecap()">Show this week's recap</button><div class="sec" style="margin-top:14px"><h5>🏆 RetroAchievements</h5><p class="hint" style="margin:0 0 8px">See your RetroAchievements on your emulated games' pages. Your web API key is on retroachievements.org → Settings → Keys. (Steam achievements need nothing: they're read from Steam on this PC.)</p>
-  <div class="row" style="gap:8px;flex-wrap:wrap"><input class="in" id="ra_user" placeholder="Username" style="width:180px" value="${esc(s.ra_user || "")}"><input class="in" id="ra_key" type="password" placeholder="Web API key" style="width:260px" value="${esc(s.ra_key || "")}"><button class="btn sm primary" onclick="raConnect(this)">Connect</button></div></div></div>
+  <div class="row" style="gap:8px;flex-wrap:wrap"><input class="in" id="ra_user" placeholder="Username" style="width:180px" value="${esc(s.ra_user || "")}"><input class="in" id="ra_key" type="password" placeholder="Web API key" style="width:260px" value="${esc(s.ra_key || "")}"><button class="btn sm primary" onclick="raConnect(this)">Connect</button></div></div>
+  <div class="sec"><h5>💬 Discord status</h5><label class="toggle" style="padding-left:0"><input type="checkbox" id="s_dc_on" ${s.discord && s.discord.on ? "checked" : ""}> Show the game I'm playing on my Discord profile <span style="color:var(--mute)">(hidden games are never shown)</span></label>
+  <label class="f" style="max-width:340px"><span>Discord application ID</span><input class="in" id="s_dc_id" inputmode="numeric" placeholder="A long number" value="${esc((s.discord && s.discord.app_id) || "")}"></label>
+  <p class="hint" style="margin:0">Free, once: discord.com/developers/applications → New Application → name it “Gameshelf” → copy its Application ID here. It isn't a password.</p></div></div>
  <div class="etab" style="display:none"><div class="flist" id="flist">${frows()}</div>
    <div class="row" style="margin-top:6px"><button class="btn" onclick="fadd()">＋ Add folder…</button><button class="btn ghost" onclick="fdetect()">Detect from ~/Games again</button></div>
    <div class="sec" style="margin-top:14px"><h5>Drop-in folder</h5><p class="hint" style="margin:0 0 8px">Drop a ROM, disc image or .zip here and Gameshelf works out the console, unzips it, moves it into that console's ROM folder above and adds it with its cover.</p>
@@ -2597,6 +2785,9 @@ async function openSettings() {
      ["rom", "Emulated games (ROMs)"],
      ["heroic", "Heroic (Epic/GOG/Amazon)"],
      ["lutris", "Lutris"],
+     ["itch", "itch.io"],
+     ["bottles", "Bottles"],
+     ["wine", "EA, Ubisoft and Battle.net"],
      ["manual", "Games you added"],
    ]
      .map(
@@ -2631,7 +2822,24 @@ async function openSettings() {
    <p class="hint" style="margin-top:10px">Each update is tested on a copy of your library before it's installed. If it still won't start afterwards, Gameshelf goes back to the version you had.</p>
    ${S.upd && S.upd.skip_version ? `<p class="hint">${esc(S.upd.skip_version)} was rolled back, so it won't be installed by itself. “Check for updates now” tries it again.</p>` : ""}
    ${S.upd && S.upd.previous ? `<p style="margin-top:10px">Something wrong since the last update? <button class="btn sm" onclick="rollBack(this, '${esc(S.upd.previous)}')">Go back to ${esc(S.upd.previous)}</button></p>` : ""}</div>
+ <div class="etab" style="display:none"><h5 style="margin:0 0 10px">Theme</h5><div class="themes">${THEMES.map(([k, l, c]) => `<button class="theme" data-t="${k}" aria-pressed="${document.documentElement.dataset.theme === k}" onclick="setLook('theme','${k}')"><span style="background:linear-gradient(135deg,${c[0]} 55%,${c[1]} 55%)"></span>${l}</button>`).join("")}</div>
+   <p class="hint">Couch mode follows the theme too. True black turns an OLED TV's pixels off, so it's easy on the screen.</p>
+   <label class="f" style="max-width:340px;margin-top:16px"><span>Interface size</span><select class="in" onchange="setLook('size',+this.value)">${[[0, "Automatic (bigger on a 4K screen)"], [100, "100%"], [125, "125%"], [150, "150%"], [175, "175%"], [200, "200%"]].map(([v, l]) => `<option value="${v}" ${+document.documentElement.dataset.size === v ? "selected" : ""}>${l}</option>`).join("")}</select></label></div>
  </div><footer><button class="btn" onclick="closeModal()">Cancel</button><button class="btn primary" onclick="saveSettings()">Save</button></footer>`);
+}
+const THEMES = [
+  ["midnight", "Midnight", ["#11141b", "#ff7a45"]],
+  ["oled", "True black", ["#000", "#ff7a45"]],
+  ["contrast", "High contrast", ["#000", "#ffd400"]],
+  ["ocean", "Ocean", ["#0d1b27", "#37b6ff"]],
+  ["forest", "Forest", ["#111b14", "#6fce7c"]],
+  ["violet", "Violet", ["#171124", "#b48cff"]],
+];
+async function setLook(k, v) {
+  document.documentElement.dataset[k] = v;
+  applySize();
+  document.querySelectorAll(".theme").forEach((b) => b.setAttribute("aria-pressed", b.dataset.t === document.documentElement.dataset.theme));
+  await api("/api/settings", { ui: { theme: document.documentElement.dataset.theme, size: +document.documentElement.dataset.size } });
 }
 function fset(i, k, v) {
   S.settings.folders[i][k] = v;
@@ -2669,6 +2877,9 @@ async function saveSettings() {
       steam: $("#src_steam").checked,
       heroic: $("#src_heroic").checked,
       lutris: $("#src_lutris").checked,
+      itch: $("#src_itch").checked,
+      bottles: $("#src_bottles").checked,
+      wine: $("#src_wine").checked,
       folders: $("#src_folders").checked,
     },
     folders: s.folders,
@@ -2689,6 +2900,7 @@ async function saveSettings() {
     auto_hide_nongames: $("#s_ng").checked,
     recap: $("#s_recap").checked,
     couch_on_controller: $("#s_couchpad").checked,
+    discord: { on: $("#s_dc_on").checked, app_id: $("#s_dc_id").value.replace(/\D/g, "") },
     drop: { enabled: $("#s_drop_en").checked, path: $("#s_drop_path").value.trim() },
   };
   await api("/api/settings", body);
@@ -2832,6 +3044,7 @@ const PDB = {
   pending: "Pending",
 };
 async function renderPage(force) {
+  $("#selbtn").style.display = "none";
   const v = S.view.val;
   if (!force && S._page === v && !(v === "storage" && S._stBusy)) return;
   S._page = v;
@@ -2849,6 +3062,8 @@ async function renderPage(force) {
             ? pageDups()
             : v === "plan"
               ? pagePlan()
+              : v === "discs"
+                ? pageDiscs()
               : v === "health"
                 ? pageHealth()
                 : v === "shots"
@@ -3019,7 +3234,7 @@ async function wlImport(btn) {
 
 /* ---------- cover picker, ProtonDB / HowLongToBeat ---------- */
 async function openCovers(q) {
-  modal(`<header><h3>Change cover</h3><button class="btn ghost" onclick="closeModal()">✕</button></header><div class="body">
+  modal(`<header><h3>Change cover</h3><button class="btn ghost" onclick="closeModal()" aria-label="Close">✕</button></header><div class="body">
   <div class="row"><input class="in" id="cv_q" placeholder="Search under a different name…" value="${esc(q || "")}" onkeydown="if(event.key==='Enter')openCovers(this.value)"><button class="btn" onclick="openCovers($('#cv_q').value)">Search</button><button class="btn" onclick="coverFile()">Use an image file…</button></div>
   <div id="cv_list" class="covers"><p class="hint" style="margin:10px 0;grid-column:1/-1">Looking for covers…</p></div></div>`);
   try {
@@ -3179,7 +3394,7 @@ async function installRt(btn, verbs) {
 async function troubleshoot() {
   const g = S.cur;
   modal(
-    `<header><h3>🩺 Troubleshoot ${esc(g.title)}</h3><button class="btn ghost" onclick="closeModal()">✕</button></header><div class="body" id="ts"><p class="hint">Reading the logs…</p></div>`,
+    `<header><h3>🩺 Troubleshoot ${esc(g.title)}</h3><button class="btn ghost" onclick="closeModal()" aria-label="Close">✕</button></header><div class="body" id="ts"><p class="hint">Reading the logs…</p></div>`,
   );
   try {
     const r = await api("/api/game/troubleshoot", { id: g.id });
@@ -3233,7 +3448,7 @@ async function tsFix(i, j, btn) {
 }
 
 function timePick(h) {
-  modal(`<header><h3>⏱ I've got ${h >= 8 ? "all evening" : h + " hour" + (h > 1 ? "s" : "")}</h3><button class="btn ghost" onclick="closeModal()">✕</button></header><div class="body" id="tp"><p class="hint">Looking through your games…</p></div>
+  modal(`<header><h3>⏱ I've got ${h >= 8 ? "all evening" : h + " hour" + (h > 1 ? "s" : "")}</h3><button class="btn ghost" onclick="closeModal()" aria-label="Close">✕</button></header><div class="body" id="tp"><p class="hint">Looking through your games…</p></div>
   <footer>${[1, 2, 4, 8].map((x) => `<button class="btn ${x === h ? "primary" : ""}" onclick="timePick(${x})">${x >= 8 ? "Evening" : x + " hr" + (x > 1 ? "s" : "")}</button>`).join("")}</footer>`);
   api("/api/suggest", { hours: h })
     .then((r) => {
@@ -3292,7 +3507,7 @@ async function installRecomp(repo, btn) {
 
 async function openLeftovers() {
   modal(
-    `<header><h3>🧹 Clean up leftovers</h3><button class="btn ghost" onclick="closeModal()">✕</button></header><div class="body" id="lo"><p class="hint">Looking for leftovers from uninstalled games… this can take a minute.</p></div><footer id="lof"></footer>`,
+    `<header><h3>🧹 Clean up leftovers</h3><button class="btn ghost" onclick="closeModal()" aria-label="Close">✕</button></header><div class="body" id="lo"><p class="hint">Looking for leftovers from uninstalled games… this can take a minute.</p></div><footer id="lof"></footer>`,
   );
   try {
     const r = await api("/api/leftovers", {});
@@ -3507,7 +3722,7 @@ async function loadProfiles() {
 }
 function openProfiles() {
   const r = S.profiles;
-  modal(`<header><h3>Who's playing?</h3><button class="btn ghost" onclick="closeModal()">✕</button></header><div class="body">
+  modal(`<header><h3>Who's playing?</h3><button class="btn ghost" onclick="closeModal()" aria-label="Close">✕</button></header><div class="body">
   <div class="tiles" style="grid-template-columns:repeat(auto-fill,minmax(130px,1fr))">${r.profiles.map((p) => `<div class="tile ${p.id === r.active ? "on" : ""}" style="cursor:pointer;text-align:center" onclick="switchProfile('${p.id}')"><div style="width:56px;height:56px;border-radius:50%;background:${esc(p.color)};margin:4px auto 10px;display:flex;align-items:center;justify-content:center;font-size:24px;font-weight:800;color:#160b05">${esc(p.name[0].toUpperCase())}</div><b style="font-size:15px">${esc(p.name)}</b><span style="display:block">${p.kids ? "Kids" : p.id === "main" ? "Main profile" : "&nbsp;"}</span></div>`).join("")}</div>
   <p class="hint" style="margin:0">Each profile has its own favorites, statuses, ratings, notes, play time and "continue playing". Kids profiles only show games that aren't rated mature.</p></div>
   <footer>${S.profile && S.profile.kids ? "" : '<button class="btn" onclick="manageProfiles()">Manage profiles…</button>'}</footer>`);
@@ -3544,7 +3759,7 @@ function manageProfiles() {
       .join("");
   };
   S._peDraw = draw;
-  modal(`<header><h3>Manage profiles</h3><button class="btn ghost" onclick="closeModal()">✕</button></header><div class="body"><div id="pe"></div>
+  modal(`<header><h3>Manage profiles</h3><button class="btn ghost" onclick="closeModal()" aria-label="Close">✕</button></header><div class="body"><div id="pe"></div>
    <button class="btn" onclick="S._pe.push({name:'Player ${S._pe.length + 1}',color:['#7aa2ff','#62d394','#ffcf6b','#c88bff','#ff6b9a'][S._pe.length%5],kids:false});S._peDraw()">＋ Add a profile</button>
    <label class="f" style="margin-top:16px"><span>PIN for leaving kids profiles ${r.has_pin ? "(set — type a new one to change it)" : "(needed if you add a kids profile)"}</span><input class="in" id="pe_pin" type="password" inputmode="numeric" maxlength="8" placeholder="4–8 digits"></label>
    <p class="hint">Kids profiles hide games Steam rates mature, and any you mark with "Hide from kids" in ✎ Edit. Games that aren't from Steam are shown unless you mark them.</p></div>
@@ -3606,7 +3821,7 @@ async function showRecap() {
   try {
     const r = await api("/api/recap", {});
     modal(
-      `<header><h3>📅 ${esc(r.title)}</h3><button class="btn ghost" onclick="closeModal()">✕</button></header><div class="body">${r.lines.map((l) => `<p style="margin:0 0 10px">${esc(l)}</p>`).join("")}</div>`,
+      `<header><h3>📅 ${esc(r.title)}</h3><button class="btn ghost" onclick="closeModal()" aria-label="Close">✕</button></header><div class="body">${r.lines.map((l) => `<p style="margin:0 0 10px">${esc(l)}</p>`).join("")}</div>`,
     );
   } catch (e) {
     toast(e.message, 1);
@@ -3806,8 +4021,8 @@ async function pagePlan() {
      <span class="csub" style="cursor:grab" title="Drag to reorder">⋮⋮</span>${thumb(x.cover)}
      <div style="min-width:0;cursor:pointer" onclick="openGame(${jsq(x.id)})"><b>${i + 1}. ${esc(x.title)}</b><div class="csub">${esc(x.platform)} · ${x.played ? fmtm(x.played) + " played" : "not started"}${x.est ? ` of ~${fmtm(x.est)}${x.est_custom ? " (your estimate)" : ""}` : " · length unknown"}</div></div>
      <div>${x.est ? `<div class="hbar"><i style="width:${Math.round(100 * (x.progress || 0))}%"></i></div><div class="csub" style="margin-top:4px">${Math.round(100 * (x.progress || 0))}% · ${x.remaining ? fmtm(x.remaining) + " left" : "almost done"}${x.done_by ? ` · ~${fd(x.done_by)}` : ""}</div>` : `<button class="btn sm" onclick="planHours(${jsq(x.id)})">Set length…</button>`}</div>
-     <div class="row" style="gap:4px"><button class="btn sm ghost" title="Move up" ${i ? "" : "disabled"} onclick="planMove(${i},-1)">▲</button><button class="btn sm ghost" title="Move down" ${i < r.items.length - 1 ? "" : "disabled"} onclick="planMove(${i},1)">▼</button>
-      ${x.est ? `<button class="btn sm ghost" title="Change length" onclick="planHours(${jsq(x.id)})">⏱</button>` : ""}<button class="btn sm" title="Finished it" onclick="planDone(${jsq(x.id)})">✓ Beat it</button><button class="btn sm ghost" title="Take off the plan" onclick="planRemove(${jsq(x.id)})">✕</button></div></div>`,
+     <div class="row" style="gap:4px"><button class="btn sm ghost" title="Move up" ${i ? "" : "disabled"} onclick="planMove(${i},-1)" aria-label="Move up">▲</button><button class="btn sm ghost" title="Move down" ${i < r.items.length - 1 ? "" : "disabled"} onclick="planMove(${i},1)" aria-label="Move down">▼</button>
+      ${x.est ? `<button class="btn sm ghost" title="Change length" onclick="planHours(${jsq(x.id)})" aria-label="Change length">⏱</button>` : ""}<button class="btn sm" title="Finished it" onclick="planDone(${jsq(x.id)})">✓ Beat it</button><button class="btn sm ghost" title="Take off the plan" onclick="planRemove(${jsq(x.id)})" aria-label="Take off the plan">✕</button></div></div>`,
        )
        .join("") ||
      '<p class="hint" style="margin:0">Nothing planned yet. Add games above, or use “📋 Add to plan” on any game\'s page.</p>'
@@ -3937,7 +4152,7 @@ async function hcHide(id) {
 
 function openShare() {
   const p = S.profile || {};
-  modal(`<header><h3>🔗 Share my collection</h3><button class="btn ghost" onclick="closeModal()">✕</button></header><div class="body">
+  modal(`<header><h3>🔗 Share my collection</h3><button class="btn ghost" onclick="closeModal()" aria-label="Close">✕</button></header><div class="body">
   <p class="hint" style="margin:0 0 12px">Makes a single web page of your games, with covers, search and platform filters, that you can send to anyone or put online. It opens in any browser, nothing to install.</p>
   <label class="f"><span>Whose games</span><input class="in" id="sh_name" value="${esc(p.id === "main" || !p.name ? "" : p.name)}" placeholder="Your name (shown as “Name's games”)"></label>
   <label class="toggle" style="padding-left:0"><input type="radio" name="sh_sc" value="installed" checked> Installed games</label>
@@ -4092,18 +4307,26 @@ function cardKey(e, el) {
   if (m[e.key] !== undefined) {
     e.preventDefault();
     focusCard(i + m[e.key]);
-  } else if (e.key === "Enter") {
+  } else if (e.key === "Enter" || (e.key === " " && S.sel)) {
+    if (e.target !== el) return;      // Play has the focus, not the card
     e.preventDefault();
-    openGame(el.dataset.id);
+    cardClick(e, el);
   }
 }
 document.addEventListener("keydown", (e) => {
+  const t = e.target;
+  if ((e.key === "Enter" || e.key === " ") && t.matches && t.matches('[role="button"],[role="tab"]') && !t.matches("button")) {
+    e.preventDefault();       // things that act like buttons work from the keyboard too
+    return t.click();
+  }
   if (e.key === "/" && document.activeElement.tagName !== "INPUT" && document.activeElement.tagName !== "TEXTAREA") {
     e.preventDefault();
     $("#q").focus();
   }
   if (e.key === "Escape") {
-    if ($("#modal").classList.contains("show")) closeModal();
+    if ($(".moremenu.show")) closeMore();
+    else if ($("#modal").classList.contains("show")) closeModal();
+    else if (S.sel) stopSelect();
     else if ($("#detail").classList.contains("show")) closeDetail();
     else {
       $("#q").value = "";

@@ -256,6 +256,8 @@ def game_prefix(g: dict) -> str:
     ex = json.loads(g.get("extra") or "{}")
     if ex.get("prefix"):
         return os.path.expanduser(ex["prefix"])
+    if ex.get("found_prefix"):         # an EA, Ubisoft or Battle.net game: the prefix its store's app is in
+        return ex["found_prefix"]
     if ex.get("prefix_shared") or load_config().get("prefix_per_game") is False:
         return shared_prefix()
     return own_prefix_path(g)

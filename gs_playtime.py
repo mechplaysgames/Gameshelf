@@ -44,6 +44,9 @@ class PlaytimeWatcher(threading.Thread):
             out.append(p.lower() if g["source"] in ("rom", "manual") and Path(p).suffix else p.lower().rstrip("/") + "/")
         if g["source"] == "steam" and p and len(p) > 12:
             out.append(p.lower() + "/")
+        if p and g["source"] in ("bottles", "wine") and "/drive_c/" in p:      # Wine shows these as C:\\...
+            win = "c:\\" + p.lower().split("/drive_c/", 1)[1].rstrip("/").replace("/", "\\")
+            out.append(win if Path(p).suffix else win + "\\")
         return out
 
     @staticmethod
