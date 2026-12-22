@@ -19,7 +19,7 @@ import threading
 import time
 from pathlib import Path
 
-from gs_util import HOME, flatpaks, load_config, log
+from gs_util import HOME, flatpaks, log
 
 OBS_FLATPAK = "com.obsproject.Studio"
 CURRENT: "Recorder | None" = None        # the running recorder, for the overlay's "● Recording"

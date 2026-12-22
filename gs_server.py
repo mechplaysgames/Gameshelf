@@ -426,7 +426,7 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
                        "shutdown": ["systemctl", "poweroff"]}.get(act)
                 if not cmd:
                     raise RuntimeError("Unknown power action")
-                if any(p.poll() is None for p in launcher.running.values()):
+                if running_games(launcher):      # also ones started from Steam, Heroic or Lutris
                     raise RuntimeError("Quit the game first")
                 subprocess.Popen(cmd, start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 return {"ok": True}

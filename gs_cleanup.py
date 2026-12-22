@@ -184,6 +184,8 @@ def find_leftovers(db: "DB") -> list[dict]:
             if d.is_dir() and norm(d.name) not in inst and (d / "drive_c").exists():
                 out.append({"kind": "Proton prefix", "title": d.name, "path": str(d), "warn": True, "store": "Heroic"})
     out += old_ge_protons(db)
+    from gs_installs import old_backups  # noqa: PLC0415
+    out += old_backups(db)
     for x in out:
         x["bytes"] = path_bytes(Path(x["path"]))
     return sorted([x for x in out if x["bytes"] > 0], key=lambda x: -x["bytes"])

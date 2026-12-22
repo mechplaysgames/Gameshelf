@@ -82,49 +82,46 @@ def check_project_update(g: dict) -> dict:
             "update": bool(asset) and rel.get("tag_name") != cur}
 
 
+BACKUPS = ".gameshelf-backups"        # next to the games: copies of the versions before each update
+
+
+def old_backups(db: "DB") -> list[dict]:
+    """Copies of a game's folder from before earlier updates. The newest one of each game is kept."""
+    parents = {Path(g["path"]).parent for g in db.all() if g.get("path") and g["source"] in ("folder", "manual")}
+    out = []
+    for d in sorted({p / BACKUPS for p in parents if (p / BACKUPS).is_dir()}):
+        by: dict[str, list] = {}
+        for b in d.iterdir():
+            m = re.fullmatch(r"(.+)-(\d{9,11})", b.name)
+            if m and b.is_dir() and not b.is_symlink():
+                by.setdefault(m.group(1), []).append((int(m.group(2)), b))
+        for name, lst in by.items():
+            for t, b in sorted(lst, reverse=True)[1:]:
+                out.append({"kind": "Old version backup", "title": f"{name} ({time.strftime('%Y-%m-%d', time.localtime(t))})",
+                            "path": str(b), "warn": False, "store": "Gameshelf"})
+    return out
+
+
 def install_project_update(db: "DB", g: dict) -> str:
-    import tarfile
-    import tempfile
-    import zipfile
     info = check_project_update(g)
     if not info.get("asset_url"):
         raise RuntimeError("No Linux download found in that project's latest release.")
     folder = Path(g["path"])
-    backup = folder.parent / ".gameshelf-backups" / f"{folder.name}-{int(time.time())}"
+    data = http_get(info["asset_url"], timeout=600, raw=True)      # first, so a failed download leaves nothing behind
+    backup = folder.parent / BACKUPS / f"{folder.name}-{int(time.time())}"
     backup.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copytree(folder, backup, symlinks=True)
-    data = http_get(info["asset_url"], timeout=600, raw=True)
-    name = info["asset"].lower()
-    with tempfile.TemporaryDirectory() as tmp:
-        f = Path(tmp) / info["asset"]
-        f.write_bytes(data)
-        if name.endswith(".appimage"):
-            cur = json.loads(g.get("launch") or "{}").get("file", "")
-            dest = Path(cur) if cur.lower().endswith(".appimage") and Path(cur).parent == folder else folder / info["asset"]
-            shutil.copy2(f, dest)
-            os.chmod(dest, 0o755)
-        else:
-            out = Path(tmp) / "x"
-            if name.endswith(".zip"):
-                with zipfile.ZipFile(f) as z:
-                    for n in z.namelist():
-                        if n.startswith("/") or ".." in Path(n).parts:
-                            raise RuntimeError("unsafe file in download")
-                    z.extractall(out)
-            else:
-                with tarfile.open(f) as t:
-                    for m in t.getmembers():
-                        if m.name.startswith("/") or ".." in Path(m.name).parts or m.islnk():
-                            raise RuntimeError("unsafe file in download")
-                    t.extractall(out)
-            kids = list(out.iterdir())
-            src = kids[0] if len(kids) == 1 and kids[0].is_dir() else out
-            shutil.copytree(src, folder, dirs_exist_ok=True, symlinks=True)
-    extra = json.loads(g.get("extra") or "{}")
-    extra["gh_tag"] = info["latest"]
-    extra["gh_repo"] = info["repo"]
-    extra["candidates"] = [c["path"] for c in find_launch_candidates(folder)[:12]]
-    db.update(g["id"], extra=json.dumps(extra))
+    r = subprocess.run(["cp", "-a", "--reflink=auto", str(folder), str(backup)], capture_output=True, text=True)   # (Btrfs: takes no extra space)
+    if r.returncode != 0:
+        shutil.rmtree(backup, ignore_errors=True)
+        raise RuntimeError("Couldn't back up the current version, so nothing was changed: " + (r.stderr.strip()[-200:] or "unknown error"))
+    asset = info["asset"]
+    if asset.lower().endswith(".appimage"):       # keep the file name the game starts with
+        cur = json.loads(g.get("launch") or "{}").get("file", "")
+        if cur.lower().endswith(".appimage") and Path(cur).parent == folder:
+            asset = Path(cur).name
+    extract_download(data, asset, folder)
+    set_extra(db, g["id"], gh_tag=info["latest"], gh_repo=info["repo"],
+              candidates=[c["path"] for c in find_launch_candidates(folder)[:12]])
     return f"Updated to {info['latest']} (old version backed up in {backup.parent.name})"
 
 

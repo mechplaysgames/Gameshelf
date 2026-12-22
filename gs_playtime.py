@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from gs_util import (ACTIVE_PROFILE, HOME, load_config, notify, report, update_config)
+from gs_db import (set_extra)
 from gs_steam import (running_cmdlines)
 from gs_view import (grouped, public)
 from gs_profiles import (overlay_profile)
@@ -32,6 +33,7 @@ class PlaytimeWatcher(threading.Thread):
         super().__init__(daemon=True)
         self.db, self.launcher = db, launcher
         self.active: dict[str, float] = {}
+        self.ticked: dict[str, float] = {}     # when each was last counted, on a clock that stops while the PC sleeps
 
     def markers(self, g: dict) -> list[str]:
         out = []
@@ -60,7 +62,7 @@ class PlaytimeWatcher(threading.Thread):
             time.sleep(self.TICK)
             try:
                 procs = " \n ".join(c + " " for c in running_cmdlines())
-                now = time.time()
+                now, mono = time.time(), time.monotonic()
                 games = self.db.all("installed=1")
                 shared = self.shared_dirs(games)
                 for g in games:
@@ -68,18 +70,19 @@ class PlaytimeWatcher(threading.Thread):
                         continue
                     on = any(m in procs for m in self.markers(g) if m not in shared)
                     if on:
-                        last = self.active.get(g["id"])
-                        if last:
-                            mins_add = (now - last) / 60
-                            ex = json.loads(g.get("extra") or "{}")
-                            ex["pt_frac"] = ex.get("pt_frac", 0) + mins_add
-                            whole = int(ex["pt_frac"])
-                            ex["pt_frac"] -= whole
-                            self.db.update(g["id"], playtime=(g.get("playtime") or 0) + whole,
-                                           last_played=int(now), extra=json.dumps(ex))
+                        last = self.ticked.get(g["id"]) if g["id"] in self.active else None
+                        if last is not None:
+                            with self.db.lock:      # the game as it is now: you may have just saved a note or setting
+                                cur = self.db.get(g["id"])
+                                if cur:
+                                    frac = (json.loads(cur.get("extra") or "{}").get("pt_frac") or 0) + (mono - last) / 60
+                                    whole = int(frac)
+                                    self.db.update(g["id"], playtime=(cur.get("playtime") or 0) + whole, last_played=int(now))
+                                    set_extra(self.db, g["id"], pt_frac=frac - whole)
                         else:
                             self.db.update(g["id"], last_played=int(now))
                         self.active[g["id"]] = now
+                        self.ticked[g["id"]] = mono
                     else:
                         self.active.pop(g["id"], None)
             except Exception as e:  # noqa: BLE001

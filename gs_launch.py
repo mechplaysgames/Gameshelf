@@ -17,6 +17,7 @@ import urllib.request
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from gs_db import (set_extra)
 from gs_util import (
     DATA_DIR,
     edition,
@@ -294,7 +295,7 @@ class Launcher:
         self.started[gid] = time.time()
         self.last_proc = p
         self.last_launch, self.last_launch_id = time.time(), gid
-        start = int(time.time())
+        start, mono = int(time.time()), time.monotonic()      # (monotonic stops while the PC sleeps)
         if g.get("installed"):
             self.db.update(gid, last_played=start)
         L = json.loads(g.get("launch") or "{}")
@@ -307,11 +308,10 @@ class Launcher:
 
             def wait():
                 rc = p.wait()
-                secs = int(time.time()) - start
+                secs = int(time.monotonic() - mono)
                 cur = self.db.get(gid)
                 if cur:
-                    ex = json.loads(cur.get("extra") or "{}")
-                    ex["last_exit"] = {"code": rc, "seconds": secs, "time": int(time.time()), "log": str(logpath)}
+                    ex = {"last_exit": {"code": rc, "seconds": secs, "time": int(time.time()), "log": str(logpath)}}
                     if secs < 30 and rc not in (0, None) and not getattr(p, "gs_force_quit", False):
                         try:              # it didn't really start: say why, in plain words
                             from gs_diagnose import diagnose  # noqa: PLC0415
@@ -320,7 +320,7 @@ class Launcher:
                             self.note(f"{cur['title']} didn't start: {d['why']}")
                         except Exception as e:  # noqa: BLE001
                             log("diagnose:", repr(e))
-                    self.db.update(gid, extra=json.dumps(ex))
+                    set_extra(self.db, gid, **ex)
                     cur = self.db.get(gid)
                 if cur and secs >= 60:
                     self.db.update(gid, playtime=(cur.get("playtime") or 0) + secs // 60)
@@ -331,8 +331,7 @@ class Launcher:
                         if not (ex.get("disc") or {}).get("serial"):
                             did = learn_disc_id(cur, start)
                             if did:
-                                ex["disc"] = did
-                                self.db.update(gid, extra=json.dumps(ex))
+                                set_extra(self.db, gid, disc=did)
                                 cur = self.db.get(gid)
                     except Exception as e:  # noqa: BLE001
                         log("couldn't read the disc ID from the emulator's log:", repr(e))
@@ -342,9 +341,7 @@ class Launcher:
                         after = gs_vault.signature(gs_vault.scope(cur)["paths"])
                         new = gs_vault.learn(cur, vault_before, after)
                         if new is not None:
-                            ex = json.loads(cur.get("extra") or "{}")
-                            ex["vault_items"] = new
-                            self.db.update(gid, extra=json.dumps(ex))
+                            set_extra(self.db, gid, vault_items=new)
                             cur = self.db.get(gid)
                     except Exception as e:  # noqa: BLE001
                         log("save vault: couldn't check which saves changed:", repr(e))

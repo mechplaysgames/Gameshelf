@@ -860,6 +860,28 @@ body.deck ::-webkit-scrollbar {
   flex-wrap: wrap;
   row-gap: 2px;
 }
+dialog.ask {
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 20px;
+  width: min(420px, 90vw);
+}
+dialog.ask::backdrop {
+  background: #000a;
+}
+dialog.ask span {
+  display: block;
+  margin-bottom: 10px;
+}
+dialog.ask .in {
+  width: 100%;
+}
+dialog.ask .row {
+  margin-top: 16px;
+  justify-content: flex-end;
+}
 body.kids .kidshide {
   display: none !important;
 }
@@ -2291,6 +2313,27 @@ function modal(html) {
 function closeModal() {
   $("#modal").classList.remove("show");
 }
+/* A question with one answer. The browser's own question box doesn't exist in Gameshelf's app window. */
+function askText(label, value = "", { type = "text", ok = "OK", options } = {}) {
+  return new Promise((done) => {
+    const d = document.createElement("dialog");
+    d.className = "ask";
+    d.innerHTML = `<form method="dialog"><label><span>${esc(label)}</span>${
+      options
+        ? `<select class="in">${Object.entries(options).map(([k, v]) => `<option value="${esc(k)}" ${k === value ? "selected" : ""}>${esc(v)}</option>`).join("")}</select>`
+        : `<input class="in" type="${type}" value="${esc(value)}" ${type === "password" ? 'inputmode="numeric" autocomplete="off"' : ""}>`
+    }</label><div class="row"><button class="btn ghost" type="button">Cancel</button><button class="btn primary" value="ok">${esc(ok)}</button></div></form>`;
+    d.querySelector("[type=button]").onclick = () => d.close("");
+    d.addEventListener("keydown", (e) => e.stopPropagation());
+    d.addEventListener("close", () => {
+      done(d.returnValue === "ok" ? d.querySelector(".in").value : null);
+      d.remove();
+    });
+    document.body.append(d);
+    d.showModal();
+    d.querySelector(".in").focus();
+  });
+}
 $("#modal").addEventListener("mousedown", (e) => {
   if (e.target.id === "modal") closeModal();
 });
@@ -3474,7 +3517,7 @@ async function switchProfile(id) {
   let pin;
   const target = S.profiles.profiles.find((p) => p.id === id);
   if (S.profile.kids && !target.kids) {
-    pin = prompt("Enter the PIN to leave the kids profile");
+    pin = await askText("Enter the PIN to leave the kids profile", "", { type: "password", ok: "Leave" });
     if (pin === null) return;
   }
   try {
@@ -3547,7 +3590,9 @@ async function cloudPanel() {
   }
 }
 async function cloudConnect(sw) {
-  const p = sw ? prompt("Which one? Type drive, dropbox or onedrive", "drive") : $("#cl_p").value;
+  const p = sw
+    ? await askText("Which one do you want to use?", "drive", { options: { drive: "Google Drive", dropbox: "Dropbox", onedrive: "OneDrive" }, ok: "Connect" })
+    : $("#cl_p").value;
   if (!p) return;
   try {
     await api("/api/cloud/connect", { provider: p.trim() });
@@ -3817,7 +3862,7 @@ async function planMove(i, d) {
 }
 async function planHours(id) {
   const x = S._plan.items.find((i) => i.id === id);
-  const v = prompt(
+  const v = await askText(
     `How many hours do you think ${x.title} takes? (leave empty to use HowLongToBeat)`,
     x.est_custom ? Math.round(x.est / 6) / 10 : "",
   );

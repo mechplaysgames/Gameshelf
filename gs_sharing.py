@@ -30,6 +30,8 @@ from gs_util import (
     VERSION,
     warn,
 )
+import gs_thumbs
+from gs_online import (is_mature)
 from gs_view import (grouped, IMAGE_TYPES, public, running_games)
 from gs_profiles import (active_profile, overlay_profile)
 
@@ -108,9 +110,8 @@ def make_phone_handler(db: "DB", launcher: "Launcher"):
                 return self.send(401, {"error": "not paired"})
             if u.path == "/p/games":
                 out = []
-                for k, lst in grouped([g for g in db.all() if not g.get("hidden")]).items():
-                    g = lst[0]
-                    pg = public(g)
+                firsts = [public(lst[0]) for lst in grouped([g for g in db.all() if not g.get("hidden")]).values()]
+                for pg in overlay_profile(db, firsts):       # the active profile's view (a kids profile hides mature games)
                     out.append({k2: pg.get(k2) for k2 in ("id", "title", "cover", "store", "platform", "installed", "playtime",
                                                            "last_played", "favorite", "status")})
                 return self.send(200, out)
@@ -124,6 +125,15 @@ def make_phone_handler(db: "DB", launcher: "Launcher"):
                 p = Path(g.get(q.get("k", "cover")) or "") if g and q.get("k", "cover") in ("cover", "hero", "logo") else None
                 if not p or not p.is_file():
                     return self.send(404, b"", "text/plain")
+                w = gs_thumbs.size_for(q.get("w")) if q.get("k", "cover") == "cover" else None
+                if w:                    # the small copy the page asked for, or the full cover until it's made
+                    t, exact = gs_thumbs.best(p, w)
+                    if not exact:
+                        gs_thumbs.maker().want(p, w)
+                    if t:
+                        return self.send(200, t.read_bytes(), "image/jpeg", {"Cache-Control": "max-age=86400" if exact else "no-cache"})
+                    return self.send(200, p.read_bytes(), IMAGE_TYPES.get(p.suffix.lower(), "application/octet-stream"),
+                                     {"Cache-Control": "no-cache"})
                 return self.send(200, p.read_bytes(), IMAGE_TYPES.get(p.suffix.lower(), "application/octet-stream"), {"Cache-Control": "max-age=86400"})
             self.send(404, {"error": "unknown"})
 
@@ -157,6 +167,8 @@ def make_phone_handler(db: "DB", launcher: "Launcher"):
                     g = db.get(b.get("id", ""))
                     if not g or not g.get("installed"):
                         raise RuntimeError("That game isn't installed")
+                    if active_profile().get("kids") and is_mature(g):
+                        raise RuntimeError("That game isn't available in this profile")
                     return self.send(200, {"result": launcher.launch(g["id"]), "title": g["title"]})
                 if self.path == "/p/forget":
                     return self.send(200, {"ok": True}, headers={"Set-Cookie": "gsdev=; Max-Age=0; Path=/"})

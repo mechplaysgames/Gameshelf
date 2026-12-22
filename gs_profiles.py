@@ -82,6 +82,8 @@ def switch_profile(pid: str, pin: str | None = None):
 
 
 def save_profiles(items: list[dict], pin: str | None):
+    if active_profile().get("kids"):
+        raise RuntimeError("Leave the kids profile first")
     clean = []
     for p in items:
         pid = p.get("id") or ("p" + secrets.token_hex(3))
