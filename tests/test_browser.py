@@ -466,6 +466,85 @@ class Browser(unittest.TestCase):
         c.goto(self.url + "/overlay")
         c.wait_for_timeout(500)
 
+    def couch(self, w, h, text="auto"):
+        c = self.pg = self.page(self.cx)
+        c.set_viewport_size({"width": w, "height": h})
+        c.add_init_script(PAD + f"localStorage.setItem('couch_text', '{text}');")
+        c.goto(self.url + "/couch")
+        c.wait_for_function("typeof S !== 'undefined' && typeof foc !== 'undefined' && S.view && document.querySelector('.card')")
+        return c
+
+    def couch_games(self):
+        self.seed()
+        art = str(png(self.dir / "tall.png", (90, 60, 160), 600, 900))
+        for i in range(60):
+            self.db.update(f"manual:{i}", cover=art, description="A long story about a strange world. " * 20, favorite=int(i in (3, 5, 9)))
+
+    def test_couch_play_button_is_always_on_screen(self):
+        self.couch_games()
+        for w, h, text in ((1280, 800, "auto"), (1280, 800, "xl"), (1920, 1080, "xl")):
+            with self.subTest(size=(w, h, text)):
+                c = self.couch(w, h, text)
+                self.js("void openGame('manual:3')")
+                c.wait_for_selector(".gp .side img")
+                self.until(lambda: self.js("$('.gp .side img').complete && foc.dataset.act === 'play'"), "the page is ready")
+                top, bottom, end = self.js("[foc.getBoundingClientRect().top, foc.getBoundingClientRect().bottom, $('#main').getBoundingClientRect().bottom]")
+                self.assertGreater(top, 0)
+                self.assertLessEqual(bottom, end)
+                self.assertGreaterEqual(self.js("$('.gp .kicker').getBoundingClientRect().top - $('#main').getBoundingClientRect().top"), 0)
+
+    def test_couch_browsing_keeps_your_place_and_says_which_game(self):
+        self.couch_games()
+        c = self.couch(1920, 1080)
+        here = "foc.dataset.id + ' ' + foc.closest('.row').dataset.row"
+        self.js("""void setFocus($$('.row').find((r) => r.dataset.row === 'Favorites').querySelectorAll('.card')[1], true)""")
+        was, title = self.js(here), self.js("byId(foc.dataset.id).title")
+        self.assertEqual(self.js("$('#info h1').textContent"), title)
+        c.keyboard.press("Enter")
+        self.until(lambda: self.js("S.view === 'game' && !!$('.gp')"), "its page")
+        self.assertIsNone(self.js("document.body.dataset.info || null"))
+        c.keyboard.press("Escape")
+        self.until(lambda: self.js("S.view") == "home", "back home")
+        self.assertEqual(self.js(here), was)                      # the row you came from, not the first one with this game
+        c.keyboard.press("ContextMenu")
+        c.wait_for_selector("#sheet.show")
+        c.keyboard.press("Escape")
+        self.assertEqual(self.js(here), was)                      # closing a menu too
+        self.js("S.q = 'a'; setTab('search'); setFocus($$('.results .card').at(-1), true)")
+        c.wait_for_timeout(500)
+        self.assertLessEqual(self.js("foc.getBoundingClientRect().bottom"), self.js("$('#main').getBoundingClientRect().bottom"))
+        self.assertGreater(self.js("(([a, b]) => b.getBoundingClientRect().left - a.getBoundingClientRect().right)($$('.results .card'))"), 5)
+        self.js("setFocus($$('.results .card').filter((e) => e.offsetLeft === $('.results .card').offsetLeft).at(-1), true)")
+        c.wait_for_timeout(400)
+        c.keyboard.press("ArrowLeft")
+        self.assertTrue(self.js("foc.classList.contains('key')"))      # and back to the keyboard
+
+    def test_couch_text_size_launch_screen_and_dimming(self):
+        self.couch_games()
+        c = self.couch(1920, 1080)
+        size = lambda: self.js("parseFloat(getComputedStyle($('#hints')).fontSize)")     # noqa: E731
+        self.assertGreaterEqual(size(), 20)                       # bigger on a TV by itself
+        self.js("powerMenu(); void menuAction('text', $('[data-menu=text]')); closeSheet()")
+        self.assertLess(size(), 18)
+        self.assertEqual(self.js("localStorage.getItem('couch_text')"), "normal")
+        c.route("**/api/launch", lambda r: r.fulfill(status=500, content_type="application/json", body='{"error": "No such file"}'))
+        self.js("void play('manual:3')")
+        self.until(lambda: self.js("$('#toast').textContent") == "No such file", "it says why")
+        self.assertFalse(self.js("launchOn()"))
+        self.assertFalse(self.js("padBlocked"))
+        c.unroute("**/api/launch")
+        c.route("**/api/launch", lambda r: r.fulfill(content_type="application/json", body='{"result": "started"}'))
+        self.js("void play('manual:3')")
+        self.assertTrue(self.js("launchOn()"))
+        self.assertEqual(self.js("""(() => { const out = [];
+            S.running = [{ id: 'manual:3', waiting_for: 'GE-Proton11-5-x86_64' }]; checkLaunch(); out.push(launchOn(), $('#launch p').textContent.includes('GE-Proton11-5.'));
+            S.running = [{ id: 'manual:3' }]; checkLaunch(); out.push(launchOn());
+            S.running = []; checkLaunch(); out.push(launchOn()); return out; })()"""), [True, True, True, False])
+        self.js("padBlocked = false; idleAt = Date.now() - 61000")
+        self.until(lambda: self.js("document.body.classList.contains('dim')"), "it dims after a minute")
+        c.keyboard.press("ArrowDown")
+        self.assertFalse(self.js("document.body.classList.contains('dim')"))
+
     def test_phone_page(self):
         gs_util.update_config(phone={"devices": {hashlib.sha256(b"tok").hexdigest(): {"name": "p", "added": 0, "last": self.now}}})
         stopped = []

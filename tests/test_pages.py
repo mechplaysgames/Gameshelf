@@ -7,7 +7,7 @@ from page_calls import missing
 
 # words the check can't tell from calls: CSS in inline styles (calc(, var(...), and words in messages followed by "("
 NOT_CALLS = {
-    "couch.html": {"async", "calc", "log", "min", "repeat", "screen", "sounds", "translate", "translateY", "var"},
+    "couch.html": {"async", "calc", "inset", "log", "min", "repeat", "screen", "sounds", "translate", "translateY", "var"},
     "ui.html": {"async", "automatically", "away", "by", "card", "code", "date", "download", "esc", "file", "game", "here",
                 "host", "it", "itself", "library", "limit", "menu", "min", "minmax", "not", "online", "played", "prefix",
                 "calc", "fix", "gradient", "highlight", "hsl", "overlay", "screen", "search", "shortcuts", "project", "repeat", "size", "start", "syncing", "too", "tool", "upscaling", "var", "version", "week"},

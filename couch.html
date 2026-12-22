@@ -3,11 +3,11 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
 :root{--bg:#07090d;--txt:#f2f4f8;--mute:#9ba4b6;--dim:#6b7486;--accent:#ff9a4d;--accent2:#7c9cff;--card:#141822;--bad:#ff6b6b;
-  --u:clamp(10px,0.95vh,22px)}
+  --u:clamp(10px,0.95vh,22px);--ts:1;--t:calc(var(--u)*var(--ts))}      /* --u: layout, --t: text (see textSize) */
 [data-theme="oled"]{--bg:#000}[data-theme="contrast"]{--bg:#000;--txt:#fff;--mute:#e2e2e2;--dim:#bdbdbd;--accent:#ffd400;--accent2:#ffe873}
 [data-theme="ocean"]{--bg:#07111a;--accent:#37b6ff}[data-theme="forest"]{--bg:#0a100c;--accent:#6fce7c}[data-theme="violet"]{--bg:#0e0a16;--accent:#b48cff}
 *{box-sizing:border-box}
-html,body{margin:0;height:100%;background:var(--bg);color:var(--txt);font:calc(var(--u)*1.7)/1.35 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+html,body{margin:0;height:100%;background:var(--bg);color:var(--txt);font:calc(var(--t)*1.7)/1.35 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
   overflow:hidden;user-select:none;cursor:none}
 body.mouse{cursor:default}
 img{display:block}
@@ -19,42 +19,52 @@ img{display:block}
   linear-gradient(0deg,var(--bg) 0%,color-mix(in srgb,var(--bg) 0%,transparent) 45%)}
 /* top bar */
 #top{position:fixed;top:0;left:0;right:0;height:calc(var(--u)*8);display:flex;align-items:center;gap:calc(var(--u)*1.2);padding:0 calc(var(--u)*5);z-index:5}
-.tab{padding:calc(var(--u)*.7) calc(var(--u)*1.8);border-radius:99px;color:var(--mute);font-weight:600;font-size:calc(var(--u)*1.9);border:3px solid transparent}
+.tab{padding:calc(var(--u)*.7) calc(var(--u)*1.8);border-radius:99px;color:var(--mute);font-weight:600;font-size:calc(var(--t)*1.9);border:3px solid transparent}
 .tab.on{color:var(--txt)}
 .tab.on::after{content:"";display:block;height:3px;border-radius:3px;background:var(--accent);margin-top:4px}
 #top .sp{flex:1}
-#clock{font-size:calc(var(--u)*2);font-weight:600;font-variant-numeric:tabular-nums}
-#recdot{color:#ff5050;font-weight:700;font-size:calc(var(--u)*1.6);display:none}
-.icon{width:calc(var(--u)*4.4);height:calc(var(--u)*4.4);border-radius:50%;display:grid;place-items:center;font-size:calc(var(--u)*2);border:3px solid transparent;color:var(--mute)}
+#clock{font-size:calc(var(--t)*2);font-weight:600;font-variant-numeric:tabular-nums}
+#recdot{color:#ff5050;font-weight:700;font-size:calc(var(--t)*1.6);display:none}
+.icon{width:calc(var(--u)*4.4);height:calc(var(--u)*4.4);border-radius:50%;display:grid;place-items:center;font-size:calc(var(--t)*2);border:3px solid transparent;color:var(--mute)}
 /* focus ring */
 .f{outline:none;transition:transform .14s ease,box-shadow .14s ease,border-color .14s}
 .f.foc{border-color:var(--txt)!important;color:var(--txt)}
-.card.f.foc{transform:scale(1.08);box-shadow:0 0 0 4px var(--txt),0 18px 40px #000d;z-index:2}
+.card.f.foc{transform:scale(1.08);box-shadow:0 0 0 max(4px,calc(var(--u)*.4)) var(--txt),0 18px 40px #000d;z-index:2}
 .btn.f.foc{background:var(--txt);color:#0b0d12}
 /* main scroller */
-#main{position:fixed;inset:calc(var(--u)*8) 0 calc(var(--u)*6) 0;overflow:hidden;z-index:2}
+#main{position:fixed;inset:calc(var(--u)*8) 0 calc(var(--u)*6) 0;overflow:hidden;z-index:2;clip-path:inset(0);transition:clip-path .25s ease}
 #scroll{position:absolute;left:0;right:0;top:0;transition:transform .25s ease}
+/* the highlighted game's name and details, above the rows (Home) or the grid (Library) */
+#info{position:fixed;top:calc(var(--u)*8);left:0;right:0;padding:0 calc(var(--u)*5);z-index:3;display:flex;opacity:0;transition:opacity .2s;pointer-events:none}
+[data-info] #info{opacity:1}
+[data-info="home"] #info{height:calc(var(--u)*22);flex-direction:column;justify-content:flex-end}
+[data-info="library"] #info{height:calc(var(--u)*8);align-items:center;gap:calc(var(--u)*2.4)}
+#info h1{margin:0;font-size:calc(var(--u)*5);line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-shadow:0 4px 30px #000}
+#info .logo{max-width:min(50vw,calc(var(--u)*56));max-height:calc(var(--u)*13);object-fit:contain;object-position:left bottom;align-self:flex-start;filter:drop-shadow(0 6px 20px #000c)}
+#info .meta{margin:calc(var(--u)*1.2) 0 calc(var(--u)*.6);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+[data-info="library"] #info h1{font-size:calc(var(--u)*3.4)}
+[data-info="library"] #info .meta{margin:0;flex:0 0 auto}
 /* hero */
 .hero{height:calc(var(--u)*44);padding:calc(var(--u)*4) calc(var(--u)*5) 0;display:flex;flex-direction:column;justify-content:flex-end}
-.kicker{color:var(--accent);font-weight:700;letter-spacing:.08em;text-transform:uppercase;font-size:calc(var(--u)*1.5);margin-bottom:calc(var(--u)*1)}
+.kicker{color:var(--accent);font-weight:700;letter-spacing:.08em;text-transform:uppercase;font-size:calc(var(--t)*1.5);margin-bottom:calc(var(--u)*1)}
 .hero .logo{max-width:min(46vw,calc(var(--u)*70));max-height:calc(var(--u)*16);object-fit:contain;object-position:left bottom;filter:drop-shadow(0 6px 20px #000c)}
 .hero h1{font-size:calc(var(--u)*6);margin:0;line-height:1.05;max-width:60vw;text-shadow:0 4px 30px #000}
-.meta{color:#cfd5e2;margin:calc(var(--u)*1.4) 0 calc(var(--u)*2);font-size:calc(var(--u)*1.8)}
+.meta{color:#cfd5e2;margin:calc(var(--u)*1.4) 0 calc(var(--u)*2);font-size:calc(var(--t)*1.8)}
 .meta b{color:var(--txt)}
 .btns{display:flex;gap:calc(var(--u)*1.4)}
 .btn{display:inline-flex;align-items:center;gap:calc(var(--u)*1);padding:calc(var(--u)*1.3) calc(var(--u)*3);border-radius:calc(var(--u)*1.2);
-  background:#ffffff1c;backdrop-filter:blur(8px);color:var(--txt);font-weight:700;font-size:calc(var(--u)*1.9);border:3px solid transparent;white-space:nowrap}
+  background:#ffffff1c;backdrop-filter:blur(8px);color:var(--txt);font-weight:700;font-size:calc(var(--t)*1.9);border:3px solid transparent;white-space:nowrap}
 .btn.primary{background:var(--accent);color:#1a0d06}
 .btn.danger.foc{background:var(--bad);color:#fff}
 /* rows */
 .row{padding:calc(var(--u)*2.4) 0 0}
-.row h2{margin:0 0 calc(var(--u)*1.1) calc(var(--u)*5);font-size:calc(var(--u)*2.1);font-weight:700;color:#dfe4ee}
-.strip{display:flex;gap:calc(var(--u)*1.6);padding:calc(var(--u)*1) calc(var(--u)*5) calc(var(--u)*1.6);overflow:hidden;scroll-behavior:smooth}
+.row h2{margin:0 0 calc(var(--u)*.3) calc(var(--u)*5);font-size:calc(var(--t)*2.1);font-weight:700;color:#dfe4ee}
+.strip{display:flex;gap:calc(var(--u)*1.6);padding:calc(var(--u)*1.9) calc(var(--u)*5) calc(var(--u)*1.9);overflow:hidden;scroll-behavior:smooth}
 .card{flex:0 0 auto;width:calc(var(--u)*17);aspect-ratio:2/3;border-radius:calc(var(--u)*1);overflow:hidden;position:relative;background:var(--card);border:3px solid transparent}
 .card img{width:100%;height:100%;object-fit:cover}
-.card .badge{position:absolute;left:8px;bottom:8px;right:8px;font-size:calc(var(--u)*1.25);font-weight:700;color:#fff;text-shadow:0 1px 6px #000}
-.card .run{position:absolute;top:8px;left:8px;background:#2ecc71;color:#06260f;font-weight:800;font-size:calc(var(--u)*1.2);padding:2px 8px;border-radius:99px}
-.card .kb{position:absolute;right:8px;bottom:8px;background:#000b;color:#fff;font-size:calc(var(--u)*1.5);padding:2px 8px;border-radius:8px}
+.card .badge{position:absolute;left:8px;bottom:8px;right:8px;font-size:calc(var(--t)*1.25);font-weight:700;color:#fff;text-shadow:0 1px 6px #000}
+.card .run{position:absolute;top:8px;left:8px;background:#2ecc71;color:#06260f;font-weight:800;font-size:calc(var(--t)*1.2);padding:2px 8px;border-radius:99px}
+.card .kb{position:absolute;right:8px;bottom:8px;background:#000b;color:#fff;font-size:calc(var(--t)*1.5);padding:2px 8px;border-radius:8px}
 .card .rec{position:absolute;top:8px;right:8px;background:#ff3b3b;width:calc(var(--u)*1.4);height:calc(var(--u)*1.4);border-radius:50%;box-shadow:0 0 0 3px #0008}
 /* title card for games without a cover */
 .tcard{position:absolute;inset:0;display:flex;flex-direction:column;justify-content:space-between;padding:calc(var(--u)*1.4);
@@ -64,50 +74,72 @@ img{display:block}
 /* library grid */
 .grid{display:grid;grid-template-columns:repeat(auto-fill,calc(var(--u)*17));gap:calc(var(--u)*2.2) calc(var(--u)*1.6);padding:calc(var(--u)*2) calc(var(--u)*7) calc(var(--u)*4) calc(var(--u)*5)}
 .ghead{padding:calc(var(--u)*3) calc(var(--u)*5) 0;display:flex;align-items:baseline;gap:calc(var(--u)*2)}
-.ghead h1{margin:0;font-size:calc(var(--u)*3.6)}
+.ghead h1{margin:0;font-size:calc(var(--t)*3.6)}
 .chips{display:flex;gap:calc(var(--u)*1);padding:calc(var(--u)*1.6) calc(var(--u)*5) 0;flex-wrap:wrap}
-.chip{padding:calc(var(--u)*.6) calc(var(--u)*1.6);border-radius:99px;background:#ffffff14;color:var(--mute);font-weight:600;border:3px solid transparent;font-size:calc(var(--u)*1.6)}
+.chip{padding:calc(var(--u)*.6) calc(var(--u)*1.6);border-radius:99px;background:#ffffff14;color:var(--mute);font-weight:600;border:3px solid transparent;font-size:calc(var(--t)*1.6)}
 .chip.on{background:var(--accent);color:#1a0d06}
 #letter{position:fixed;right:calc(var(--u)*2.4);top:50%;transform:translateY(-50%);font-size:calc(var(--u)*7);font-weight:900;color:#ffffff22;z-index:3;display:none}
 /* search */
 .search{display:grid;grid-template-columns:auto 1fr;gap:calc(var(--u)*4);padding:calc(var(--u)*3) calc(var(--u)*5)}
-.qbox{font-size:calc(var(--u)*3.2);font-weight:700;min-height:calc(var(--u)*5);border-bottom:3px solid var(--accent);margin-bottom:calc(var(--u)*2);white-space:nowrap;overflow:hidden}
+.qbox{font-size:calc(var(--t)*3.2);font-weight:700;min-height:calc(var(--u)*5);border-bottom:3px solid var(--accent);margin-bottom:calc(var(--u)*2);white-space:nowrap;overflow:hidden}
 .qbox .ph{color:var(--dim)}
 .kb{display:grid;grid-template-columns:repeat(7,calc(var(--u)*5.6));gap:calc(var(--u)*.8)}
-.key{height:calc(var(--u)*5.6);border-radius:calc(var(--u)*.8);background:#ffffff14;display:grid;place-items:center;font-weight:700;font-size:calc(var(--u)*2);border:3px solid transparent}
+.key{height:calc(var(--u)*5.6);border-radius:calc(var(--u)*.8);background:#ffffff14;display:grid;place-items:center;font-weight:700;font-size:calc(var(--t)*2);border:3px solid transparent}
 .key.wide{grid-column:span 2}
 .key.f.foc{background:var(--txt);color:#0b0d12}
-.results .grid{padding:0}
+.results{transition:transform .25s ease}
+.results .grid{padding:calc(var(--u)*1.2)}
+.results .card{width:100%}
+.sinfo{margin-top:calc(var(--u)*2);max-width:calc(var(--u)*44)}.sinfo h1{margin:0;font-size:calc(var(--t)*2.2);line-height:1.15;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}.sinfo .meta{margin:calc(var(--u)*.6) 0 0;font-size:calc(var(--t)*1.6)}
 .grid .card:not(.foc){content-visibility:auto;contain-intrinsic-size:auto calc(var(--u)*17) auto calc(var(--u)*25.5)}
 /* game page */
-.gp{height:100%;display:grid;grid-template-columns:minmax(0,1fr) calc(var(--u)*46);gap:calc(var(--u)*5);padding:calc(var(--u)*3) calc(var(--u)*5)}
-.gp .left{display:flex;flex-direction:column;justify-content:flex-end;padding-bottom:calc(var(--u)*4)}
+.gp{height:100%;display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:minmax(0,1fr);gap:calc(var(--u)*5);padding:calc(var(--u)*3) calc(var(--u)*5)}
+.gp .left{min-height:0;display:flex;flex-direction:column;justify-content:flex-end;padding-bottom:calc(var(--u)*4)}
 .gp .side{align-self:end;padding-bottom:calc(var(--u)*4)}
-.gp .side img{width:100%;border-radius:calc(var(--u)*1.2);box-shadow:0 20px 60px #000c}
-.gp .desc{color:#c3cad8;max-width:60ch;display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden;margin:calc(var(--u)*1.6) 0 0;font-size:calc(var(--u)*1.7)}
+.gp .left>*{flex-shrink:0}
+.gp .btns{flex-wrap:wrap}
+/* the cover never gets taller than the page: --r is its shape, width over height */
+.gp .side img{width:min(calc(var(--u)*46),calc((100vh - var(--u)*24)*var(--r,.667)));border-radius:calc(var(--u)*1.2);box-shadow:0 20px 60px #000c}
+.gp .desc{color:#c3cad8;max-width:60ch;display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden;margin:calc(var(--u)*1.6) 0 0;font-size:calc(var(--t)*1.7)}
 .stats{display:flex;gap:calc(var(--u)*4);margin:calc(var(--u)*2.4) 0 0}
-.stat .v{font-size:calc(var(--u)*2.6);font-weight:800}
-.stat .k{color:var(--mute);font-size:calc(var(--u)*1.4);text-transform:uppercase;letter-spacing:.06em}
-.parts{margin-top:calc(var(--u)*2);color:var(--mute);font-size:calc(var(--u)*1.5)}
+.stat .v{font-size:calc(var(--t)*2.6);font-weight:800}
+.stat .k{color:var(--mute);font-size:calc(var(--t)*1.4);text-transform:uppercase;letter-spacing:.06em}
+.parts{margin-top:calc(var(--u)*2);color:var(--mute);font-size:calc(var(--t)*1.5)}
 /* sheet (menus) */
 #sheet{position:fixed;inset:0;z-index:20;display:none;background:#000a;backdrop-filter:blur(10px)}
 #sheet.show{display:grid;place-items:center}
-.panel{width:min(calc(var(--u)*56),90vw);background:#121620ee;border:1px solid #ffffff1a;border-radius:calc(var(--u)*2);padding:calc(var(--u)*3)}
-.panel h3{margin:0 0 calc(var(--u)*2);font-size:calc(var(--u)*2.4)}
-.mi{display:flex;align-items:center;gap:calc(var(--u)*1.4);padding:calc(var(--u)*1.4) calc(var(--u)*1.8);border-radius:calc(var(--u)*1);font-weight:600;font-size:calc(var(--u)*1.9);border:3px solid transparent;margin:4px 0}
+.panel{max-height:96vh;overflow:hidden;width:min(calc(var(--u)*56),90vw);background:#121620ee;border:1px solid #ffffff1a;border-radius:calc(var(--u)*2);padding:calc(var(--u)*3)}
+.panel h3{margin:0 0 calc(var(--u)*2);font-size:calc(var(--t)*2.4)}
+.mi{display:flex;align-items:center;gap:calc(var(--u)*1.4);padding:calc(var(--u)*1.4) calc(var(--u)*1.8);border-radius:calc(var(--u)*1);font-weight:600;font-size:calc(var(--t)*1.9);border:3px solid transparent;margin:4px 0}
 .mi .r{margin-left:auto;color:var(--mute);font-weight:500}
 .mi.f.foc{background:var(--txt);color:#0b0d12}
 .mi.f.foc .r{color:#333}
 .mi.danger.f.foc{background:var(--bad);color:#fff}
 /* hints */
-#hints{position:fixed;left:0;right:0;bottom:0;height:calc(var(--u)*6);display:flex;justify-content:flex-end;align-items:center;gap:calc(var(--u)*3);padding:0 calc(var(--u)*5);z-index:5;color:var(--mute);font-size:calc(var(--u)*1.6);font-weight:600}
-.g{display:inline-grid;place-items:center;width:calc(var(--u)*2.8);height:calc(var(--u)*2.8);border-radius:50%;background:#ffffff1f;color:var(--txt);font-weight:800;font-size:calc(var(--u)*1.4);margin-right:calc(var(--u)*.7)}
+#hints{position:fixed;left:0;right:0;bottom:0;height:calc(var(--u)*6);display:flex;justify-content:flex-end;align-items:center;gap:calc(var(--u)*3);padding:0 calc(var(--u)*5);z-index:5;color:var(--mute);font-size:calc(var(--t)*1.6);font-weight:600;white-space:nowrap}
+.g{display:inline-grid;place-items:center;width:calc(var(--t)*2.8);height:calc(var(--t)*2.8);border-radius:50%;background:#ffffff1f;color:var(--txt);font-weight:800;font-size:calc(var(--t)*1.4);margin-right:calc(var(--u)*.7)}
 .g.pill{width:auto;padding:0 calc(var(--u)*1);border-radius:calc(var(--u)*.8)}
 .xa{background:#4caf50;color:#fff}.xb{background:#e53935;color:#fff}.xx{background:#1e88e5;color:#fff}.xy{background:#fbc02d;color:#222}
 /* toast */
 #toast{position:fixed;left:50%;bottom:calc(var(--u)*9);transform:translateX(-50%) translateY(20px);opacity:0;transition:.25s;z-index:30;
   background:#1a1f2bee;padding:calc(var(--u)*1.4) calc(var(--u)*3);border-radius:99px;font-weight:600}
 #toast.show{opacity:1;transform:translateX(-50%)}
+/* launch screen: from Play until the game is in front */
+#launch{position:fixed;inset:0;z-index:40;background:#000;display:grid;place-items:center;opacity:0;visibility:hidden;transition:opacity .4s ease,visibility 0s .4s}
+#launch.show{opacity:1;visibility:visible;transition:opacity .4s ease}
+#launch .art{position:absolute;inset:-4%;background:center/cover no-repeat;filter:brightness(.4)}
+#launch.show .art{animation:pan 26s linear forwards}
+#launch .in{position:relative;text-align:center;max-width:80vw;transition:opacity 1.5s}
+#launch .logo{margin:0 auto;max-width:min(60vw,calc(var(--u)*80));max-height:calc(var(--u)*26);object-fit:contain;filter:drop-shadow(0 6px 20px #000c)}
+#launch h1{margin:0;font-size:calc(var(--u)*7);line-height:1.05;text-shadow:0 4px 30px #000}
+#launch p{margin:calc(var(--u)*3) auto 0;max-width:46ch;font-size:calc(var(--t)*2);font-weight:600;color:#dfe4ee}
+#launch .bar{width:calc(var(--u)*24);height:max(3px,calc(var(--u)*.4));margin:calc(var(--u)*2) auto 0;border-radius:9px;background:#ffffff26;overflow:hidden}
+#launch .bar::after{content:"";display:block;width:35%;height:100%;border-radius:9px;background:var(--accent);animation:slide 1.6s ease-in-out infinite alternate}
+@keyframes slide{from{transform:translateX(0)}to{transform:translateX(186%)}}
+/* nobody has touched anything for a minute: what never moves fades down, kind to OLED TVs */
+#top,#hints{transition:opacity .25s}
+.dim #top,.dim #hints{opacity:.18;transition:opacity 2s}
+.dim #launch .in{opacity:.35}
 /* screensaver */
 #saver{position:fixed;inset:0;z-index:50;background:#000;display:none}
 #saver.show{display:block}
@@ -115,7 +147,7 @@ img{display:block}
 #saver .img.on{opacity:1;animation:pan 26s linear forwards}
 @keyframes pan{from{transform:scale(1.04) translate(-1.5%,-1%)}to{transform:scale(1.14) translate(1.5%,1%)}}
 #saver .clk{position:absolute;right:calc(var(--u)*6);bottom:calc(var(--u)*6);font-size:calc(var(--u)*9);font-weight:200;color:#fff;opacity:.8;font-variant-numeric:tabular-nums;transition:transform 60s linear}
-#saver .sub{font-size:calc(var(--u)*2);font-weight:500;opacity:.8;text-align:right}
+#saver .sub{font-size:calc(var(--t)*2);font-weight:500;opacity:.8;text-align:right}
 .empty{color:var(--mute);padding:calc(var(--u)*4) calc(var(--u)*5)}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}}
 [data-motion="less"] *,[data-motion="less"] *::before,[data-motion="less"] *::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}
@@ -133,10 +165,12 @@ img{display:block}
   <div class="icon f" id="powerbtn" title="Power">⏻</div>
 </div>
 <div id="main"><div id="scroll"></div></div>
+<div id="info"></div>
 <div id="letter"></div>
 <div id="hints"></div>
 <div id="sheet"></div>
 <div id="toast"></div>
+<div id="launch"><div class="art"></div><div class="in"></div></div>
 <div id="saver"><div class="img"></div><div class="img"></div><div class="clk"><div id="sclock"></div><div class="sub" id="sdate"></div></div></div>
 <script src="/padmap.js"></script>
 <script>
@@ -153,7 +187,17 @@ async function api(path, body) {
 }
 const S = { games: [], view: "home", tab: "home", running: [], recording: null, cur: null, plat: "All", q: "", back: [],
   sort: localStorage.getItem("couch_sort") || "name", only: localStorage.getItem("couch_only") || "all",
-  sounds: localStorage.getItem("couch_sounds") === "1", saverMin: +(localStorage.getItem("couch_saver") || 5) };
+  sounds: localStorage.getItem("couch_sounds") === "1", saverMin: +(localStorage.getItem("couch_saver") || 5),
+  text: localStorage.getItem("couch_text") || "auto" };
+
+/* ---------- text size: Automatic is bigger on a TV; a Steam Deck's text is already big for its screen ---------- */
+const TEXT = { auto: ["Automatic"], normal: ["Normal", 1], large: ["Large", 1.25], xl: ["Extra large", 1.5] };
+if (!TEXT[S.text]) S.text = "auto";
+function textSize() {
+  document.documentElement.style.setProperty("--ts", TEXT[S.text][1] || (window.innerHeight >= 1000 ? 1.25 : 1));
+  fitGame();
+}
+const unit = () => Math.min(22, Math.max(10, 0.0095 * window.innerHeight));     // --u: clamp(10px, 0.95vh, 22px)
 
 /* ---------- helpers ---------- */
 const fmtMin = (m) => !m ? "" : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? " " + (m % 60) + " min" : ""}`;
@@ -188,8 +232,9 @@ function backdrop(g) {
   clearTimeout(bdTimer);
   bdTimer = setTimeout(() => {
     const url = g && (g.hero || g.cover);
-    if (!url || url === bdUrl) return;
-    bdUrl = url;
+    if ((url || "") === bdUrl) return;
+    bdUrl = url || "";
+    if (!url) return $$("#bd div").forEach((e) => e.classList.remove("on"));      // no art: not the last game's either
     const els = $$("#bd div");
     const next = els[bdi = 1 - bdi];
     next.style.backgroundImage = `url("${url}")`;
@@ -231,6 +276,7 @@ function setTab(t) {
 }
 function show(view, opts = {}) {
   S.view = view;
+  showInfo(null, "");
   $("#letter").style.display = view === "library" ? "block" : "none";
   ({ home: renderHome, library: renderLibrary, search: renderSearch, game: renderGame })[view](opts);
   hints();
@@ -261,18 +307,43 @@ function heroGame() {
   const last = lib().filter((g) => g.last_played).sort((a, b) => b.last_played - a.last_played)[0];
   return last ? [last, "Continue playing"] : [lib()[0], "Your library"];
 }
-function heroHTML(g, kicker) {
-  if (!g) return `<div class="hero"><h1>Welcome</h1><div class="meta">Add games in the full Gameshelf (Start → Exit to desktop).</div></div>`;
+function details(g) {
   const run = S.running.find((r) => r.id === g.id);
   const bits = [];
   if (run && run.since) bits.push(`<b>Playing for ${fmtMin(Math.floor((Date.now() / 1000 - run.since) / 60)) || "a moment"}</b>`);
-  const pt = g.group_playtime || g.playtime;
+  const pt = hours(g);
   if (pt) bits.push(`${fmtMin(pt)} played`);
   if (!run && g.last_played) bits.push(`last played ${ago(g.last_played)}`);
+  if (!run && !pt && !g.last_played) bits.push("Not played yet");
   if (g.parts) bits.push(`${g.parts} part${g.parts > 1 ? "s" : ""} recorded`);
   if (g.platform) bits.push(esc(g.platform));
+  return bits.join(" · ");
+}
+/* The highlighted game's name and details. Its logo takes the name's place once it has loaded. */
+const logosIn = new Set();
+let logoT = 0;
+function showInfo(g, where) {
+  clearTimeout(logoT);
+  if (where) document.body.dataset.info = where;
+  else delete document.body.dataset.info;
+  $("#main").style.clipPath = `inset(${where ? infoHeight(where) + 4 : 0}px 0 0 0)`;
+  if (!where) return;
+  const logo = where === "home" && g.logo;
+  const draw = (img) => { $("#info").innerHTML = `${img ? `<img class="logo" src="${esc(logo)}" alt="${esc(g.title)}">` : `<h1>${esc(g.title)}</h1>`}<div class="meta">${details(g)}</div>`; };
+  draw(logosIn.has(logo));
+  if (!logo || logosIn.has(logo)) return;
+  logoT = setTimeout(() => {
+    const im = new Image();
+    im.onload = () => { logosIn.add(logo); if (foc && foc.dataset.id === g.id && document.body.dataset.info === "home") draw(true); };
+    im.src = logo;
+  }, 150);
+}
+const infoHeight = (where) => ({ home: 22, library: 8 }[where] || 0) * unit();
+function heroHTML(g, kicker) {
+  if (!g) return `<div class="hero"><h1>Welcome</h1><div class="meta">Add games in the full Gameshelf (Start → Exit to desktop).</div></div>`;
+  const run = S.running.find((r) => r.id === g.id);
   const title = g.logo ? `<img class="logo" src="${esc(g.logo)}" alt="${esc(g.title)}" onerror="this.outerHTML='<h1>${esc(g.title).replace(/'/g, "")}</h1>'">` : `<h1>${esc(g.title)}</h1>`;
-  return `<div class="hero"><div class="kicker">${esc(kicker)}</div>${title}<div class="meta">${bits.join(" · ")}</div>
+  return `<div class="hero"><div class="kicker">${esc(kicker)}</div>${title}<div class="meta">${details(g)}</div>
     <div class="btns">${run ? `<div class="btn danger f" data-act="quit" data-id="${esc(g.id)}">⏹ Quit game</div>` :
       `<div class="btn primary f" data-act="play" data-id="${esc(g.id)}">▶ ${g.last_played ? "Resume" : "Play"}</div>`}
     <div class="btn f" data-act="open" data-id="${esc(g.id)}">Details</div></div></div>`;
@@ -280,7 +351,7 @@ function heroHTML(g, kicker) {
 function renderHome() {
   const [hg, kick] = heroGame();
   $("#scroll").innerHTML = heroHTML(hg, kick) + rows().map(([name, list]) =>
-    `<section class="row"><h2>${esc(name)}</h2><div class="strip">${list.map(cardHTML).join("")}</div></section>`).join("") + '<div style="height:20vh"></div>';
+    `<section class="row" data-row="${esc(name)}"><h2>${esc(name)}</h2><div class="strip">${list.map(cardHTML).join("")}</div></section>`).join("") + '<div style="height:20vh"></div>';
   backdrop(hg);
 }
 function renderLibrary() {
@@ -300,7 +371,7 @@ function renderSearch() {
   const res = q ? lib().filter((g) => g.title.toLowerCase().includes(q)).sort((a, b) => a.title.toLowerCase().indexOf(q) - b.title.toLowerCase().indexOf(q)) : [];
   $("#scroll").innerHTML = `<div class="search"><div><div class="qbox">${S.q ? esc(S.q) : '<span class="ph">Type a game name</span>'}</div>
     <div class="kb">${KEYS.map((k) => `<div class="key f" data-key="${k}">${k}</div>`).join("")}
-    <div class="key f wide" data-key=" ">Space</div><div class="key f wide" data-key="back">⌫</div><div class="key f wide" data-key="clear">Clear</div></div></div>
+    <div class="key f wide" data-key=" ">Space</div><div class="key f wide" data-key="back">⌫</div><div class="key f wide" data-key="clear">Clear</div></div><div class="sinfo"></div></div>
     <div class="results">${q ? (res.length ? `<div class="grid" style="grid-template-columns:repeat(auto-fill,calc(var(--u)*15))">${res.slice(0, 40).map(cardHTML).join("")}</div>` : '<div class="empty">No games match.</div>') : '<div class="empty">Results show up here as you type.</div>'}</div></div>`;
 }
 async function renderGame(opts) {
@@ -308,11 +379,12 @@ async function renderGame(opts) {
   const g0 = byId(id) || {};
   let g = g0;
   try { g = { ...g0, ...(await api("/api/game?id=" + encodeURIComponent(id))) }; } catch {}
+  if (S.view !== "game" || (S.cur && S.cur.id !== id)) return;       // you went back, or opened another one, while it loaded
   S.cur = g;
   const run = S.running.find((r) => r.id === g.id);
   const pt = g.group_playtime || g.playtime;
   const last = g.last_exit && g.last_exit.seconds >= 60 ? fmtMin(Math.round(g.last_exit.seconds / 60)) : "";
-  const title = g.logo ? `<img class="logo" style="max-width:min(50vw,calc(var(--u)*70));max-height:calc(var(--u)*16);object-fit:contain;object-position:left bottom" src="${esc(g.logo)}" onerror="this.outerHTML='<h1 style=&quot;font-size:calc(var(--u)*6);margin:0&quot;>${esc(g.title).replace(/'/g, "")}</h1>'">` : `<h1 style="font-size:calc(var(--u)*6);margin:0;line-height:1.05">${esc(g.title)}</h1>`;
+  const title = g.logo ? `<img class="logo" style="max-width:min(50vw,calc(var(--u)*70));max-height:calc(var(--u)*16);object-fit:contain;object-position:left bottom" src="${esc(g.logo)}" onload="fitGame()" onerror="this.outerHTML='<h1 style=&quot;font-size:calc(var(--u)*6);margin:0&quot;>${esc(g.title).replace(/'/g, "")}</h1>'">` : `<h1 style="font-size:calc(var(--u)*6);margin:0;line-height:1.05">${esc(g.title)}</h1>`;
   const recs = (g.recordings || []).slice(0, 3).map((r) => esc(r.file.split("/").pop())).join("<br>");
   $("#scroll").innerHTML = `<div class="gp" style="height:calc(100vh - var(--u)*14)"><div class="left">
     <div class="kicker">${esc([g.platform, g.store, g.year].filter(Boolean).join(" · "))}</div>${title}
@@ -327,10 +399,21 @@ async function renderGame(opts) {
       <div class="btn f" data-act="rec" data-id="${esc(g.id)}">${g.record && g.record.on ? "● Recording on" : "○ Record with OBS"}</div>
       <div class="btn f" data-act="more" data-id="${esc(g.id)}">More…</div></div>
     ${recs ? `<div class="parts">Recent parts:<br>${recs}</div>` : ""}</div>
-    <div class="side">${g.cover ? `<img decoding="async" src="${esc(thumb(g.cover, 2))}" onerror="this.remove()">` : ""}</div></div>`;
+    <div class="side">${g.cover ? `<img decoding="async" src="${esc(thumb(g.cover, 2))}" onload="this.style.setProperty('--r', this.naturalWidth / this.naturalHeight)" onerror="this.remove()">` : ""}</div></div>`;
   backdrop(g);
+  fitGame();
   if (!opts.keepFocus) focusFirst();
   hints();
+}
+/* The description gives up lines until everything fits, so the buttons and the title always do. */
+function fitGame() {
+  const left = $(".gp .left"), desc = $(".gp .desc");
+  if (!desc) return;
+  for (let n = 4; n >= 0; n--) {
+    desc.style.display = n ? "" : "none";
+    desc.style.webkitLineClamp = n;
+    if (left.firstElementChild.getBoundingClientRect().top >= left.getBoundingClientRect().top) return;
+  }
 }
 
 /* ---------- focus / spatial navigation ---------- */
@@ -346,24 +429,29 @@ function setFocus(el, quiet) {
   const strip = el.closest(".strip");
   if (strip) strip.scrollTo({ left: el.offsetLeft - strip.clientWidth * 0.08, behavior: lessMotion() ? "auto" : "smooth" });
   const main = $("#main"), sc = $("#scroll");
-  if (main.contains(el) && !el.closest("#sheet")) {
-    const sec = el.closest(".row, .hero, .grid > *, .chips, .gp, .search") || el;
-    let top = 0, n = el.closest(".row") || el;
-    for (let x = n; x && x !== sc; x = x.offsetParent) top += x.offsetTop;
-    const cur = -parseFloat((sc.style.transform.match(/-?[\d.]+/) || [0])[0]);
-    const h = main.clientHeight, eh = n.offsetHeight;
+  if (el.closest("#sheet")) return el.scrollIntoView({ block: "nearest" });
+  const g = el.classList.contains("card") ? byId(el.dataset.id) : null;
+  const where = g && (S.view === "home" || S.view === "library") ? S.view : "";
+  showInfo(g, where);
+  if (S.view === "search") $(".sinfo").innerHTML = g ? `<h1>${esc(g.title)}</h1><div class="meta">${details(g)}</div>` : "";
+  if (main.contains(el)) {
+    const results = el.closest(".results");            // in Search only the results move: the keyboard stays
+    const mover = results || sc, u = unit(), row = el.closest(".row"), n = row || el;
+    const topOf = (x) => { let t = 0; for (; x && x !== sc; x = x.offsetParent) t += x.offsetTop; return t; };
+    const top = topOf(n), h = main.clientHeight;
+    const cur = -parseFloat((mover.style.transform.match(/-?[\d.]+/) || [0])[0]);
+    const above = infoHeight(where) + u * 2.4;          // room for the details and the highlight's edge
     let want = cur;
-    if (el.closest(".hero") || S.view === "game" || S.view === "search") want = 0;
-    else if (top - cur < h * 0.12 || top + eh - cur > h * 0.95) want = Math.max(0, top - h * (el.closest(".row") ? 0.42 : 0.3));
-    sc.style.transform = `translateY(${-want}px)`;
+    if (row) want = top - infoHeight(where);
+    else if (el.closest(".hero") || S.view === "game" || (S.view === "search" && !results)) want = 0;
+    else if (top - cur < above || top + n.offsetHeight - cur > h * 0.95) want = Math.max(0, top - Math.max(above, h * 0.3));
+    if (where === "library") want = Math.max(want, topOf($("#scroll .grid .card")) - above);
+    if (S.view !== "search" || results) mover.style.transform = `translateY(${-want}px)`;
   }
-  if (el.classList.contains("card")) {
-    const g = byId(el.dataset.id);
-    if (g) {
-      backdrop(g);
-      if (S.view === "library") $("#letter").textContent = (g.title[0] || "").toUpperCase();
-    }
-  }
+  if (g) {
+    backdrop(g);
+    if (S.view === "library") $("#letter").textContent = (g.title[0] || "").toUpperCase();
+  } else if (el.closest(".hero")) backdrop(heroGame()[0]);
   if (el.dataset.tab && S.tab !== el.dataset.tab && !$("#sheet").classList.contains("show")) { /* move over tabs without switching */ }
 }
 function focusFirst() {
@@ -387,6 +475,9 @@ function move(dir) {
     else if (dir === "down") { if (b.top < a.bottom - a.height * 0.3) continue; s = dy + Math.abs(dx) * 0.7; }
     else { if (b.bottom > a.top + a.height * 0.3) continue; s = -dy + Math.abs(dx) * 0.7; }
     if (s < bs) { bs = s; best = e; }
+  }
+  if (!best && dir === "left" && foc.closest(".results")) {       // results below the keyboard: to its nearest key
+    best = $$(".key").sort((p, q) => rect(q).right - rect(p).right || Math.abs(rect(p).top - ay) - Math.abs(rect(q).top - ay))[0];
   }
   if (best) setFocus(best);
   else if (dir === "up" && !$("#sheet").classList.contains("show") && !foc.closest("#top")) setFocus($(`.tab[data-tab="${S.tab}"]`));
@@ -430,8 +521,18 @@ async function press() {
   }
 }
 function refocus(sel) { setTimeout(() => setFocus($("#scroll " + sel), true), 60); }
+/* where you are, to come back to: the same game can be in several rows of Home */
+function place() {
+  const c = foc && foc.closest("#scroll .card"), row = c && c.closest(".row");
+  return c && { id: c.dataset.id, row: row ? row.dataset.row : "" };
+}
+function cardAt(p) {
+  if (!p) return null;
+  const all = $$(`#scroll .card[data-id="${CSS.escape(p.id)}"]`);
+  return all.find((c) => c.closest(".row") && c.closest(".row").dataset.row === p.row) || all[0];
+}
 function openGame(id) {
-  S.back.push({ view: S.view, focusId: foc && foc.dataset.id, plat: S.plat });
+  S.back.push({ view: S.view, at: place() });
   S.cur = byId(id) || { id };
   show("game", { id });
 }
@@ -442,13 +543,44 @@ function back() {
   const b = S.back.pop();
   if (b) {
     show(b.view, { keepFocus: true });
-    const el = b.focusId && $(`#scroll .card[data-id="${CSS.escape(b.focusId)}"]`);
+    const el = cardAt(b.at);
     return el ? setFocus(el, true) : focusFirst();
   }
   if (S.view !== "home") return setTab("home");
 }
 
 /* ---------- actions ---------- */
+/* The launch screen goes once the game takes the screen, stops, or never shows up. */
+const launching = { id: "", at: 0, seen: false };
+const launchOn = () => $("#launch").classList.contains("show");
+function showLaunch(g) {
+  Object.assign(launching, { id: g.id, at: Date.now(), seen: false });
+  const art = g.hero || g.cover;
+  $("#launch .art").style.backgroundImage = art ? `url("${art}")` : "none";
+  $("#launch .in").innerHTML = `<h1>${esc(g.title)}</h1><p>Starting…</p><div class="bar"></div>`;
+  if (g.logo) {
+    const im = new Image(), h1 = $("#launch h1");
+    im.className = "logo";
+    im.alt = g.title;
+    im.onload = () => h1.replaceWith(im);
+    im.src = g.logo;
+  }
+  $("#launch").classList.add("show");
+}
+function hideLaunch() { $("#launch").classList.remove("show"); }
+function checkLaunch() {                       // with every status
+  if (!launchOn()) return;
+  const run = S.running.find((r) => r.id === launching.id), t = Date.now() - launching.at;
+  if (run) launching.seen = true;
+  if (run && run.waiting_for) {                // first launch after a new Proton: say so, so it doesn't look frozen
+    launching.at = Date.now();
+    $("#launch p").textContent = `Downloading ${run.waiting_for.replace(/-x86_64$/, "")}. This happens once and takes a few minutes, then the game starts by itself.`;
+    return;
+  }
+  $("#launch p").textContent = "Starting…";
+  if (run ? t > 30000 : launching.seen || t > PAD_STARTING_MS) hideLaunch();
+}
+window.addEventListener("blur", () => setTimeout(() => { if (!document.hasFocus()) hideLaunch(); }, 1200));      // the game is in front
 async function play(id, sure) {
   const g = byId(id) || S.cur;
   if (!sure && g && g.controller === "none") {
@@ -458,13 +590,13 @@ async function play(id, sure) {
       { k: "close", label: "Cancel" },
     ]);
   }
-  toast(`Starting ${g ? g.title : "the game"}…`);
+  showLaunch(g || { id, title: "the game" });
   padBlocked = true;          // the controller belongs to the game now (see padAllowed)
   padLaunchAt = Date.now();
   try {
     const r = await api("/api/launch", { id });
-    if (r.result === "already running") toast("It's already running");
-  } catch (e) { toast(e.message); padBlocked = false; }       // it didn't start: keep the controller here
+    if (r.result === "already running") { hideLaunch(); padBlocked = false; toast("It's already running"); }
+  } catch (e) { hideLaunch(); toast(e.message); padBlocked = false; }       // it didn't start: keep the controller here
   setTimeout(status, 1500);
 }
 let armed = null;
@@ -496,8 +628,8 @@ function sheet(title, items) {
 function closeSheet() {
   $("#sheet").classList.remove("show");
   $("#sheet").innerHTML = "";
-  setFocus(S.sheetFocus && document.body.contains(S.sheetFocus) ? S.sheetFocus : null, true) || focusFirst();
-  if (!foc || !document.body.contains(foc)) focusFirst();
+  if (S.sheetFocus && document.body.contains(S.sheetFocus)) setFocus(S.sheetFocus, true);
+  else focusFirst();
   hints();
 }
 function powerMenu() {
@@ -507,6 +639,7 @@ function powerMenu() {
     { k: "shutdown", label: "⏻ Shut down", danger: true },
     { k: "desktop", label: "🖥 Exit to desktop", right: "full Gameshelf" },
     { k: "sounds", label: "♪ Menu sounds", right: S.sounds ? "On" : "Off" },
+    { k: "text", label: "Aa Text size", right: TEXT[S.text][0] },
     { k: "saver", label: "◐ Screensaver", right: S.saverMin ? `after ${S.saverMin} min` : "Off" },
     { k: "close", label: "Cancel" },
   ]);
@@ -538,10 +671,9 @@ function quickMenu(id) {
 async function redraw(id) {                    // after a change from the quick menu: same place, same game
   closeSheet();
   await loadGames();
-  const was = foc && foc.closest(".strip") ? $$("#scroll .strip").indexOf(foc.closest(".strip")) : -1;
+  const at = place();
   show(S.view, { keepFocus: true, id });
-  const all = $$(`#scroll .card[data-id="${CSS.escape(id)}"]`);
-  const el = all.find((c) => $$("#scroll .strip").indexOf(c.closest(".strip")) === was) || all[0];
+  const el = cardAt(at);
   el ? setFocus(el, true) : focusFirst();
 }
 async function quickAction(k) {
@@ -578,6 +710,13 @@ async function menuAction(k, el) {
   }
   if (k === "playanyway") { closeSheet(); return play(S.pendingPlay, true); }
   if (k === "sounds") { S.sounds = !S.sounds; localStorage.setItem("couch_sounds", S.sounds ? "1" : "0"); el.querySelector(".r").textContent = S.sounds ? "On" : "Off"; return; }
+  if (k === "text") {
+    const all = Object.keys(TEXT);
+    S.text = all[(all.indexOf(S.text) + 1) % all.length];
+    localStorage.setItem("couch_text", S.text);
+    el.querySelector(".r").textContent = TEXT[S.text][0];
+    return textSize();
+  }
   if (k === "saver") {
     const opts = [5, 10, 20, 0];
     S.saverMin = opts[(opts.indexOf(S.saverMin) + 1) % opts.length];
@@ -647,10 +786,14 @@ function jumpLetter(d) {
 }
 
 /* ---------- input: controller, keyboard, mouse ---------- */
+const DIM_MS = 60000;
 let idleAt = Date.now();
+function active() { idleAt = Date.now(); document.body.classList.remove("dim"); }
+setInterval(() => { if (Date.now() - idleAt > DIM_MS) document.body.classList.add("dim"); }, 5000);
 function input(k) {
-  idleAt = Date.now();
+  active();
   if ($("#saver").classList.contains("show")) return hideSaver();
+  if (launchOn()) return k === "b" ? hideLaunch() : undefined;
   document.body.classList.remove("mouse");
   switch (k) {
     case "up": case "down": case "left": case "right": return move(k);
@@ -673,13 +816,13 @@ function input(k) {
 document.addEventListener("keydown", (e) => {
   const map = { ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right", Enter: "a", " ": "a", Escape: "b",
                 Backspace: "b", PageUp: "lt", PageDown: "rt", F1: "start" };
-  if (S.view === "search" && /^[a-z0-9]$/i.test(e.key)) { idleAt = Date.now(); S.q += e.key.toLowerCase(); renderSearch(); focusFirst(); return; }
+  if (S.view === "search" && /^[a-z0-9]$/i.test(e.key)) { active(); S.q += e.key.toLowerCase(); renderSearch(); focusFirst(); return; }
   if (S.view === "search" && e.key === "Backspace") { S.q = S.q.slice(0, -1); renderSearch(); focusFirst(); e.preventDefault(); return; }
   if (e.key === "ContextMenu") { e.preventDefault(); return input("hold"); }
   const k = map[e.key];
   if (k) { e.preventDefault(); input(k); }
 });
-document.addEventListener("mousemove", () => { idleAt = Date.now(); document.body.classList.add("mouse"); if ($("#saver").classList.contains("show")) hideSaver(); });
+document.addEventListener("mousemove", () => { active(); document.body.classList.add("mouse"); if ($("#saver").classList.contains("show")) hideSaver(); });
 document.addEventListener("contextmenu", (e) => {
   const c = e.target.closest(".card");
   if (!c || !$("#scroll").contains(c)) return;
@@ -688,6 +831,7 @@ document.addEventListener("contextmenu", (e) => {
   quickMenu(c.dataset.id);
 });
 document.addEventListener("click", (e) => {
+  if (launchOn()) return hideLaunch();
   const f = e.target.closest(".f");
   if (f) { setFocus(f, true); press(); }
   else if (e.target.closest("#saver")) hideSaver();
@@ -735,8 +879,7 @@ function toast(msg) {
    game page's bigger cover), times the screen's pixel density, rounded up to a size Gameshelf keeps. */
 function thumb(url, scale) {
   if (!url || !/^\/img\?/.test(url)) return url;
-  const u = Math.min(22, Math.max(10, 0.0095 * window.innerHeight));     // --u: clamp(10px, 0.95vh, 22px)
-  const need = u * 17 * (scale || 1) * (window.devicePixelRatio || 1);
+  const need = unit() * 17 * (scale || 1) * (window.devicePixelRatio || 1);
   return url + "&w=" + (need <= 240 ? 240 : need <= 360 ? 360 : need <= 480 ? 480 : 640);
 }
 /* While a game is running the controller belongs to the game. Couch mode only listens when its own window is in
@@ -832,7 +975,7 @@ function showSaver() {
   step();
   saverT = setInterval(step, 20000);
 }
-function hideSaver() { clearInterval(saverT); $("#saver").classList.remove("show"); idleAt = Date.now(); }
+function hideSaver() { clearInterval(saverT); $("#saver").classList.remove("show"); active(); }
 setInterval(() => {
   if (S.saverMin && !S.running.length && !$("#saver").classList.contains("show") && Date.now() - idleAt > S.saverMin * 60000) showSaver();
 }, 10000);
@@ -855,17 +998,19 @@ async function status() {
     // running: you opened it on purpose, so the controller is yours
     if (S._statusSeen && !hadGame && S.running.length) padBlocked = true;
     S._statusSeen = true;
+    if (hadGame && !S.running.length) active();       // you were playing, not away: no screensaver straight after a game
     if (!S.running.length && Date.now() - padLaunchAt > PAD_STARTING_MS) padBlocked = false;   // all games closed
     const wait = S.running.find((r) => r.waiting_for);
-    if (wait && S._waitTold !== wait.id) {        // first launch after a new Proton: say so, so it doesn't look frozen
+    checkLaunch();
+    if (wait && S._waitTold !== wait.id && !launchOn()) {        // the same for a game you started somewhere else
       S._waitTold = wait.id;
       toast(`Downloading ${wait.waiting_for.replace(/-x86_64$/, "")} for ${wait.title} — first time only, a few minutes. It starts by itself.`);
     }
     S.recording = (st.recording || {}).recording || null;
     $("#recdot").style.display = S.recording ? "inline" : "none";
     if (was !== JSON.stringify(S.running.map((r) => r.id)) && (S.view === "home" || S.view === "game") && !$("#sheet").classList.contains("show")) {
-      const focusAct = foc && foc.closest(".hero, .gp") ? null : foc && foc.dataset.id;
-      if (S.view === "home") { renderHome(); const el = focusAct && $(`#scroll .card[data-id="${CSS.escape(focusAct)}"]`); el ? setFocus(el, true) : focusFirst(); }
+      const at = place();
+      if (S.view === "home") { renderHome(); const el = cardAt(at); el ? setFocus(el, true) : focusFirst(); }
     }
   } catch {}
 }
@@ -878,6 +1023,8 @@ async function loadGames() {
   setTimeout(() => diag("opened"), 2000);
   setTimeout(() => diag("after-20s"), 20000);
   setTimeout(() => diag("after-60s"), 60000);
+  textSize();
+  window.addEventListener("resize", () => { textSize(); if (foc && document.body.contains(foc)) setFocus(foc, true); });
   clock();
   setInterval(clock, 15000);
   await Promise.all([loadGames().catch(() => {}), status()]);

@@ -63,7 +63,7 @@ class GameHasTheController(unittest.TestCase):
         tick = tick[:tick.index("\n}\n")]
         self.assertIn("if (!padAllowed())", tick)
         self.assertLess(tick.index("if (!padAllowed())"), tick.index("padInput("))     # checked before any press acts
-        play = PAGE[PAGE.index('toast(`Starting ${g ? g.title'):]
+        play = PAGE[PAGE.index('  showLaunch(g ||'):]
         self.assertLess(play.index("padBlocked = true"), play.index('api("/api/launch"'))
         st = PAGE[PAGE.index("async function status()"):]
         self.assertIn("if (S._statusSeen && !hadGame && S.running.length) padBlocked = true", st)
