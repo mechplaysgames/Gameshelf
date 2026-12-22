@@ -33,7 +33,8 @@ from gs_util import (
 import gs_thumbs
 from gs_online import (is_mature)
 from gs_view import (grouped, IMAGE_TYPES, public, running_games)
-from gs_profiles import (active_profile, overlay_profile)
+from gs_db import (set_extra)
+from gs_profiles import (active_profile, overlay_profile, profile_write)
 
 if TYPE_CHECKING:
     from gs_db import DB
@@ -98,6 +99,11 @@ def make_phone_handler(db: "DB", launcher: "Launcher"):
                 update_config(phone={**p, "devices": {**p["devices"], h: dev}})
             return dev
 
+        def game(self, gid):
+            """A game this phone may see (a kids profile hides mature ones here too)."""
+            g = db.get(str(gid or ""))
+            return None if not g or g.get("hidden") or (active_profile().get("kids") and is_mature(g)) else g
+
         def do_GET(self):
             u = urllib.parse.urlparse(self.path)
             q = dict(urllib.parse.parse_qsl(u.query))
@@ -117,7 +123,14 @@ def make_phone_handler(db: "DB", launcher: "Launcher"):
                 return self.send(200, out)
             if u.path == "/p/status":
                 return self.send(200, {"running": [{"id": i, "title": (db.get(i) or {}).get("title", "")} for i in running_games(launcher)],
-                                       "version": VERSION})
+                                       "version": VERSION, "can_quit": [i for i in running_games(launcher) if i in launcher.running
+                                                                        or i in getattr(getattr(launcher, "watcher", None), "active", {})]})
+            if u.path == "/p/game":
+                g = self.game(q.get("id", ""))
+                if not g:
+                    return self.send(404, {"error": "That game isn't there any more"})
+                pg = overlay_profile(db, [public(g)])[0]
+                return self.send(200, {k: pg.get(k) for k in ("id", "favorite", "status", "notes", "playtime", "last_played", "hltb_main", "rating")})
             if u.path == "/p/wishlist":
                 return self.send(200, db.wish_all())
             if u.path == "/img":
@@ -138,7 +151,7 @@ def make_phone_handler(db: "DB", launcher: "Launcher"):
             self.send(404, {"error": "unknown"})
 
         def do_POST(self):
-            n = min(int(self.headers.get("Content-Length") or 0), 10_000)
+            n = min(int(self.headers.get("Content-Length") or 0), 100_000)
             try:
                 b = json.loads(self.rfile.read(n) or b"{}")
             except json.JSONDecodeError:
@@ -170,6 +183,26 @@ def make_phone_handler(db: "DB", launcher: "Launcher"):
                     if active_profile().get("kids") and is_mature(g):
                         raise RuntimeError("That game isn't available in this profile")
                     return self.send(200, {"result": launcher.launch(g["id"]), "title": g["title"]})
+                if self.path == "/p/quit":
+                    if not self.game(b.get("id")):
+                        raise RuntimeError("That game isn't there any more")
+                    return self.send(200, {"result": launcher.stop(b["id"])})
+                if self.path == "/p/set":              # favorite, status and notes, for the active profile
+                    g = self.game(b.get("id"))
+                    if not g:
+                        raise RuntimeError("That game isn't there any more")
+                    ch = {}
+                    if "favorite" in b:
+                        ch["favorite"] = int(bool(b["favorite"]))
+                    if b.get("status") in ("", "playing", "backlog", "beaten", "dropped"):
+                        ch["status"] = b["status"]
+                    if active_profile()["id"] != "main":
+                        profile_write(db, g["id"], **ch, **({"notes": str(b["notes"])[:20000]} if "notes" in b else {}))
+                    else:
+                        db.update(g["id"], **ch)
+                        if "notes" in b:
+                            set_extra(db, g["id"], notes=str(b["notes"])[:20000])
+                    return self.send(200, {"ok": True})
                 if self.path == "/p/forget":
                     return self.send(200, {"ok": True}, headers={"Set-Cookie": "gsdev=; Max-Age=0; Path=/"})
             except Exception as e:  # noqa: BLE001

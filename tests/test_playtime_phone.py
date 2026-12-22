@@ -173,6 +173,26 @@ class Phone(unittest.TestCase):
         with self.assertRaises(RuntimeError):         # a kid can't edit the profiles to get out either
             gs_profiles.save_profiles([{"id": "main", "name": "Me"}], None)
 
+    def test_changes_from_the_phone(self):
+        self.assertEqual(self.ask("/p/set", {"id": self.gid, "status": "beaten", "favorite": 1, "notes": "from my phone"}), {"ok": True})
+        g = self.ask("/p/game?id=" + urllib.request.quote(self.gid))
+        self.assertEqual((g["status"], g["favorite"], g["notes"]), ("beaten", 1, "from my phone"))
+        self.ask("/p/set", {"id": self.gid, "status": "nonsense"})
+        self.assertEqual(self.db.get(self.gid)["status"], "beaten")
+        gs_util.ACTIVE_PROFILE[0] = "kid"                       # another profile: its own status, not yours
+        self.ask("/p/set", {"id": self.gid, "status": "playing"})
+        self.assertEqual(self.ask("/p/game?id=" + urllib.request.quote(self.gid))["status"], "playing")
+        self.assertEqual(self.db.get(self.gid)["status"], "beaten")
+        set_extra(self.db, self.gid, kids_hidden=True)
+        for path in ("/p/set", "/p/quit"):
+            with self.assertRaises(urllib.error.HTTPError):
+                self.ask(path, {"id": self.gid, "status": "dropped"})
+
+    def test_quit_from_the_phone(self):
+        self.launcher.stop = lambda gid: self.launcher.launched.append("stop " + gid) or "stopped"
+        self.assertEqual(self.ask("/p/quit", {"id": self.gid})["result"], "stopped")
+        self.assertEqual(self.launcher.launched, ["stop " + self.gid])
+
     def test_small_covers(self):
         cover = Path(self.tmp.name) / "c.png"
         cover.write_bytes(b"full size cover")
@@ -183,6 +203,56 @@ class Phone(unittest.TestCase):
         q = "/img?id=" + urllib.request.quote(self.gid) + "&k=cover"
         self.assertEqual(self.ask(q + "&w=240", raw=True), b"small")
         self.assertEqual(self.ask(q, raw=True), b"full size cover")
+
+
+class Year(unittest.TestCase):
+    def test_review(self):
+        with tempfile.TemporaryDirectory() as d:
+            db, gid = make_db(d)
+            for day, m in (("2025-12-31", 999), ("2026-03-01", 60), ("2026-03-02", 200), ("2026-03-03", 30), ("2026-07-01", 10)):
+                db.c.execute("INSERT INTO play_log VALUES(?,?,?)", (day, gid, m))
+            t = int(time.mktime((2026, 3, 2, 12, 0, 0, 0, 0, -1)))
+            db.c.execute("INSERT INTO sessions VALUES(?,?,?)", (gid, t, t + 30 * 3600))       # the PC slept: can't be right
+            db.c.execute("INSERT INTO sessions VALUES(?,?,?)", (gid, t, t + 3 * 3600))
+            y = gs_playtime.year_review(db)
+            self.assertEqual((y["year"], y["years"], y["minutes"], y["games"], y["days"], y["streak"]), (2026, [2026, 2025], 300, 1, 4, 3))
+            self.assertEqual((y["busiest"], y["longest"]["minutes"], y["months"][2]), ({"day": "2026-03-02", "minutes": 200}, 180, 290))
+            self.assertEqual(gs_playtime.year_review(db, 2025)["minutes"], 999)
+
+
+class PcSaves(unittest.TestCase):
+    G = {"id": "x", "title": "Celeste", "extra": "{}", "launch": "{}"}
+
+    def run_with(self, fn, backup_ok=True):
+        import gs_saves
+        calls = []
+
+        def run(cmd, **k):
+            calls.append(cmd)
+            out = json.dumps({"games": {"Celeste": {"backups": [
+                {"name": "backup-1", "when": "2026-12-01T10:00:00.123Z", "locked": False}, {"name": "backup-2", "when": "2026-12-02T10:00:00Z", "locked": False}]}}})
+            return mock.Mock(returncode=0 if backup_ok or "backup" not in cmd else 1, stdout=out if "backups" in cmd else "", stderr="")
+        with mock.patch.object(gs_saves, "ludusavi_cmd", lambda: ["ludusavi"]), mock.patch.object(gs_saves.subprocess, "run", run), \
+                mock.patch.object(gs_saves, "cloud_upload", lambda **k: None):
+            return fn(gs_saves), calls
+
+    def test_listed_newest_first(self):
+        got, _ = self.run_with(lambda s: s.list_backups(self.G))
+        self.assertEqual([b["id"] for b in got], ["backup-2", "backup-1"])
+        self.assertEqual(got[1]["time"], 1796119200)
+
+    def test_the_current_saves_are_backed_up_before_one_is_put_back(self):
+        _, calls = self.run_with(lambda s: s.restore_backup_from(self.G, "backup-1"))
+        self.assertEqual([c[1] for c in calls], ["backups", "backup", "restore"])
+        self.assertIn("backup-1", calls[2])
+        self.assertEqual(calls[1][calls[1].index("--full-limit") + 1], "4")
+
+    def test_nothing_is_restored_if_that_fails(self):
+        def go(s):
+            with self.assertRaisesRegex(RuntimeError, "nothing was changed"):
+                s.restore_backup_from(self.G, "backup-1")
+        _, calls = self.run_with(go, backup_ok=False)
+        self.assertEqual([c[1] for c in calls], ["backups", "backup"])
 
 
 class RecompUpdate(unittest.TestCase):

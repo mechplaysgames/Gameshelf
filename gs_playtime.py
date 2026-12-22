@@ -147,6 +147,50 @@ def play_stats(db: "DB") -> dict:
             "tracking_since": min((r[0] for r in rows), default=None), "statuses": statuses}
 
 
+# ---------- year in review ----------
+def year_review(db: "DB", year: int | None = None) -> dict:
+    """The active profile's year: totals, top games, months, the busiest day and the longest session."""
+    rows = db.play_rows()
+    years = sorted({int(d[:4]) for d, _g, _m in rows}, reverse=True)
+    year = year or (years[0] if years else _date.today().year)
+    names = {g["id"]: g for g in profile_games(db)}
+    days: dict[str, int] = {}
+    games: dict[str, int] = {}
+    months = [0] * 12
+    for d, gid, m in rows:
+        if not d.startswith(f"{year}-") or gid not in names:
+            continue
+        days[d] = days.get(d, 0) + m
+        games[gid] = games.get(gid, 0) + m
+        months[int(d[5:7]) - 1] += m
+    top = sorted(games.items(), key=lambda x: -x[1])
+    plats: dict[str, int] = {}
+    for gid, m in top:
+        p = names[gid].get("platform") or "PC"
+        plats[p] = plats.get(p, 0) + m
+    streak = best = 0
+    prev = None
+    for d in sorted(days):
+        cur = _date.fromisoformat(d)
+        streak = streak + 1 if prev and (cur - prev).days == 1 else 1
+        best, prev = max(best, streak), cur
+    longest = None
+    if ACTIVE_PROFILE[0] == "main":           # sessions aren't kept per profile
+        a, b = (int(datetime(y, 1, 1).timestamp()) for y in (year, year + 1))
+        with db.lock:
+            ses = db.c.execute("SELECT game_id, end - start FROM sessions WHERE start>=? AND start<? ORDER BY end - start DESC", (a, b)).fetchall()
+        # a session can't be longer than what was counted for that game (older ones could include the PC being asleep)
+        hit = next(((gid, sec // 60) for gid, sec in ses if gid in games and 0 < sec // 60 <= min(games[gid], 16 * 60)), None)
+        longest = hit and {"title": names[hit[0]]["title"], "minutes": hit[1]}
+    pub = {gid: public(names[gid]) for gid, _m in top[:5]}
+    busiest = max(days.items(), key=lambda x: x[1], default=None)
+    return {"year": year, "years": years, "minutes": sum(games.values()), "games": len(games), "days": len(days), "streak": best, "months": months,
+            "top": [{"id": gid, "title": names[gid]["title"], "platform": names[gid].get("platform"), "cover": pub[gid]["cover"], "minutes": m} for gid, m in top[:5]],
+            "platform": max(plats.items(), key=lambda x: x[1])[0] if plats else None, "busiest": busiest and {"day": busiest[0], "minutes": busiest[1]},
+            "longest": longest, "since": min((d for d, _g, _m in rows if d.startswith(f"{year}-")), default=None),
+            "name": active_profile().get("name") if ACTIVE_PROFILE[0] != "main" else ""}
+
+
 # ---------- "I've got N hours" ----------
 def suggest(db: "DB", hours: float) -> dict:
     mins = hours * 60

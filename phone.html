@@ -7,7 +7,7 @@
 :root{--bg:#0a0c10;--panel:#11141b;--panel2:#171b24;--line:#232937;--text:#e9ecf3;--mute:#8a93a6;--accent:#ff7a45;--accent2:#ffb38f;--ok:#62d394}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;background:var(--bg);color:var(--text);font:15px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif}
-button,input{font:inherit;color:inherit}
+button,input,textarea{font:inherit;color:inherit}
 header{position:sticky;top:0;z-index:5;background:#0a0c10ee;backdrop-filter:blur(10px);padding:calc(10px + env(safe-area-inset-top)) 14px 8px;border-bottom:1px solid var(--line)}
 .brand{display:flex;align-items:center;gap:9px;font-weight:800;font-size:18px}
 .brand i{width:24px;height:24px;border-radius:7px;background:conic-gradient(from 200deg,var(--accent),#ffcf6b,#ff4f7b,var(--accent))}
@@ -46,6 +46,8 @@ header{position:sticky;top:0;z-index:5;background:#0a0c10ee;backdrop-filter:blur
 .pair input{text-align:center;font-size:28px;letter-spacing:8px;font-weight:800;margin:16px 0 10px}
 .toast{position:fixed;left:50%;top:calc(14px + env(safe-area-inset-top));transform:translateX(-50%);background:#1d2330;border:1px solid var(--line);padding:10px 16px;border-radius:11px;opacity:0;transition:.25s;z-index:20;pointer-events:none;max-width:90vw}
 .toast.show{opacity:1}
+.st{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:14px 0}.st button{border:1px solid var(--line);background:var(--panel2);border-radius:11px;padding:10px 4px;font-size:13.5px;font-weight:600}.st button.on{border-color:var(--accent);color:var(--accent2)}
+.btn.danger{background:#7a2230}.sheet textarea{min-height:90px;resize:vertical;font-size:16px}
 .empty{color:var(--mute);text-align:center;padding:60px 20px}
 </style></head>
 <body>
@@ -90,14 +92,23 @@ function renderBody(){const b=$("#body");if(!b)return;
     return `<div class="row">${x.thumb?`<img src="${esc(x.thumb)}" loading="lazy">`:`<img>`}<div style="min-width:0"><b>${esc(x.title)}</b><div class="sub">${x.price!=null?`<b style="color:var(--text)">${money(x.price)}</b> ${sale?`<span class="strike">${money(x.retail)}</span> <span class="sale">−${Math.round(100*(1-x.price/x.retail))}%</span>`:""} at ${esc(x.store)}`:"Price not tracked"}</div>
     ${x.deal?`<a class="sub" style="color:var(--accent2)" href="https://www.cheapshark.com/redirect?dealID=${encodeURIComponent(x.deal)}" target="_blank" rel="noopener">View deal ↗</a>`:""}</div></div>`}).join("")}</div>`}}
 async function loadWish(){try{S.wish=await api("/p/wishlist");renderBody()}catch(e){}}
-function openGame(id){const g=S.games.find(x=>x.id===id);if(!g)return;
+const ST=[["playing","▶ Playing"],["backlog","☰ Backlog"],["beaten","✔ Beaten"],["dropped","✕ Dropped"],["","No status"]];
+async function openGame(id){const g=S.games.find(x=>x.id===id);if(!g)return;S.cur=g;drawGame(g);$("#sheet").classList.add("show");
+  try{Object.assign(g,await api("/p/game?id="+encodeURIComponent(id)));if(S.cur===g)drawGame(g)}catch(e){toast(e.message)}}
+function drawGame(g){const run=(S.running||[]).some(r=>r.id===g.id),quit=(S.canQuit||[]).includes(g.id);
   $("#sheetbody").innerHTML=`<div class="top"><div class="poster">${poster(g)}</div><div style="min-width:0"><h2 style="margin:0 0 6px;font-size:20px">${esc(g.title)}</h2>
-   <div class="sub">${esc(g.store)} · ${esc(g.platform)}</div><div class="sub" style="margin-top:4px">${fmtTime(g.playtime)}</div>${g.favorite?'<div class="sub" style="color:#ffcf6b;margin-top:4px">★ Favorite</div>':""}</div></div>
-   ${g.installed?`<button class="btn primary" data-id="${esc(g.id)}" onclick="play(this.dataset.id,this)">▶ Play on PC</button>`:`<p class="sub" style="margin-top:16px">Not installed on your PC.</p>`}`;
-  $("#sheet").classList.add("show")}
-function closeSheet(){$("#sheet").classList.remove("show")}
+   <div class="sub">${esc(g.store)} · ${esc(g.platform)}</div><div class="sub" style="margin-top:4px">${fmtTime(g.playtime)}${g.hltb_main?` · takes about ${Math.round(g.hltb_main)} hrs`:""}</div>
+   <button class="btn" style="padding:8px 12px;margin-top:10px" onclick="setGame({favorite:S.cur.favorite?0:1})">${g.favorite?"★ Favorite":"☆ Favorite"}</button></div></div>
+   ${run?`<button class="btn primary danger" style="color:#fff" ${quit?"":"disabled"} onclick="quitGame(S.cur.id,this)">${quit?"⏹ Quit game":"Running on your PC"}</button>`:g.installed?`<button class="btn primary" data-id="${esc(g.id)}" onclick="play(this.dataset.id,this)">▶ Play on PC</button>`:`<p class="sub" style="margin-top:16px">Not installed on your PC.</p>`}
+   <div class="st">${ST.map(([k,l])=>`<button class="${(g.status||"")===k?"on":""}" onclick="setGame({status:'${k}'})">${l}</button>`).join("")}</div>
+   ${g.notes===undefined?"":`<textarea class="in" id="notes" aria-label="Notes" placeholder="Notes: where you left off, codes, tips…" oninput="clearTimeout(S.nt);S.nt=setTimeout(saveNotes,900)" onblur="saveNotes()">${esc(g.notes||"")}</textarea>`}`}
+async function setGame(ch){const g=S.cur;await saveNotes();try{await api("/p/set",{id:g.id,...ch});Object.assign(g,ch);if(S.cur===g)drawGame(g);renderBody()}catch(e){toast(e.message)}}
+async function saveNotes(){clearTimeout(S.nt);const g=S.cur,n=$("#notes");if(!g||!n||n.value===(g.notes||""))return;const v=n.value,was=g.notes;g.notes=v;try{await api("/p/set",{id:g.id,notes:v});toast("Notes saved")}catch(e){g.notes=was;toast(e.message)}}
+async function quitGame(id,btn){if(!btn.dataset.sure){const was=btn.textContent;btn.dataset.sure=1;btn.textContent="Tap again to quit";setTimeout(()=>{if(btn.isConnected&&btn.dataset.sure==="1"){delete btn.dataset.sure;btn.textContent=was}},4000);return}
+  btn.dataset.sure=2;btn.disabled=true;btn.textContent="Closing…";try{const r=await api("/p/quit",{id});toast(r.result==="still running"?"It's not closing. Try again":"Game closed")}catch(e){toast(e.message)}await poll();if(S.cur&&S.cur.id===id&&$("#sheet").classList.contains("show"))drawGame(S.cur)}
+function closeSheet(){saveNotes();$("#sheet").classList.remove("show")}
 async function play(id,btn){btn.disabled=true;btn.textContent="Starting…";try{const r=await api("/p/launch",{id});toast(r.result==="already running"?`${r.title} is already running`:`Starting ${r.title} on your PC`);closeSheet();poll()}catch(e){toast(e.message)}btn.disabled=false;btn.textContent="▶ Play on PC"}
-async function poll(){if(S.paired===false)return;try{const s=await api("/p/status");const n=$("#now");if(s.running.length){n.style.display="flex";n.innerHTML=`<span>🎮</span><span>Playing <b>${esc(s.running.map(r=>r.title).join(", "))}</b> on your PC</span>`}else n.style.display="none"}catch(e){}}
+async function poll(){if(S.paired===false)return;try{const s=await api("/p/status");const n=$("#now");const was=JSON.stringify(S.running||[]);S.running=s.running;S.canQuit=s.can_quit||[];if(was!==JSON.stringify(s.running)&&S.cur&&$("#sheet").classList.contains("show")&&document.activeElement!==$("#notes"))drawGame(S.cur);if(s.running.length){n.style.display="flex";if(!n.querySelector("[data-sure]"))n.innerHTML=`<span>🎮</span><span>Playing <b>${esc(s.running.map(r=>r.title).join(", "))}</b> on your PC</span>${S.canQuit.length===1?`<button class="btn danger" style="margin-left:auto;padding:9px 13px;white-space:nowrap" data-id="${esc(S.canQuit[0])}" onclick="quitGame(this.dataset.id,this)">⏹ Quit</button>`:""}`}else n.style.display="none"}catch(e){}}
 async function start(){try{S.games=await api("/p/games");S.paired=true;shell();poll()}catch(e){}}
-start();setInterval(poll,6000);
+start();setInterval(poll,4000);document.addEventListener("visibilitychange",()=>{if(document.hidden)saveNotes();else if(S.paired)api("/p/games").then(g=>{S.games=g;renderBody()}).catch(()=>{})});
 </script></body></html>

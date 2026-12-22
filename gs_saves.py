@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import threading
 import time
+from datetime import datetime
 
 from gs_util import (DATA_DIR, flatpaks, HOME, http_get, load_config, log, update_config)
 
@@ -27,18 +28,60 @@ def ludusavi_cmd() -> list[str] | None:
     return None
 
 
-def save_backup(g: dict, restore=False) -> str:
+FULL, DIFF = 3, 4          # full copies kept per game, and smaller "what changed" copies after each
+
+
+def save_name(g: dict) -> str:
+    return json.loads(g.get("extra") or "{}").get("ludusavi_name") or g["title"]
+
+
+def list_backups(g: dict) -> list[dict]:
+    """The save backups Ludusavi has for this game, newest first: {"id", "time"}."""
+    cmd = ludusavi_cmd()
+    if not cmd:
+        return []
+    r = subprocess.run([*cmd, "backups", "--api", "--path", str(BACKUP_DIR), save_name(g)], capture_output=True, text=True, timeout=60)
+    try:
+        games = json.loads(r.stdout).get("games") or {}
+    except ValueError:
+        return []
+    out = []
+    for x in games.values():
+        for b in x.get("backups") or []:
+            m = re.match(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)", str(b.get("when") or ""))
+            if b.get("name") and m:
+                out.append({"id": str(b["name"]), "time": int(datetime.fromisoformat(m.group(1) + "+00:00").timestamp())})
+    return sorted(out, key=lambda b: -b["time"])
+
+
+def restore_backup_from(g: dict, backup_id: str) -> str:
+    """Put back one chosen backup. The saves you have now are backed up first, so this can be undone."""
+    if backup_id not in {b["id"] for b in list_backups(g)}:
+        raise RuntimeError("That backup isn't there any more")
+    try:
+        save_backup(g, extra_room=1)           # one more than usual, so the one you picked can't be the one that makes way
+    except RuntimeError as e:
+        raise RuntimeError(f"Your current saves couldn't be backed up first, so nothing was changed ({e})") from e
+    r = subprocess.run([*ludusavi_cmd(), "restore", "--force", "--path", str(BACKUP_DIR), "--backup", backup_id, save_name(g)],
+                       capture_output=True, text=True, timeout=120)
+    if r.returncode != 0:
+        raise RuntimeError((r.stdout + r.stderr).strip()[-300:] or "Ludusavi couldn't restore it")
+    return "Saves put back. The ones you had just before are kept as a backup too."
+
+
+def save_backup(g: dict, restore=False, extra_room: int = 0) -> str:
     cmd = ludusavi_cmd()
     if not cmd:
         raise RuntimeError("Save backups need Ludusavi - install it from ⚙ Settings → Saves.")
     BACKUP_DIR.mkdir(parents=True, exist_ok=True)
-    extra = json.loads(g.get("extra") or "{}")
-    name = extra.get("ludusavi_name") or g["title"]
+    name = save_name(g)
     args = cmd + (["restore"] if restore else ["backup"]) + ["--force", "--path", str(BACKUP_DIR)]
     L = json.loads(g.get("launch") or "{}")
     if not restore and (L.get("file", "").lower().endswith(".exe")):
         from gs_tuning import game_prefix  # noqa: PLC0415
         args += ["--wine-prefix", game_prefix(g)]
+    if not restore:
+        args += ["--full-limit", str(FULL + extra_room), "--differential-limit", str(DIFF)]
     r = subprocess.run(args + [name], capture_output=True, text=True, timeout=90)
     out = (r.stdout + r.stderr).strip()
     if r.returncode != 0:

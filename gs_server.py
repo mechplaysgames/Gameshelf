@@ -56,7 +56,7 @@ from gs_emulators import (
     set_ps2_game_widescreen,
     setup_all_emulators,
 )
-from gs_saves import (BACKUP_DIR, cloud_connect, cloud_info, cloud_upload, ludusavi_cmd, save_backup)
+from gs_saves import (BACKUP_DIR, cloud_connect, cloud_info, cloud_upload, list_backups, ludusavi_cmd, restore_backup_from, save_backup)
 from gs_launch import (previous_version, vtuple)
 from gs_emu import (game_settings, save_game_settings)
 import gs_discs
@@ -69,7 +69,7 @@ from gs_system import (all_screenshots, debug_info, pick_path, screenshots, set_
 from gs_view import (grouped, IMAGE_TYPES, public, running_games, version_label)
 from gs_wishlist import (cs_search, import_steam_wishlist, wishlist_check)
 from gs_profiles import (active_profile, overlay_profile, profile_write, profiles, save_profiles, switch_profile)
-from gs_playtime import (plan_get, plan_ids, plan_save, play_stats, suggest, weekly_recap)
+from gs_playtime import (plan_get, plan_ids, plan_save, play_stats, suggest, weekly_recap, year_review)
 from gs_cleanup import (
     duplicate_action,
     find_duplicates,
@@ -328,6 +328,14 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
                 from gs_launch import history_log  # noqa: PLC0415
                 text = history_log(g["id"], q["t"]) if g and (q.get("t") or "").isdigit() else None
                 return self.send(200, {"text": text}) if text is not None else self.send(404, {"error": "That log isn't kept any more"})
+            if u.path == "/api/displays":
+                import gs_displays  # noqa: PLC0415
+                return self.send(200, gs_displays.report())
+            if u.path == "/api/year":
+                return self.send(200, year_review(db, int(q["y"]) if (q.get("y") or "").isdigit() else None))
+            if u.path == "/api/game/backups":      # a PC game's save backups (Ludusavi)
+                g = db.get(q.get("id", ""))
+                return self.send(200, list_backups(g) if g else [])
             if u.path == "/api/discs":
                 return self.send(200, discs.report())
             if u.path == "/api/screens":
@@ -410,6 +418,22 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
                     return self.send(400, {"error": "That file is too big to be a Gameshelf backup"})
                 try:
                     return self.send(200, restore_backup(db, self.rfile.read(n)))
+                except Exception as e:  # noqa: BLE001
+                    return self.fail(path, e)
+            if path == "/api/game/patch":        # a ROM patch: raw bytes, the game and the patch's name in headers
+                try:
+                    if n > 1_000_000_000:
+                        raise RuntimeError("That file is too big to be a patch")
+                    import gs_patch  # noqa: PLC0415
+                    g = db.get(urllib.parse.unquote(self.headers.get("X-Game") or ""))
+                    L = json.loads((g or {}).get("launch") or "{}")
+                    if L.get("type") != "rom":
+                        raise RuntimeError("Only emulated games can be patched")
+                    if len(L.get("discs") or []) > 1:
+                        raise RuntimeError("This game has several discs. Patch each disc image with a separate patcher for now.")
+                    out = gs_patch.patch_rom(L["file"], urllib.parse.unquote(self.headers.get("X-Filename") or "patch"), self.rfile.read(n))
+                    threading.Thread(target=lambda: (lib.scan(), meta.wake.set()), daemon=True).start()
+                    return self.send(200, {"file": out.name})
                 except Exception as e:  # noqa: BLE001
                     return self.fail(path, e)
             if path == "/api/bios/add":          # a dropped file: raw bytes, name in a header
@@ -685,7 +709,7 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
                 update_config(**{k: b[k] for k in ("sources", "folders", "emulators", "steamgriddb_key", "proton", "wineprefix",
                                                    "show_uninstalled", "hide_beaten", "auto_update", "perf_defaults", "backup_before_launch",
                                                    "steam_sync", "autostart", "drop", "auto_hide_nongames", "recap", "battery_saver",
-                                                   "couch_on_controller", "window_ready", "discord", "ui", "smart", "welcomed") if k in b})
+                                                   "couch_on_controller", "window_ready", "discord", "ui", "smart", "welcomed", "displays") if k in b})
                 if b.get("auto_hide_nongames"):
                     threading.Thread(target=hide_non_games, args=(db,), daemon=True).start()
                 if "autostart" in b:
@@ -793,6 +817,10 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
                             **gs_vault.info(g)}
                 raise RuntimeError("Unknown save vault action")
             if path == "/api/game/backup":
+                if b.get("backup"):
+                    if running_games(launcher):
+                        raise RuntimeError("Close the game that's running first")
+                    return {"message": restore_backup_from(db.get(b["id"]), str(b["backup"]))}
                 return {"message": save_backup(db.get(b["id"]), restore=bool(b.get("restore")))}
             if path == "/api/ludusavi/install":
                 if not shutil.which("flatpak"):

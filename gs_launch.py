@@ -262,6 +262,13 @@ class Launcher:
         extra0 = json.loads(g.get("extra") or "{}")
         if L0.get("type") in ("file", "rom", "command"):
             perf = effective_perf(cfg.get("perf_defaults") or {}, extra0.get("perf") or {}, L0.get("type"))
+            try:
+                import gs_displays  # noqa: PLC0415
+                perf, screen = gs_displays.for_launch(perf, extra0.get("perf") or {}, L0.get("type"))
+                if screen:
+                    log("display profile:", g["title"], "-", screen, {k: perf.get(k) for k in ("fps_cap", "hdr", "width", "height") if perf.get(k) is not None})
+            except Exception as e:  # noqa: BLE001
+                log("display profile:", repr(e))
             cmd = apply_perf(cmd, env, perf)
             env.update({k: v for k, v in shader_cache_env(g).items() if k not in env})
         mark("performance options")

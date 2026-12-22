@@ -26,6 +26,8 @@
 | `padmap.js` | shared by the pages: reads a controller in the standard layout, including controllers the browser doesn't recognise (their raw layout comes from `gs_controllers.layouts`) |
 | `gs_obs.py` | recording with OBS (a small obs-websocket client), filing the videos, highlights and chapters |
 | `gs_emu.py` | DuckStation/PCSX2/RPCS3 up close: settings folders, disc IDs, settings checks, per-game settings |
+| `gs_displays.py` | display profiles: which screen is in use, spotting a Sunshine stream, per-screen options |
+| `gs_patch.py` | ROM patcher: IPS, BPS, UPS, PPF, xdelta |
 | `gs_discs.py` | disc check: PS1/PS2 images against Redump's list, PS3 copies for missing parts |
 | `gs_discord.py` | Discord status over Discord's local socket |
 | `gs_saves.py` | save backups (Ludusavi) and cloud copies (rclone) |
