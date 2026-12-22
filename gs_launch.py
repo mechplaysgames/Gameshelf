@@ -108,6 +108,7 @@ def history_log(gid: str, start) -> str | None:
 
 class Launcher:
     FAIL_SECONDS = 25      # a Windows game that dies faster than this (with an error) "didn't start"
+    SAVE_EVERY = 60        # seconds between saving a running game's play time
     GOOD_SECONDS = 90      # ...and one that runs this long "works" with that Proton
 
     def __init__(self, db: DB):
@@ -348,7 +349,29 @@ class Launcher:
             pinned = bool(json.loads(g.get("extra") or "{}").get("proton"))
 
             def wait():
-                rc = p.wait()
+                saved = 0        # minutes added so far
+
+                def save_time(secs):
+                    # every minute, not just at the end: a crash or power cut loses a minute at most, and a session
+                    # past midnight counts for the days it was really played on
+                    nonlocal saved
+                    new = secs // 60 - saved
+                    if new <= 0:
+                        return
+                    with self.db.lock:
+                        now = self.db.get(gid)
+                        if now:
+                            self.db.update(gid, playtime=(now.get("playtime") or 0) + new, last_played=int(time.time()))
+                    saved += new
+                while True:
+                    try:
+                        rc = p.wait(timeout=self.SAVE_EVERY)
+                        break
+                    except subprocess.TimeoutExpired:
+                        try:
+                            save_time(int(time.monotonic() - mono))
+                        except Exception as e:  # noqa: BLE001
+                            log("saving play time:", repr(e))
                 secs = int(time.monotonic() - mono)
                 cur = self.db.get(gid)
                 if cur:
@@ -365,8 +388,9 @@ class Launcher:
                     add_history(self.db, gid, start, {"code": rc, "seconds": secs, "proton": pname, "why": (ex["last_exit"].get("why") or {}).get("why"),
                                                       "forced": bool(getattr(p, "gs_force_quit", False))}, logpath)
                     cur = self.db.get(gid)
-                if cur and secs >= 60:
-                    self.db.update(gid, playtime=(cur.get("playtime") or 0) + secs // 60)
+                if cur:
+                    save_time(secs)
+                    cur = self.db.get(gid)
                 if cur and L.get("type") == "rom" and L.get("platform") in ("ps1", "ps2"):
                     try:      # discs Gameshelf can't read itself (CHD): remember the ID the emulator reported
                         from gs_emu import learn_disc_id  # noqa: PLC0415

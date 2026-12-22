@@ -16,7 +16,8 @@ from gs_util import (ACTIVE_PROFILE, HOME, load_config, notify, report, update_c
 from gs_db import (set_extra)
 from gs_steam import (running_cmdlines)
 from gs_view import (grouped, public)
-from gs_profiles import (overlay_profile)
+from gs_online import (is_mature)
+from gs_profiles import (active_profile, overlay_profile)
 
 if TYPE_CHECKING:
     from gs_db import DB
@@ -93,13 +94,26 @@ class PlaytimeWatcher(threading.Thread):
 
 
 # ---------- play stats ----------
-def play_stats(db: "DB") -> dict:
+def profile_games(db: "DB") -> list[dict]:
+    """Your visible games with the active profile's own play time, last played and status."""
+    from gs_profiles import profile_rows  # noqa: PLC0415
     allg = [g for g in db.all() if not g.get("hidden")]
+    me = ACTIVE_PROFILE[0]
+    if me == "main":
+        with db.lock:
+            others = dict(db.c.execute("SELECT game_id, SUM(playtime) FROM profile_data WHERE profile!='main' GROUP BY game_id").fetchall())
+        return [{**g, "playtime": max(0, (g.get("playtime") or 0) - (others.get(g["id"]) or 0))} for g in allg]
+    mine, kids = profile_rows(db, me), active_profile().get("kids")
+    return [{**g, **{k: (mine.get(g["id"]) or {}).get(k) for k in ("playtime", "last_played", "status")}} for g in allg
+            if not (kids and is_mature(g))]
+
+
+def play_stats(db: "DB") -> dict:
+    allg = profile_games(db)
     played = [g for g in allg if (g.get("playtime") or 0) > 0]
     by = lambda k: sorted(((name, sum(g["playtime"] for g in played if (g.get(k) or "Other") == name))   # noqa: E731
                            for name in {(g.get(k) or "Other") for g in played}), key=lambda x: -x[1])
-    with db.lock:
-        rows = db.c.execute("SELECT day, game_id, minutes FROM play_log").fetchall()
+    rows = db.play_rows()
     today = _date.today()
     monday = today - _td(days=today.weekday())
     weeks = []
@@ -172,8 +186,11 @@ def weekly_recap(db: "DB", force=False) -> dict | None:
     if not force and (cfg.get("recap") is False or now.weekday() != 6 or now.hour < 18 or cfg.get("recap_last") == week):
         return None
     monday = (_date.today() - _td(days=_date.today().weekday())).isoformat()
-    with db.lock:
-        rows = db.c.execute("SELECT game_id, SUM(minutes) FROM play_log WHERE day>=? GROUP BY game_id ORDER BY 2 DESC", (monday,)).fetchall()
+    by: dict[str, int] = {}
+    for d, gid, m in db.play_rows():
+        if d >= monday:
+            by[gid] = by.get(gid, 0) + m
+    rows = sorted(by.items(), key=lambda x: -x[1])
     total = sum(m for _, m in rows)
     top = db.get(rows[0][0]) if rows else None
     sales = [w for w in db.wish_all() if w.get("price") is not None and w.get("retail") and w["price"] < w["retail"] - 0.01]
@@ -203,9 +220,9 @@ def weekly_recap(db: "DB", force=False) -> dict | None:
 def weekly_minutes(db: "DB") -> tuple[int, bool]:
     """Your usual play time per week (last 4 weeks), and whether it's a guess."""
     today = _date.today()
-    with db.lock:
-        first = db.c.execute("SELECT MIN(day) FROM play_log").fetchone()[0]
-        total = db.c.execute("SELECT SUM(minutes) FROM play_log WHERE day>=?", ((today - _td(days=27)).isoformat(),)).fetchone()[0] or 0
+    rows, since = db.play_rows(), (today - _td(days=27)).isoformat()
+    first = min((d for d, _g, _m in rows), default=None)
+    total = sum(m for d, _g, m in rows if d >= since)
     if not first:
         return 300, True
     days = min(28, (today - _date.fromisoformat(first)).days + 1)

@@ -79,10 +79,11 @@ def make_backup(db: "DB") -> bytes:
                           "steam_appid": g.get("steam_appid"), "keys": _game_key(g), "art": files, **p})
         with db.lock:
             play_log = [dict(r) for r in db.c.execute("SELECT * FROM play_log")]
+            play_prof = [dict(r) for r in db.c.execute("SELECT * FROM play_log_profile")]
             prof = [dict(r) for r in db.c.execute("SELECT * FROM profile_data")]
         cfg = {k: v for k, v in load_config().items() if k not in DEVICE_SETTINGS}
         data = {"format": FORMAT, "version": VERSION, "created": int(time.time()), "device": socket.gethostname(),
-                "settings": cfg, "games": games, "play_log": play_log, "profile_data": prof, "wishlist": db.wish_all()}
+                "settings": cfg, "games": games, "play_log": play_log, "play_log_profile": play_prof, "profile_data": prof, "wishlist": db.wish_all()}
         z.writestr("backup.json", json.dumps(data, indent=1))
     return buf.getvalue()
 
@@ -167,6 +168,11 @@ def restore_backup(db: "DB", data: bytes) -> dict:
             if gid:
                 db.c.execute("INSERT INTO play_log(day, game_id, minutes) VALUES(?,?,?) ON CONFLICT(day, game_id) "
                              "DO UPDATE SET minutes=max(minutes, excluded.minutes)", (r["day"], gid, r.get("minutes") or 0))
+        for r in b.get("play_log_profile") or []:
+            gid = ids.get(r.get("game_id"))
+            if gid:
+                db.c.execute("INSERT INTO play_log_profile(profile, day, game_id, minutes) VALUES(?,?,?,?) ON CONFLICT(profile, day, game_id) "
+                             "DO UPDATE SET minutes=max(minutes, excluded.minutes)", (r["profile"], r["day"], gid, r.get("minutes") or 0))
         for r in b.get("profile_data") or []:
             gid = ids.get(r.get("game_id"))
             if gid:

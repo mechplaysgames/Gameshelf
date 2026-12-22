@@ -145,6 +145,7 @@ def reset_shared_folder_playtime(db: DB):
                 db.c.execute("UPDATE games SET playtime=?, last_played=?, path=COALESCE(?, path) WHERE id=?",
                              (t.get("playtime", 0), t.get("last_played", 0), t.get("path"), g["id"]))
                 db.c.execute("DELETE FROM play_log WHERE game_id=?", (g["id"],))
+                db.c.execute("DELETE FROM play_log_profile WHERE game_id=?", (g["id"],))
                 db.c.commit()
             log("reset play time for", g["title"], "to", t.get("playtime", 0), "min")
 

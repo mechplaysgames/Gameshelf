@@ -90,6 +90,54 @@ class Watcher(unittest.TestCase):
         self.assertEqual(self.db.get(self.gid)["playtime"], 1)
 
 
+class WhileYouPlay(unittest.TestCase):
+    def test_saved_before_the_game_closes(self):
+        import gs_launch
+        with tempfile.TemporaryDirectory() as d:
+            db = DB(Path(d) / "t.db")
+            g = G("manual", "1", "Long Game", store="", platform="PC", launch={"type": "command", "command": "sleep 30"}, added_at=1)
+            g["installed"] = 1
+            db.insert(g)
+            L = gs_launch.Launcher(db)
+            L.SAVE_EVERY = 0.1
+            clock = [0.0]
+            real = time.monotonic
+            with mock.patch.object(gs_launch.time, "monotonic", lambda: real() + clock[0]):
+                L.launch(g["id"])
+                time.sleep(0.3)
+                self.assertEqual(db.get(g["id"])["playtime"], 0)
+                clock[0] = 150
+                end = time.time() + 5
+                while db.get(g["id"])["playtime"] < 2 and time.time() < end:
+                    time.sleep(0.05)
+                self.assertEqual(db.get(g["id"])["playtime"], 2)       # still running, already saved
+                clock[0] = 200
+                L.stop(g["id"], grace=2)
+                end = time.time() + 5
+                while g["id"] in L.running and time.time() < end:
+                    time.sleep(0.05)
+            self.assertEqual(db.get(g["id"])["playtime"], 3)           # and nothing counted twice
+            self.assertEqual(sum(r[2] for r in db.play_rows("main")), 3)
+
+
+class StatsPerProfile(unittest.TestCase):
+    def tearDown(self):
+        gs_util.ACTIVE_PROFILE[0] = "main"
+
+    def test_each_profile_sees_its_own(self):
+        with tempfile.TemporaryDirectory() as d:
+            db, gid = make_db(d)
+            db.update(gid, playtime=100)
+            gs_util.ACTIVE_PROFILE[0] = "kid"
+            db.update(gid, playtime=130)
+            s = gs_playtime.play_stats(db)
+            self.assertEqual((s["total_minutes"], s["weeks"][-1]["minutes"]), (30, 30))
+            self.assertIn("30 min", gs_playtime.weekly_recap(db, force=True)["lines"][0])
+            gs_util.ACTIVE_PROFILE[0] = "main"
+            s = gs_playtime.play_stats(db)
+            self.assertEqual((s["total_minutes"], s["weeks"][-1]["minutes"]), (100, 100))
+
+
 class Phone(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

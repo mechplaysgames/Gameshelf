@@ -1158,6 +1158,7 @@ kbd{background:var(--panel2);border:1px solid var(--line);border-bottom-width:2p
 .setfind{margin:0 0 12px}.setres{margin:-4px 0 14px;border:1px solid var(--line);border-radius:10px;max-height:300px;overflow:auto}.setres:empty{display:none}.setres button{display:block;width:100%;text-align:left;background:none;border:0;border-bottom:1px solid var(--line);padding:9px 13px}.setres button:last-child{border:0}.setres button:hover,.setres button:focus{background:var(--panel2)}.setres small{display:block;color:var(--mute)}
 .flash{animation:flash 1.6s ease-out}@keyframes flash{0%,40%{background:color-mix(in srgb,var(--accent) 30%,transparent);box-shadow:0 0 0 6px color-mix(in srgb,var(--accent) 30%,transparent);border-radius:6px}}
 #setsaved{margin-right:auto;color:var(--mute);font-size:13px}
+.sheet:focus{outline:none}
 .toast button{margin-left:14px;background:none;border:1px solid var(--line);border-radius:8px;padding:3px 11px;color:var(--accent2);font-weight:700}.toast:not(.show){pointer-events:none}
 .welc{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:10px;margin:0 0 18px}.welc div{background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:12px 14px}.welc b{display:block;font-size:22px}.welc span{color:var(--mute);font-size:13px}
 /* reduced motion: when your system asks for it, or Settings → Look */
@@ -1211,7 +1212,7 @@ kbd{background:var(--panel2);border:1px solid var(--line);border-bottom-width:2p
   </main>
 </div>
 <section class="detail" id="detail"></section>
-<div class="modal" id="modal"><div class="sheet" id="sheet"></div></div>
+<div class="modal" id="modal" role="dialog" aria-modal="true"><div class="sheet" id="sheet" tabindex="-1"></div></div>
 <div class="bulk" id="bulk" role="toolbar" aria-label="Change the selected games"></div>
 <div class="toast" id="toast" role="status"></div>
 <div id="runbar" style="display:none;position:fixed;left:50%;transform:translateX(-50%);top:64px;z-index:30;background:#1d2330;border:1px solid var(--accent);border-radius:30px;padding:8px 10px 8px 16px;gap:10px;align-items:center;box-shadow:0 10px 30px #000a"><span></span><button class="btn sm" id="runquit" style="display:none" onclick="forceQuit(this.dataset.id,this)">⏹ Force quit</button><button class="btn sm" onclick="S.padOverride=runKey();this.parentNode.style.display='none'">Use controller anyway</button></div>
@@ -1263,10 +1264,14 @@ async function api(path, body) {
   return j;
 }
 function toast(m, err, undo) {
-  const t = $("#toast");
-  t.textContent = m;
-  S._undo = undo || S._undo;
+  const t = $("#toast"), now = Date.now();
   if (undo) {
+    S._undo = undo;
+    S._undoTill = now + 8000;
+  }
+  const left = S._undo && S._undoTill > now ? S._undoTill - now : 0;      // another message doesn't take the button away
+  t.textContent = m;
+  if (left) {
     const b = document.createElement("button");
     b.textContent = "Undo";
     b.onclick = doUndo;
@@ -1274,7 +1279,7 @@ function toast(m, err, undo) {
   }
   t.className = "toast show" + (err ? " err" : "");
   clearTimeout(t._t);
-  t._t = setTimeout(() => (t.className = "toast"), undo ? 8000 : err ? 5000 : 2600);
+  t._t = setTimeout(() => (t.className = "toast"), Math.max(left, err ? 5000 : 2600));
 }
 /* ---------- undo: puts back status, collections, favorite and hidden as they were ---------- */
 const undoable = (ids) => {
@@ -1285,6 +1290,7 @@ async function doUndo() {
   const f = S._undo;
   if (!f) return toast("Nothing to undo");
   S._undo = null;
+  S._undoTill = 0;
   try {
     await f();
     await load();
@@ -1988,6 +1994,7 @@ async function bulk(change, el) {
 
 /* ---------- detail ---------- */
 async function openGame(id) {
+  await saveNotes(true);          // before the page (and what you typed on it) is drawn again
   const [g] = await Promise.all([api("/api/game?id=" + encodeURIComponent(id)),
     S.obsProfiles ? null : api("/api/obs").then((o) => (S.obsProfiles = o.profiles)).catch(() => (S.obsProfiles = [])),
     S.protons ? null : api("/api/protons").then((p) => (S.protons = p)).catch(() => (S.protons = [])),
@@ -2079,6 +2086,7 @@ function closeMore() {
 }
 document.addEventListener("click", (e) => e.target.closest(".more") || closeMore());
 function closeDetail() {
+  saveNotes();
   $("#detail").classList.remove("show");
   S.cur = null;
 }
@@ -2334,7 +2342,7 @@ function detailTabs(g) {
   const failed = g.last_exit && (g.last_exit.why || (g.last_exit.code && g.last_exit.seconds < 60));
   const panel = (k, h) => `<div class="gpanel" role="tabpanel" data-p="${k}">${h}</div>`;
   const text = g.description ? `<p>${esc(g.description)}</p>` : `<p style="color:var(--mute)">${g.meta === "pending" ? "Looking up info for this game…" : "No description yet. Use ✎ Edit to add one, or ⋯ More → Refresh info to search again."}</p>`;
-  const notes = `<div class="sec"><h5>Notes</h5><textarea class="in" id="notes" style="min-height:70px" placeholder="Where you left off, codes, tips…" onblur="saveNotes()">${esc(g.notes || "")}</textarea></div>`;
+  const notes = `<div class="sec"><h5>Notes</h5><textarea class="in" id="notes" style="min-height:70px" placeholder="Where you left off, codes, tips…" data-id="${esc(g.id)}" oninput="typeNotes()" onblur="saveNotes()">${esc(g.notes || "")}</textarea></div>`;
   return `<div class="gtabs" role="tablist">${GTABS.map(([k, l]) => `<button role="tab" data-t="${k}" onclick="gameTab('${k}')">${l}${k === "history" && failed ? '<span class="dotn" style="background:#ff5d5d" title="The last launch failed"></span>' : ""}</button>`).join("")}</div>
    ${panel("overview", (failed ? lastExitLine(g) : "") + (newer ? x.upd : "") + text + x.st + notes + x.vers + '<div id="ach"></div><div id="shots"></div><div id="news"></div>')}
    ${panel("settings", x.ctl + x.emu + x.wine + discSec(g) + (newer ? "" : x.upd))}
@@ -2885,10 +2893,13 @@ function biosDropZone() {
 function modal(html) {
   if ($("#setsaved")) saveSettings();
   S._setWas = S._guard = null;
+  if (!$("#modal").classList.contains("show")) S._modalFrom = document.activeElement;
   $("#sheet").innerHTML = html;
   $("#modal").classList.add("show");
+  $("#modal").setAttribute("aria-label", ($("#sheet h3") || {}).textContent || "Window");
+  behindModal(true);
   setTimeout(() => {
-    const f = $("#sheet input,#sheet textarea");
+    const f = $("#sheet input,#sheet textarea") || $("#sheet");
     f && f.focus();
   }, 50);
 }
@@ -2896,10 +2907,18 @@ function closeModal() {
   if ($("#setsaved")) saveSettings();           // a field you were still typing in
   S._setWas = S._guard = null;
   $("#modal").classList.remove("show");
+  behindModal(false);
+  const back = S._modalFrom;
+  S._modalFrom = null;
+  if (back && back !== document.body && document.contains(back)) back.focus({ preventScroll: true });
+}
+/* while a window is open, Tab and screen readers stay inside it */
+function behindModal(on) {
+  for (const x of document.querySelectorAll(".app,#detail,#bulk,#runbar")) x.inert = on;
 }
 /* Esc, a click beside the window and the controller's B: ask first if you'd lose what you typed in ✎ Edit */
 function tryClose() {
-  if (S._guard && S._guard() && !confirm("Close without saving your changes?")) return;
+  if (S._guard && S._guard() && !confirm("Close without saving what you typed?")) return;
   closeModal();
 }
 /* A question with one answer. The browser's own question box doesn't exist in Gameshelf's app window. */
@@ -2946,6 +2965,7 @@ function openAdd() {
  <label class="f"><span>…or a command to run</span><input class="in" id="a_cmd" placeholder="e.g. flatpak run com.example.Game"></label>
  <label class="f"><span>Name (optional — we'll guess from the file)</span><input class="in" id="a_title"></label>
  </div><footer><button class="btn" onclick="closeModal()">Cancel</button><button class="btn primary" onclick="doAdd()">Add to library</button></footer>`);
+  S._guard = () => !!$("#a_file") && !!($("#a_file").value + $("#a_cmd").value + $("#a_title").value).trim();
 }
 async function doAdd() {
   try {
@@ -3651,7 +3671,7 @@ async function pageStats() {
    <div class="grid2" style="gap:14px;align-items:start"><div class="sec"><h5>By platform</h5>${hbars(s.by_platform, Math.max(1, ...s.by_platform.map((x) => x[1]))) || '<p class="hint" style="margin:0">No play time yet.</p>'}</div>
    <div class="sec"><h5>By store & launcher</h5>${hbars(s.by_store, Math.max(1, ...s.by_store.map((x) => x[1]))) || '<p class="hint" style="margin:0">No play time yet.</p>'}</div></div>
    <div class="sec"><h5>Most played of all time</h5>${list(s.top, (g) => g.playtime) || '<p class="hint" style="margin:0">No play time yet.</p>'}</div>
-   ${s.tracking_since ? `<p class="hint" style="margin:0">Weekly charts count play time since ${md(s.tracking_since)}. All-time totals include play time from Steam, Heroic and Lutris.</p>` : ""}`;
+   ${s.tracking_since ? `<p class="hint" style="margin:0">Weekly charts count play time since ${md(s.tracking_since)}. All-time totals include play time from Steam, Heroic and Lutris.${(S.profiles && S.profiles.profiles.length > 1) ? " Each profile has its own numbers; weekly charts from before 1.28.1 count for the main profile." : ""}</p>` : ""}`;
 }
 
 async function pageStorage() {
@@ -3855,13 +3875,28 @@ async function rate(n) {
   const x = S.games.find((g) => g.id === S.cur.id);
   if (x) x.rating = n;
 }
-async function saveNotes() {
-  const v = $("#notes").value;
-  if (v === (S.cur.notes || "")) return;
-  await api("/api/game/meta", { id: S.cur.id, notes: v });
-  S.cur.notes = v;
-  toast("Notes saved");
+/* Notes save themselves: a moment after you stop typing, and before the page they're on goes away */
+function typeNotes() {
+  clearTimeout(S._noteT);
+  S._noteT = setTimeout(saveNotes, 900);
 }
+async function saveNotes(quiet) {
+  clearTimeout(S._noteT);
+  const box = $("#notes"), g = S.cur;
+  if (!box || !g || box.dataset.id !== g.id || box.value === (g.notes || "")) return;
+  const was = g.notes, v = (g.notes = box.value);
+  try {
+    await api("/api/game/meta", { id: g.id, notes: v });
+    if (quiet !== true) toast("Notes saved");
+  } catch (e) {
+    g.notes = was;
+    toast("Your notes weren't saved: " + e.message, 1);
+  }
+}
+window.addEventListener("pagehide", () => {
+  const box = $("#notes");
+  if (box && S.cur && box.value !== (S.cur.notes || "")) fetch("/api/game/meta", { method: "POST", keepalive: true, headers: { "X-Token": TOKEN, "Content-Type": "application/json" }, body: JSON.stringify({ id: S.cur.id, notes: box.value }) });
+});
 async function loadNews(id) {
   const box = $("#news");
   if (!box) return;

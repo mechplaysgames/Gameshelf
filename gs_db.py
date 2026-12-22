@@ -44,6 +44,9 @@ class DB:
             if col not in cols:
                 self.c.execute(f"ALTER TABLE games ADD COLUMN {col} {typ}")
         self.c.execute("CREATE TABLE IF NOT EXISTS play_log(day TEXT, game_id TEXT, minutes INTEGER, PRIMARY KEY(day, game_id))")
+        # the part of play_log that belongs to a profile other than the main one
+        self.c.execute("CREATE TABLE IF NOT EXISTS play_log_profile(profile TEXT, day TEXT, game_id TEXT, minutes INTEGER, "
+                       "PRIMARY KEY(profile, day, game_id))")
         # when you played (start/end times): screenshots taken meanwhile belong to that game
         self.c.execute("CREATE TABLE IF NOT EXISTS sessions(game_id TEXT, start INTEGER, end INTEGER)")
         self.c.execute("CREATE INDEX IF NOT EXISTS sessions_game ON sessions(game_id, end)")
@@ -103,6 +106,9 @@ class DB:
                         self.c.execute("INSERT OR IGNORE INTO profile_data(profile, game_id) VALUES(?,?)", (ACTIVE_PROFILE[0], gid))
                         self.c.execute("UPDATE profile_data SET playtime=playtime+?, last_played=? WHERE profile=? AND game_id=?",
                                        (delta, int(time.time()), ACTIVE_PROFILE[0], gid))
+                        self.c.execute("INSERT INTO play_log_profile(profile, day, game_id, minutes) VALUES(?,?,?,?) "
+                                       "ON CONFLICT(profile, day, game_id) DO UPDATE SET minutes=minutes+excluded.minutes",
+                                       (ACTIVE_PROFILE[0], _date.today().isoformat(), gid, delta))
             if "last_played" in kw and "playtime" not in kw and ACTIVE_PROFILE[0] != "main" and (kw["last_played"] or 0) > time.time() - 120:
                 self.c.execute("INSERT OR IGNORE INTO profile_data(profile, game_id) VALUES(?,?)", (ACTIVE_PROFILE[0], gid))
                 self.c.execute("UPDATE profile_data SET last_played=? WHERE profile=? AND game_id=?", (kw["last_played"], ACTIVE_PROFILE[0], gid))
@@ -117,6 +123,16 @@ class DB:
             sets = ", ".join(f"{k}=?" for k in kw)
             self.c.execute(f"UPDATE games SET {sets} WHERE id=?", (*kw.values(), gid))
             self.c.commit()
+
+    def play_rows(self, profile: str | None = None) -> list[tuple[str, str, int]]:
+        """(day, game id, minutes) this profile played. The main profile's part is everything the others didn't play."""
+        profile = profile or ACTIVE_PROFILE[0]
+        with self.lock:
+            if profile != "main":
+                return [tuple(r) for r in self.c.execute("SELECT day, game_id, minutes FROM play_log_profile WHERE profile=?", (profile,))]
+            others = {(r[0], r[1]): r[2] for r in self.c.execute("SELECT day, game_id, SUM(minutes) FROM play_log_profile GROUP BY day, game_id")}
+            rows = self.c.execute("SELECT day, game_id, minutes FROM play_log").fetchall()
+        return [(d, g, m - others.get((d, g), 0)) for d, g, m in rows if m > others.get((d, g), 0)]
 
     def insert(self, g: dict):
         with self.lock:

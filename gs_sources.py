@@ -643,6 +643,7 @@ class Library:
                         with self.db.lock:
                             self.db.c.execute("UPDATE play_log SET game_id=? WHERE game_id=? AND NOT EXISTS "
                                               "(SELECT 1 FROM play_log p2 WHERE p2.game_id=? AND p2.day=play_log.day)", (succ, gid, succ))
+                            self.db.c.execute("UPDATE OR IGNORE play_log_profile SET game_id=? WHERE game_id=?", (succ, gid))
                             self.db.c.execute("UPDATE OR IGNORE profile_data SET game_id=? WHERE game_id=?", (succ, gid))
                             self.db.c.commit()
                         self.db.update(succ, **upd)
