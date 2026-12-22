@@ -214,7 +214,7 @@ class Browser(unittest.TestCase):
         c.click(button="right")
         self.pg.click('.ctx [data-k="hide"]')
         self.until(lambda: self.db.get(gid)["hidden"] == 1, "hidden")
-        self.pg.wait_for_selector("#toast button")
+        self.until(lambda: self.js("!!S._undo"), "the page can undo it")      # not just any Undo button: the last one may still be fading out
         self.js("document.activeElement.blur()")
         self.pg.keyboard.press("Control+z")
         self.until(lambda: self.db.get(gid)["hidden"] == 0, "Ctrl+Z brings it back")
