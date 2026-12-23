@@ -5,8 +5,9 @@ on:
   pull_request:
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.python == '3.9' && 'ubuntu-24.04' || 'ubuntu-latest' }}      # GitHub has no 3.9 for newer Ubuntu
     strategy:
+      fail-fast: false
       matrix:
         python: ["3.9", "3.10", "3.12", "3.13", "3.14"]      # from the oldest install.sh accepts to the newest
     steps:
