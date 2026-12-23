@@ -57,6 +57,14 @@ class Updating(unittest.TestCase):
             self.assertTrue((REPO / f).exists(), f)
 
 
+class Docs(unittest.TestCase):
+    def test_every_file_is_in_the_code_map(self):
+        text = (REPO / "RELEASING.md").read_text()
+        files = [*MODULES, *(p.name for p in REPO.glob("*.js")), *(p.name for p in REPO.glob("*.html"))]
+        missing = [f for f in files if f"`{f}`" not in text]
+        self.assertEqual(missing, [], "add these to the table in RELEASING.md")
+
+
 class RetiredModules(unittest.TestCase):
     def test_retired_names_arent_used_anymore(self):
         # gs_app deletes these at start-up (older updaters left them behind); nothing may still need them

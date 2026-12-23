@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import time
-import urllib.request
+import urllib.parse
 from typing import TYPE_CHECKING
 
 from gs_util import (CACHE_DIR, http_get, notify, report, warn)

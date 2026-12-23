@@ -5,13 +5,14 @@ on:
   pull_request:
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.python == '3.9' && 'ubuntu-24.04' || 'ubuntu-latest' }}      # GitHub has no 3.9 for newer Ubuntu
     strategy:
+      fail-fast: false
       matrix:
-        python: ["3.10", "3.12", "3.13"]
+        python: ["3.9", "3.10", "3.12", "3.13", "3.14"]      # from the oldest install.sh accepts to the newest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
         with:
           python-version: ${{ matrix.python }}
       - run: python3 -m py_compile gameshelf.py gs_*.py
@@ -21,7 +22,7 @@ jobs:
       - run: python3 -m unittest discover -s tests -v
       - name: Keep pictures of what went wrong in the browser
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: browser-failures-${{ matrix.python }}
           path: browser-failures/
