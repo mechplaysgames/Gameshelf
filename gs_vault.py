@@ -244,10 +244,17 @@ def changed(before: dict, after: dict) -> list[str]:
     return sorted(k for k, v in after.items() if before.get(k) != v)
 
 
+def _tag(g: dict) -> str:
+    return hashlib.sha1(g["id"].encode()).hexdigest()[:6]
+
+
 def game_dir(g: dict) -> Path:
     plat = platform_of(g) or "other"
     title = re.sub(r"[^\w .,'()&!+-]+", "", g.get("title") or "Game").strip()[:80] or "Game"
-    return VAULT_DIR / plat / f"{title} [{hashlib.sha1(g['id'].encode()).hexdigest()[:6]}]"
+    d = VAULT_DIR / plat / f"{title} [{_tag(g)}]"
+    if not d.is_dir() and d.parent.is_dir():          # its backups are from when it had another name
+        d = next((x for x in sorted(d.parent.glob(f"*[[]{_tag(g)}]")) if x.is_dir()), d)
+    return d
 
 
 def _hash(entries: list[tuple[str, Path]]) -> str:
@@ -315,7 +322,7 @@ def backup(g: dict, kind: str = "launch", cfg: dict | None = None, keep: int | N
     manifest = {"format": 1, "game": g["id"], "title": g.get("title"), "platform": sc["platform"], "time": int(now), "t_ns": t_ns,
                 "kind": kind, "roots": sc["roots"], "items": [k for k, _ in entries], "own": sc["own"], "hash": digest, "sig": sig}
     try:
-        with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+        with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED, compresslevel=6, strict_timestamps=False) as zf:
             zf.writestr("manifest.json", json.dumps(manifest, indent=1))
             for k, p in entries:
                 if p.is_dir():
@@ -436,8 +443,16 @@ def restore(g: dict, snap_id: str, everything: bool = False, cfg: dict | None = 
                 else (_target(key, sc["roots"], m.get("roots") or {}), None)
     if pl["put_back"] and not any(t for t, _ in targets.values()):
         raise RuntimeError("The folder these saves belong in isn't there. Start the game once so its emulator makes it, then try again.")
-    first = backup(g, "restore", cfg, keep=None)        # so this restore can be undone (old ones are tidied after)
-    if not first.get("made") and first.get("why") not in ("no saves yet",):
+    # so this restore can be undone (old ones are tidied after): the usual backup, plus anything else that's replaced
+    keys, paths, at = list(sc["backup"]), dict(sc["paths"]), {p: k for k, p in sc["paths"].items()}
+    for key, (dest, _) in targets.items():
+        if dest and dest.exists():
+            k = at.get(dest, key)
+            paths[k] = dest
+            keys.append(k)
+    keys = list(dict.fromkeys(k for k in [*keys, *pl["remove"]] if k in paths))
+    first = backup(g, "restore", cfg, keep=None, sc={**sc, "backup": keys, "paths": paths})
+    if not first.get("made") and keys:
         raise RuntimeError(f"Couldn't back up the current saves first ({first.get('why')}) - nothing was changed")
     done = []
     with zipfile.ZipFile(game_dir(g) / snap_id) as zf:
@@ -512,13 +527,16 @@ def adopt(db, only: dict | None = None) -> int:
     if not VAULT_DIR.is_dir():
         return 0
     games = [g for g in db.all("source IN ('rom', 'manual')") if platform_of(g)]
-    mine = {game_dir(g) for g in games}
+    tags = {(platform_of(g), _tag(g)): g for g in games}
     count = 0
     for d in VAULT_DIR.glob("*/*"):
-        if not d.is_dir() or d in mine:
+        if not d.is_dir():
+            continue
+        own = tags.get((d.parent.name, d.name[-7:-1]))
+        if own and (d == game_dir(own) or (only and own["id"] != only["id"])):
             continue
         here = [g for g in games if platform_of(g) == d.parent.name]
-        if only and norm(re.sub(r" \[[0-9a-f]{6}\]$", "", d.name)) not in _names(only):
+        if only and not own and norm(re.sub(r" \[[0-9a-f]{6}\]$", "", d.name)) not in _names(only):
             continue
         zips = sorted(d.glob("*.zip"), reverse=True)
         m = None
@@ -532,7 +550,7 @@ def adopt(db, only: dict | None = None) -> int:
         if not m:
             continue
         name = Path(str(m.get("game") or "")).name
-        hits = [g for g in here if name and Path(_launch(g).get("file") or "").name == name] \
+        hits = [own] if own else [g for g in here if name and Path(_launch(g).get("file") or "").name == name] \
             or [g for g in here if norm(g.get("title") or "") == norm(m.get("title") or "")]
         if len(hits) != 1:
             continue

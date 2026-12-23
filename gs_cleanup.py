@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -174,8 +175,9 @@ def find_leftovers(db: "DB") -> list[dict]:
     used = {os.path.realpath(game_prefix(g)) for g in db.all() if game_exe(g)}
     used.add(os.path.realpath(os.path.expanduser(load_config().get("wineprefix") or str(HOME / "Games/umu/umu-default"))))
     umu = HOME / "Games" / "umu"
+    tags = {hashlib.sha1(g["id"].encode()).hexdigest()[:6] for g in db.all()}      # (also one from before a game was renamed)
     for d in umu.glob("*") if umu.is_dir() else []:
-        if d.is_dir() and os.path.realpath(d) not in used and (d / "drive_c").exists():
+        if d.is_dir() and os.path.realpath(d) not in used and d.name[-6:] not in tags and (d / "drive_c").exists():
             out.append({"kind": "Proton prefix", "title": d.name, "path": str(d), "warn": True, "store": "Gameshelf"})
     hp = HOME / "Games" / "Heroic" / "Prefixes" / "default"
     if hp.is_dir():
@@ -320,6 +322,23 @@ def find_duplicates(db: "DB") -> list[dict]:
     return sorted(out, key=lambda x: -x["extra_bytes"])
 
 
+def _duplicate_files(g: dict) -> list[Path]:
+    """What goes to the Trash with a duplicate. For a game you added yourself that's its folder, but an AppImage is a
+    game by itself, and a folder right in your home folder (~/Applications) or a whole drive is never one game's."""
+    own = Path(os.path.expanduser(g.get("path") or ""))
+    if g["source"] != "manual" or own.is_dir():
+        return game_paths(g)
+    if own.suffix.lower() == ".appimage":
+        return [own] if own.is_file() else []
+    return [own if p == own.parent and (os.path.realpath(p.parent) == os.path.realpath(HOME) or os.path.ismount(p)) else p
+            for p in game_paths(g)]
+
+
+def not_just_this_game(p: Path, g: dict, others: list[dict]) -> bool:
+    from gs_uninstall import _problem  # noqa: PLC0415 (it builds on this file)
+    return bool(_problem(p, g, others))
+
+
 def duplicate_action(db: "DB", ids: list[str], action: str) -> dict:
     allowed = {x["id"] for grp in find_duplicates(db) for x in grp["items"]}
     shared = PlaytimeWatcher.shared_dirs(db.all("installed=1"))
@@ -336,8 +355,9 @@ def duplicate_action(db: "DB", ids: list[str], action: str) -> dict:
             set_extra(db, gid, dup_ok=True)
             done += 1
         elif action == "trash":
-            paths = game_paths(g)
-            if not paths or any(str(p).lower().rstrip("/") + "/" in shared or Path(p) == HOME for p in paths):
+            paths = _duplicate_files(g)
+            others = [o for o in db.all("installed=1") if o["id"] != gid]
+            if not paths or any(str(p).lower().rstrip("/") + "/" in shared or not_just_this_game(p, g, others) for p in paths):
                 failed += 1           # never throw away a folder that holds other games
                 continue
             size = sum(path_bytes(p) for p in paths)
@@ -484,6 +504,12 @@ def detect_console(p: Path) -> str | None:
     return None
 
 
+def cue_tracks(cue: Path) -> list[Path]:
+    """The .bin files a .cue lists (only ones that sit next to it)."""
+    names = re.findall(r'FILE\s+"([^"]+)"', cue.read_text(errors="ignore"), re.I)
+    return [cue.parent / n for n in dict.fromkeys(names) if n == Path(n).name and n != cue.name]
+
+
 class DropFolder:
     def __init__(self, db: "DB", lib: "Library", launcher: "Launcher"):
         self.db, self.lib, self.launcher, self.seen, self.failed = db, lib, launcher, {}, {}
@@ -508,9 +534,13 @@ class DropFolder:
         if not root:
             return
         added = []
-        for p in sorted(root.iterdir()):
-            if p.name.startswith(".") or not p.is_file():
+        here = sorted(root.iterdir())
+        tracks = {t for c in here if c.suffix.lower() == ".cue" and c.is_file() for t in cue_tracks(c)}
+        for p in here:
+            if p.name.startswith(".") or not p.is_file() or p in tracks:      # (a track moves together with its .cue)
                 continue
+            if p.suffix.lower() == ".cue" and any(t.is_file() and time.time() - t.stat().st_mtime < 15 for t in cue_tracks(p)):
+                continue                       # its tracks are still being copied
             ext = p.suffix.lower()
             if ext not in UNIQUE_EXT and ext not in DISC_EXT and ext not in (".zip", ".7z"):
                 continue
@@ -572,7 +602,7 @@ class DropFolder:
                     target = dest / p.stem
                     if target.exists():
                         raise RuntimeError(f"{p.stem} is already in {dest.name}")
-                    src = main[0].parent
+                    src = Path(os.path.commonpath([f.parent for f in main]))     # every disc, also when each has its own folder
                     target.mkdir(parents=True)
                     for child in src.iterdir():           # move what's inside, not the temporary folder itself
                         shutil.move(str(child), target / child.name)
@@ -584,7 +614,9 @@ class DropFolder:
             raise RuntimeError(f"no {PLATFORMS[pid][0]} ROM folder is set up in Settings → Game folders" if pid
                                else "couldn't tell which console it's for")
         if p.suffix.lower() == ".cue":       # bring its .bin tracks along, in their own folder
-            tracks = [p.parent / m for m in re.findall(r'FILE\s+"([^"]+)"', p.read_text(errors="ignore"), re.I)]
+            tracks = cue_tracks(p)
+            if not all(t.is_file() for t in tracks):
+                raise RuntimeError("its .bin files aren't next to it")
             target = dest / p.stem
             target.mkdir(parents=True, exist_ok=False)
             for t in [p, *tracks]:

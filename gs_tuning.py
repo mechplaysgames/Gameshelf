@@ -26,6 +26,7 @@ from gs_util import (
     warn,
     which_any,
 )
+from gs_db import (merge_extra)
 from gs_steam import (steam_library_dirs, steam_roots)
 
 if TYPE_CHECKING:
@@ -75,6 +76,7 @@ class UmuDB:
     def __init__(self):
         self.rows: list[dict] = []
         self.loaded = 0.0
+        self.failed = 0.0       # when the download last failed (offline: don't make every launch wait for it)
 
     def load(self):
         if self.rows and time.time() - self.loaded < 86400:
@@ -85,12 +87,15 @@ class UmuDB:
         text = ""
         if cache.exists() and time.time() - cache.stat().st_mtime < 7 * 86400:
             text = cache.read_text(errors="ignore")
+        elif time.time() - self.failed < 900:
+            return
         else:
             try:
                 text = http_get(self.URL, timeout=20, raw=True).decode("utf-8", "ignore")
                 cache.parent.mkdir(parents=True, exist_ok=True)
                 cache.write_text(text)
             except Exception as e:  # noqa: BLE001
+                self.failed = time.time()
                 report("umu-database download failed:", e)
                 text = cache.read_text(errors="ignore") if cache.exists() else ""
         self.rows = [r for r in csv.DictReader(io.StringIO(text)) if r.get("UMU_ID")]
@@ -103,10 +108,11 @@ class UmuDB:
             for r in self.rows:
                 if r["STORE"].lower() == st and r["CODENAME"] == codename:
                     return r["UMU_ID"]
-        exe_l = Path(exe).name.lower() if exe else ""
+        exe_l = "/" + exe.replace("\\", "/").lower().lstrip("/") if exe else ""
         best, score = None, 0.0
         for r in self.rows:
-            if exe_l and exe_l in (r.get("EXE_STRINGS (Optional)") or "").lower():
+            known = (r.get("EXE_STRINGS (Optional)") or "").strip().lower()
+            if exe_l and known and exe_l.endswith("/" + known):      # "Strangers Wrath HD/Launcher.exe": not just any Launcher.exe
                 return r["UMU_ID"]
             sc = similar(title, r["TITLE"])
             if sc > score:
@@ -247,7 +253,11 @@ def own_prefix_path(g: dict) -> str:
     """Where a game's own Wine prefix lives: ~/Games/umu/<title>-<short id>."""
     import hashlib  # noqa: PLC0415
     slug = re.sub(r"[^A-Za-z0-9]+", "-", g.get("title") or "game").strip("-")[:40] or "game"
-    return str(HOME / "Games/umu" / f"{slug}-{hashlib.sha1(g['id'].encode()).hexdigest()[:6]}")
+    base, tag = HOME / "Games/umu", hashlib.sha1(g["id"].encode()).hexdigest()[:6]
+    new = base / f"{slug}-{tag}"
+    if not new.is_dir() and base.is_dir():         # made when the game had another name: its saves are in there
+        new = next((d for d in sorted(base.glob(f"*-{tag}")) if d.is_dir()), new)
+    return str(new)
 
 
 def game_prefix(g: dict) -> str:
@@ -286,18 +296,23 @@ def move_to_own_prefix(db, g: dict) -> str:
     """Give a game that uses the shared prefix its own, starting as a copy of the shared one (saves and settings come
     along; on Btrfs the copy takes no extra space until something changes)."""
     ex = json.loads(g.get("extra") or "{}")
+    before = dict(ex)
     src, dest = shared_prefix(), own_prefix_path(g)
     if not ex.get("prefix_shared") and not ex.get("prefix"):
         return dest
     if Path(src).is_dir() and not Path(dest).exists():
         Path(dest).parent.mkdir(parents=True, exist_ok=True)
-        r = subprocess.run(["cp", "-a", "--reflink=auto", src, dest], capture_output=True, text=True)
-        if r.returncode != 0:
-            shutil.rmtree(dest, ignore_errors=True)
+        part = f"{dest}.copying"                    # (half a copy must never pass for the real thing)
+        shutil.rmtree(part, ignore_errors=True)
+        r = subprocess.run(["cp", "-a", "--reflink=auto", src, part], capture_output=True, text=True)
+        if r.returncode == 0:
+            os.replace(part, dest)
+        else:
+            shutil.rmtree(part, ignore_errors=True)
             raise RuntimeError("Couldn't copy the shared Wine prefix: " + (r.stderr.strip()[-200:] or "unknown error"))
     ex.pop("prefix_shared", None)
     ex.pop("prefix", None)
-    db.update(g["id"], extra=json.dumps(ex))
+    merge_extra(db, g["id"], before, ex)
     return dest
 
 

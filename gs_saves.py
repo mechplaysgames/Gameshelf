@@ -12,7 +12,7 @@ import time
 from contextlib import contextmanager
 from datetime import datetime
 
-from gs_util import (DATA_DIR, flatpaks, HOME, http_get, load_config, log, update_config)
+from gs_util import (CONFIG_LOCK, DATA_DIR, flatpaks, HOME, http_get, load_config, log, update_config, write_atomic)
 
 
 # =========================================================================== #
@@ -65,7 +65,7 @@ def restore_backup_from(g: dict, backup_id: str) -> str:
         raise RuntimeError(f"Your current saves couldn't be backed up first, so nothing was changed ({e})") from e
     with other_pc_config(g) as conf:
         r = subprocess.run([*ludusavi_cmd(), *conf, "restore", "--force", "--path", str(BACKUP_DIR), "--backup", backup_id, save_name(g)],
-                           capture_output=True, text=True, timeout=120)
+                           capture_output=True, text=True, timeout=3600)       # (stopped halfway, half the saves would be old ones)
     if r.returncode != 0:
         raise RuntimeError((r.stdout + r.stderr).strip()[-300:] or "Ludusavi couldn't restore it")
     return "Saves put back. The ones you had just before are kept as a backup too."
@@ -132,7 +132,7 @@ def save_backup(g: dict, restore=False, extra_room: int = 0) -> str:
         args += ["--wine-prefix", game_prefix(g)]
     if not restore:
         args += ["--full-limit", str(FULL + extra_room), "--differential-limit", str(DIFF)]
-    r = subprocess.run(args + [name], capture_output=True, text=True, timeout=90)
+    r = subprocess.run(args + [name], capture_output=True, text=True, timeout=3600 if restore else 90)
     out = (r.stdout + r.stderr).strip()
     if r.returncode != 0:
         if re.search(r"no info|unknown game|not found|no games", out, re.I):
@@ -166,8 +166,7 @@ def ensure_rclone() -> str:
     with zipfile.ZipFile(io.BytesIO(data)) as z:
         name = next(n for n in z.namelist() if n.endswith("/rclone"))
         (DATA_DIR / "bin").mkdir(parents=True, exist_ok=True)
-        (DATA_DIR / "bin" / "rclone").write_bytes(z.read(name))
-    os.chmod(DATA_DIR / "bin" / "rclone", 0o755)
+        write_atomic(DATA_DIR / "bin" / "rclone", z.read(name), 0o755)
     return str(DATA_DIR / "bin" / "rclone")
 
 
@@ -192,7 +191,8 @@ def cloud_info() -> dict:
 
 
 def _cloud_set(**kw):
-    update_config(cloud={**(load_config().get("cloud") or {}), **kw})
+    with CONFIG_LOCK:
+        update_config(cloud={**(load_config().get("cloud") or {}), **kw})
 
 
 def cloud_has_backups() -> bool:

@@ -42,7 +42,7 @@ from gs_util import (
     warn,
     which_any,
 )
-from gs_db import (set_extra)
+from gs_db import (merge_extra, set_extra)
 from gs_steam import (steam_roots, steam_running, sync_steam)
 from gs_sources import (_jload, G, heroic_roots)
 from gs_online import (cover_choices, game_extras, game_news, is_mature)
@@ -185,6 +185,7 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
             self.send_response(code)
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(b)))
+            self.send_header("X-Frame-Options", "SAMEORIGIN")       # no website can show Gameshelf inside its own page
             for k, v in extra_headers.items():
                 self.send_header(k, v)
             self.end_headers()
@@ -607,9 +608,10 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
                     extra["features_manual"] = fm
                 if b.get("reset_proton"):
                     extra.pop("proton_auto", None)
-                upd["extra"] = json.dumps(extra)
                 upd["locked"] = json.dumps(sorted(locked))
-                db.update(g["id"], **upd)
+                with db.lock:             # (fetching a picture takes a while: keep what was saved meanwhile)
+                    merge_extra(db, g["id"], json.loads(g.get("extra") or "{}"), extra)
+                    db.update(g["id"], **upd)
                 return public(db.get(g["id"]), True)
             if path == "/api/games/bulk":     # one change to several games at once
                 n = 0
@@ -808,10 +810,7 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
                     return {"message": install_project_update(db, g)}
                 info = check_project_update(g)
                 if info.get("latest"):
-                    ex = json.loads(g.get("extra") or "{}"); ex["gh_latest"] = info["latest"]
-                    if info.get("repo"):
-                        ex["gh_repo"] = info["repo"]
-                    db.update(g["id"], extra=json.dumps(ex))
+                    set_extra(db, g["id"], gh_latest=info["latest"], **({"gh_repo": info["repo"]} if info.get("repo") else {}))
                 return info
             if path == "/api/proton/prefetch":   # get the newest GE-Proton now (normally done in the background)
                 import gs_ge  # noqa: PLC0415

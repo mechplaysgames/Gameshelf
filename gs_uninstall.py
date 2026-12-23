@@ -16,7 +16,7 @@ import gs_archive
 from gs_cleanup import (_trash, game_paths, path_bytes)
 from gs_saveplaces import SAVE_FILES
 from gs_sources import heroic_roots
-from gs_util import (HOME, load_config, log, report, update_config)
+from gs_util import (HOME, load_config, log, PLATFORMS, report, update_config)
 
 if TYPE_CHECKING:
     from gs_db import DB
@@ -45,12 +45,22 @@ def _launch(g: dict) -> dict:
         return {}
 
 
+def _belongs(p: Path, sheet: str) -> bool:
+    """Is a file that a .cue or .m3u lists in its own folder, or in a ROM folder? Anything else isn't thrown away with it."""
+    at = os.path.normpath(p)
+    homes = [os.path.dirname(os.path.expanduser(sheet)), *(os.path.expanduser(r["path"]) for r in _roots() if r.get("type") == "roms")]
+    return any(_inside(at, os.path.normpath(d)) for d in homes)
+
+
+GAME_FILES = {e for p in PLATFORMS.values() for e in p[2]} - {".md"} | {*gs_archive.ARCHIVES, ".exe", ".appimage"}     # (.md: readmes)
+
+
 def _files(g: dict) -> list[Path]:
     """Every file of a ROM (all discs, all tracks), or the game's folder."""
     out: list[Path] = []
     for f in [g.get("path"), *(_launch(g).get("discs") or [])]:
         for p in game_paths({"path": f, "source": g["source"]}) if f else []:
-            if p not in out:
+            if p not in out and (p == Path(os.path.expanduser(f)) or _belongs(p, f)):
                 out.append(p)
     return out
 
@@ -69,6 +79,8 @@ def _own_folder(g: dict, files: list[Path], others: list[dict]) -> Path | None:
             return None
         if not top.is_symlink() and any(f.suffix.lower() in SAVE_FILES for f in top.rglob("*")):
             return None                      # saves next to the game stay
+        if any(f.suffix.lower() in GAME_FILES and f not in files for f in top.rglob("*")):
+            return None                      # something that looks like another game, even if it's not in the library
         return top
     return None
 

@@ -2,6 +2,7 @@
 import shutil
 import tempfile
 import unittest
+from unittest import mock
 import zipfile
 from pathlib import Path
 
@@ -42,6 +43,7 @@ class Updates(unittest.TestCase):
         (self.app / "EDITION").write_text("deck\n")
         (self.app / "gs_old_module.py").write_text("# from an older version\n")
         self.u = Updater.__new__(Updater)
+        self.u.launcher = mock.Mock(running={})
 
     def tearDown(self):
         shutil.rmtree(self.root, ignore_errors=True)

@@ -1,11 +1,13 @@
 /* Gameshelf: a game's page: its tabs, settings, saves, patches, launch history, disc check, achievements and screenshots. */
 /* ---------- detail ---------- */
 async function openGame(id) {
+  const turn = (S._turn = (S._turn || 0) + 1);
   await saveNotes(true);          // before the page (and what you typed on it) is drawn again
   const [g] = await Promise.all([api("/api/game?id=" + encodeURIComponent(id)),
     S.obsProfiles ? null : api("/api/obs").then((o) => (S.obsProfiles = o.profiles)).catch(() => (S.obsProfiles = [])),
     S.protons ? null : api("/api/protons").then((p) => (S.protons = p)).catch(() => (S.protons = [])),
     S.ctl && Date.now() - S.ctl.t < 30000 ? null : api("/api/controllers").then((c) => (S.ctl = { ...c, t: Date.now() })).catch(() => {})]);
+  if (turn !== S._turn) return false;          // you opened another game, or went back, while this one loaded
   const d = $("#detail"),
     same = d.classList.contains("show") && S.cur && S.cur.id === id,       // refreshed after a change: stay where you are
     was = d.scrollTop;
@@ -79,7 +81,10 @@ async function openGame(id) {
   loadAch(id);
   loadExtras(id);
   if (g.steam_appid) loadNews(id);
+  return true;
 }
+/* after a change: draw the page again, unless you've left it meanwhile */
+const reopenGame = () => S.cur && openGame(S.cur.id);
 function toggleMore(e) {
   e.stopPropagation();
   const m = $(".moremenu"),
@@ -95,6 +100,7 @@ function closeMore() {
 }
 document.addEventListener("click", (e) => e.target.closest(".more") || closeMore());
 function closeDetail() {
+  S._turn = (S._turn || 0) + 1;
   saveNotes();
   $("#detail").classList.remove("show");
   S.cur = null;
@@ -119,7 +125,7 @@ async function setCtl(k, v) {
     await api("/api/game/update", { id: S.cur.id, [k]: v });
     toast(k === "controller_mode" ? "Controller mode saved: it applies the next time you start the game" : "Saved");
     await load();
-    openGame(S.cur.id);
+    reopenGame();
   } catch (e) {
     toast(e.message, 1);
   }
@@ -128,7 +134,7 @@ async function setProton(v) {
   try {
     await api("/api/game/update", { id: S.cur.id, proton: v });
     toast(v ? "Proton set for this game" : "Back to automatic");
-    openGame(S.cur.id);
+    reopenGame();
   } catch (e) {
     toast(e.message, 1);
   }
@@ -139,7 +145,7 @@ async function ownPrefix(btn) {
   try {
     const r = await api("/api/game/own_prefix", { id: S.cur.id });
     toast("This game now has its own Wine prefix");
-    openGame(S.cur.id);
+    reopenGame();
   } catch (e) {
     toast(e.message, 1);
     btn.disabled = false;
@@ -157,7 +163,7 @@ async function saveRecord() {
     }
     await api("/api/game/record", { id: S.cur.id, on, profile: $("#rec_profile") ? $("#rec_profile").value : "", series: $("#rec_series") ? $("#rec_series").value : "" });
     toast(on ? "Recording switched on for this game" : "Recording switched off");
-    openGame(S.cur.id);
+    reopenGame();
   } catch (e) {
     toast(e.message, 1);
   }
@@ -233,7 +239,7 @@ async function flag(k, v) {
   const undo = undoable([S.cur.id]);
   await api("/api/game/flag", { id: S.cur.id, [k]: v });
   await load();
-  openGame(S.cur.id);
+  reopenGame();
   toast(k === "hidden" ? (v ? "Hidden from your library" : "Back in your library") : v ? "Added to favorites" : "Removed from favorites", 0, undo);
 }
 async function refreshMeta() {
@@ -286,15 +292,20 @@ function pollCur(n = 0) {
   }, 2500);
 }
 
+/* every other game, filled in when you go to the box: with thousands of games it's most of the page */
+function verChoices() {
+  const l = $("#verlist"), mine = new Set([S.cur.id, ...(S.cur.versions || []).map((v) => v.id)]);
+  if (!l.children.length) l.innerHTML = S.games.filter((x) => !x.hidden && !mine.has(x.id)).map((x) => `<option value="${esc(verOption(x))}">`).join("");
+}
 const verOption = (x) => `${x.title} — ${x.platform && x.platform !== "PC" ? x.platform : x.store}`;
 async function linkVersion(label) {
-  const x = S.games.find((y) => verOption(y) === label);
-  if (!x || !S.cur) return;
+  const x = S.games.find((y) => verOption(y) === label), g = S.cur;
+  if (!x || !g) return;
   try {
-    await api("/api/game/link", { id: S.cur.id, other: x.id });
-    toast(`Linked: ${x.title} is now a version of ${S.cur.title}`);
+    await api("/api/game/link", { id: g.id, other: x.id });
+    toast(`Linked: ${x.title} is now a version of ${g.title}`);
     await load();
-    openGame(S.cur.id);
+    reopenGame();
   } catch (e) {
     toast(e.message, true);
   }
@@ -304,21 +315,20 @@ async function unlinkVersion(id) {
     await api("/api/game/unlink", { id });
     toast("Shown as a separate game now");
     await load();
-    openGame(S.cur.id);
+    reopenGame();
   } catch (e) {
     toast(e.message, true);
   }
 }
 function detailExtras(g) {
   const vs = g.versions || [];
-  const others = vs.filter((v) => v.id !== g.id);
   const vers = `<div class="sec"><h5>Versions</h5>${
     vs.length > 1
       ? vs.map((v) => `<div class="ver"><span>${esc(v.label)}${v.id === g.id ? ' <small style="color:var(--mute)">· showing</small>' : ""}${v.playtime ? ` <small style="color:var(--mute)">· ${fmtTime(v.playtime)}</small>` : ""}</span><span class="row">${v.id !== g.id ? `<button class="btn sm" onclick="openGame(${jsq(v.id)})">Details</button><button class="btn sm ghost" title="Show it as a separate game" onclick="unlinkVersion(${jsq(v.id)})">Not the same game</button>` : ""}${v.installed ? `<button class="btn sm primary" onclick="play(${jsq(v.id)})">▶ Play</button>` : ""}</span></div>`).join("") +
         `<p class="hint" style="margin:6px 0">Played across all versions: <b>${fmtTime(g.group_playtime || 0)}</b></p>`
       : '<p class="hint" style="margin:0 0 6px">Only this copy. Own it somewhere else too (another store, a ROM, a PC port)? Link it here.</p>'
-  }<div class="row"><input class="in" style="flex:1;padding:5px 9px" list="verlist" id="verpick" placeholder="+ Link another version of this game…" onchange="linkVersion(this.value)">
-    <datalist id="verlist">${S.games.filter((x) => !x.hidden && x.id !== g.id && !others.some((o) => o.id === x.id)).map((x) => `<option value="${esc(verOption(x))}">`).join("")}</datalist></div></div>`;
+  }<div class="row"><input class="in" style="flex:1;padding:5px 9px" list="verlist" id="verpick" placeholder="+ Link another version of this game…" onfocus="verChoices()" onchange="linkVersion(this.value)">
+    <datalist id="verlist"></datalist></div></div>`;
   const st = `<div class="sec"><h5>Status & collections</h5><div class="row" style="flex-wrap:wrap"><select class="btn sm" onchange="setMeta({status:this.value})"><option value="">No status</option>${STATUSES.map(([k, l]) => `<option value="${k}" ${g.status === k ? "selected" : ""}>${l}</option>`).join("")}</select>
     <div class="chips">${(g.collections || []).map((c, i) => `<span class="chipx">${esc(c)}<button aria-label="Remove from ${esc(c)}" onclick="dropColl(${i})">✕</button></span>`).join("")}
     <input class="in" style="width:170px;padding:5px 9px" list="colls" placeholder="+ Add to collection" onkeydown="if(event.key==='Enter'&&this.value.trim()){setMeta({collections:[...(S.cur.collections||[]),this.value.trim()]})}"></div></div>
@@ -465,7 +475,7 @@ async function setMeta(b) {
   try {
     await api("/api/game/meta", { id: S.cur.id, ...b });
     await load();
-    openGame(S.cur.id);
+    reopenGame();
     if (undo) toast("status" in b ? (b.status ? `Marked as ${b.status}` : "Status removed") : "Collections changed", 0, undo);
   } catch (e) {
     toast(e.message, 1);
@@ -482,7 +492,7 @@ async function projCheck() {
           : `Up to date (${r.latest || "no releases"})`
         : "No GitHub project set — add one in ✎ Edit → Launch",
     );
-    openGame(S.cur.id);
+    reopenGame();
   } catch (e) {
     toast(e.message, 1);
   }
@@ -494,7 +504,7 @@ async function projInstall() {
     const r = await api("/api/game/project", { id: S.cur.id, install: true });
     toast(r.message);
     await load();
-    openGame(S.cur.id);
+    reopenGame();
   } catch (e) {
     toast(e.message, 1);
   }

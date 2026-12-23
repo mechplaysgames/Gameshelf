@@ -23,6 +23,7 @@
 | `gs_diagnose.py` | why a game didn't start: plain-words explanations from its log |
 | `gs_pad.py` | listening for the overlay's controller combo (reads /dev/input), and opening couch mode when a controller turns on (reads /sys) or is picked up after a quiet spell |
 | `couch.html` | couch mode: the living-room view at /couch |
+| `phone.html` | the phone page: browse, start and quit games from a phone on the same Wi-Fi (served by `gs_sharing.py`) |
 | `overlay.html` | the in-game overlay page, shown by the app window |
 | `padmap.js` | shared by the pages: reads a controller in the standard layout, including controllers the browser doesn't recognise (their raw layout comes from `gs_controllers.layouts`) |
 | `gs_obs.py` | recording with OBS (a small obs-websocket client), filing the videos, highlights and chapters |

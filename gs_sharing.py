@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING
 
 from gs_util import (
     bug,
+    CONFIG_LOCK,
     HERE,
     HOME,
     http_get,
@@ -72,6 +73,8 @@ def make_phone_handler(db: "DB", launcher: "Launcher"):
     page = HERE / "phone.html"
 
     class P(BaseHTTPRequestHandler):
+        timeout = 60           # a connection that goes quiet is closed
+
         def log_message(self, *a):
             pass
 
@@ -92,12 +95,21 @@ def make_phone_handler(db: "DB", launcher: "Launcher"):
             if not tok:
                 return None
             h = hashlib.sha256(tok.encode()).hexdigest()
-            p = phone_cfg()
-            dev = p["devices"].get(h)
-            if dev and time.time() - (dev.get("last") or 0) > 3600:
-                dev["last"] = int(time.time())
-                update_config(phone={**p, "devices": {**p["devices"], h: dev}})
+            with CONFIG_LOCK:            # (or a phone you remove at this moment would come back)
+                p = phone_cfg()
+                dev = p["devices"].get(h)
+                if dev and time.time() - (dev.get("last") or 0) > 3600:
+                    dev["last"] = int(time.time())
+                    update_config(phone={**p, "devices": {**p["devices"], h: dev}})
             return dev
+
+        def forget(self):
+            """This phone signs out: its key stops working too, not just the copy in its browser."""
+            ck = dict(x.strip().split("=", 1) for x in (self.headers.get("Cookie") or "").split(";") if "=" in x)
+            h = hashlib.sha256(ck.get("gsdev", "").encode()).hexdigest()
+            with CONFIG_LOCK:
+                p = phone_cfg()
+                update_config(phone={**p, "devices": {k: v for k, v in p["devices"].items() if k != h}})
 
         def game(self, gid):
             """A game this phone may see (a kids profile hides mature ones here too)."""
@@ -151,10 +163,12 @@ def make_phone_handler(db: "DB", launcher: "Launcher"):
             self.send(404, {"error": "unknown"})
 
         def do_POST(self):
-            n = min(int(self.headers.get("Content-Length") or 0), 100_000)
+            size = self.headers.get("Content-Length") or "0"
+            n = min(int(size), 100_000) if size.isdigit() else 0
             try:
                 b = json.loads(self.rfile.read(n) or b"{}")
-            except json.JSONDecodeError:
+                b = b if isinstance(b, dict) else {}
+            except ValueError:
                 b = {}
             if self.headers.get("X-Gameshelf") != "1":       # stops other websites from posting here
                 return self.send(403, {"error": "forbidden"})
@@ -163,7 +177,7 @@ def make_phone_handler(db: "DB", launcher: "Launcher"):
                 PAIRING["fails"] = [t for t in PAIRING["fails"] if now - t < 600]
                 if len(PAIRING["fails"]) >= 5:
                     return self.send(429, {"error": "Too many tries. Wait 10 minutes."})
-                if not PAIRING["code"] or now > PAIRING["until"] or not secrets.compare_digest(str(b.get("code", "")).strip(), PAIRING["code"]):
+                if not PAIRING["code"] or now > PAIRING["until"] or not secrets.compare_digest(str(b.get("code", "")).strip().encode(), PAIRING["code"].encode()):
                     PAIRING["fails"].append(now)
                     return self.send(403, {"error": "That code isn't right, or it expired. Get a new one in Gameshelf → Settings → Phone."})
                 tok = secrets.token_urlsafe(32)
@@ -204,6 +218,7 @@ def make_phone_handler(db: "DB", launcher: "Launcher"):
                             set_extra(db, g["id"], notes=str(b["notes"])[:20000])
                     return self.send(200, {"ok": True})
                 if self.path == "/p/forget":
+                    self.forget()
                     return self.send(200, {"ok": True}, headers={"Set-Cookie": "gsdev=; Max-Age=0; Path=/"})
             except Exception as e:  # noqa: BLE001
                 if not isinstance(e, USER_ERRORS):

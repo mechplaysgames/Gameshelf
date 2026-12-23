@@ -13,7 +13,7 @@ import urllib.request
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from gs_util import (DATA_DIR, HERE, HOME, http_get, load_config, parse_vdf_text, report, warn)
+from gs_util import (DATA_DIR, HERE, HOME, http_get, load_config, parse_vdf_text, report, warn, write_atomic)
 
 if TYPE_CHECKING:
     from gs_db import DB
@@ -192,6 +192,15 @@ def read_kv(data: bytes, i: int = 0):
     return out, i
 
 
+def read_shortcuts(f: Path) -> dict:
+    """The non-Steam games in a shortcuts.vdf. Raises if there's something in it that isn't the list."""
+    d = read_kv(f.read_bytes())[0]
+    got = next((v for k, v in d.items() if k.lower() == "shortcuts"), None if d else {})
+    if not isinstance(got, dict):
+        raise ValueError("no shortcut list in it")
+    return got
+
+
 def shortcut_appid(exe: str, name: str) -> int:
     return (zlib.crc32((exe + name).encode("utf-8")) & 0xFFFFFFFF) | 0x80000000
 
@@ -270,7 +279,7 @@ def sync_steam(db: "DB", dry=False, auto=False) -> dict:
         existing = {}
         if f.exists():
             try:
-                existing = read_kv(f.read_bytes())[0].get("shortcuts", {})
+                existing = read_shortcuts(f)
             except Exception as e:  # noqa: BLE001
                 # never write over shortcuts we couldn't read: that would delete your other non-Steam games
                 warn("shortcuts-unreadable", f"couldn't read {f}:", repr(e))
@@ -283,7 +292,7 @@ def sync_steam(db: "DB", dry=False, auto=False) -> dict:
         if any(is_gameshelf_tile(v) for v in keep):    # the Steam Deck tile is already there: don't add a second one
             mine = [e for e in mine if e["AppName"] != "Gameshelf" or e["tags"].get("1")]
         allv = keep + mine
-        f.write_bytes(write_kv({"shortcuts": {str(i): v for i, v in enumerate(allv)}}))
+        write_atomic(f, write_kv({"shortcuts": {str(i): v for i, v in enumerate(allv)}}))
         grid = cfgdir / "grid"
         grid.mkdir(exist_ok=True)
         for e, g, uid in entries:

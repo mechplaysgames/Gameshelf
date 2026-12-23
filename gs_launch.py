@@ -66,6 +66,11 @@ def split_launch_options(raw: str) -> tuple[list[str], list[str], dict]:
     return post, pre, env
 
 
+def reads_playlists(command: str) -> bool:
+    """Can this emulator open an .m3u playlist? PCSX2, Flycast and these others can't: they get the first disc."""
+    return bool(re.search(r"retroarch", command, re.I)) or not re.search(r"pcsx2|flycast|xemu|ppsspp|rpcs3", command, re.I)
+
+
 HISTORY_KEEP = 10
 HISTORY_LOG_MAX = 400_000      # the start and the end of a very long log are what matter
 
@@ -175,13 +180,15 @@ class Launcher:
             rom, discs = real_file(L["file"]), [real_file(d) for d in L.get("discs") or []]
             dirs = {str(Path(rom).parent)}
             if len(discs) > 1:
+                dirs |= {str(Path(d).parent) for d in discs}
+            if len(discs) > 1 and reads_playlists(tmpl):
                 # multi-disc game: an .m3u playlist lets the emulator swap discs
                 m3u_dir = DATA_DIR / "m3u"
                 m3u_dir.mkdir(parents=True, exist_ok=True)
                 m3u = m3u_dir / (re.sub(r"[^A-Za-z0-9 ._-]+", "_", g["title"])[:80] + ".m3u")
                 m3u.write_text("\n".join(discs) + "\n")
                 rom = str(m3u)
-                dirs |= {str(Path(d).parent) for d in discs} | {str(m3u_dir)}
+                dirs.add(str(m3u_dir))
             parts = []
             for tok in shlex.split(tmpl):
                 tok = re.sub(r"\{core:([^}]+)\}", lambda m: retroarch_core(m.group(1)), tok)
@@ -247,8 +254,7 @@ class Launcher:
             else:
                 self.note(f"{g['title']} closed right away on {pname}. Next launch will try {nxt}.")
         auto["last"] = pname
-        extra["proton_auto"] = auto
-        self.db.update(g["id"], extra=json.dumps(extra))
+        set_extra(self.db, g["id"], proton_auto=auto)
 
     def launch(self, gid: str) -> str:
         g = self.db.get(gid)
@@ -270,6 +276,9 @@ class Launcher:
         L = json.loads(g.get("launch") or "{}")
         if L.get("type") != "rom":
             return
+        f = L.get("file") or ""
+        if not os.path.exists(f) and not (gs_archive.is_archive(f) and gs_archive.unpacked(f)):
+            raise RuntimeError(f"Can't find {f}")
         zipped = [f for f in dict.fromkeys([L.get("file") or "", *(L.get("discs") or [])]) if gs_archive.is_archive(f)]
         if zipped and not gs_archive.opens_archives(L["platform"], load_config()["emulators"].get(L["platform"], "")):
             for f in zipped:
@@ -356,7 +365,15 @@ class Launcher:
         shutil.copy2(logpath, DATA_DIR / "last-launch.log") if logpath.exists() else None
         tag = secrets.token_hex(6)
         env["GAMESHELF_LAUNCH"] = tag       # every process the game starts inherits this, so Force quit can find them all
-        p = subprocess.Popen(cmd, env=env, cwd=cwd, stdout=logf, stderr=subprocess.STDOUT, start_new_session=True)
+        try:
+            p = subprocess.Popen(cmd, env=env, cwd=cwd, stdout=logf, stderr=subprocess.STDOUT, start_new_session=True)
+        except FileNotFoundError as e:
+            if cwd and not os.path.isdir(cwd):
+                raise RuntimeError(f"Can't find the folder {cwd}") from e
+            raise RuntimeError(f"Couldn't start {cmd[0]}: it isn't installed, or it was moved."
+                               + (" Check Settings → Emulators." if L0.get("type") == "rom" else "")) from e
+        finally:
+            logf.close()                    # (the game has its own copy)
         mark("starting it")
         total, prev, parts = (time.monotonic() - t0) * 1000, t0, []
         for name, t in steps:
@@ -447,10 +464,18 @@ class Launcher:
                             cur = self.db.get(gid)
                     except Exception as e:  # noqa: BLE001
                         log("save vault: couldn't check which saves changed:", repr(e))
-                if cur and proton and not pinned:
+                if cur and proton and not pinned and not getattr(p, "gs_force_quit", False):     # you quit it: that's no crash
                     self.learn(cur, proton, pname, rc, secs)
-                self.running.pop(gid, None)
-            threading.Thread(target=wait, daemon=True).start()
+
+            def finish():
+                try:
+                    wait()
+                finally:
+                    with self.db.lock:
+                        if self.running.get(gid) is p:       # (you may have started it again meanwhile)
+                            self.running.pop(gid, None)
+            self.waiter = threading.Thread(target=finish, daemon=True)
+            self.waiter.start()
         return "launched"
 
 
@@ -512,6 +537,10 @@ class Launcher:
                 path = ""
         if not appid and not path:
             return set()
+        real = g.get("path") or ""
+        single = bool(path) and os.path.isfile(real)          # a ROM or program, not a folder
+        win = ("c:/" + path.split("/drive_c/", 1)[1]) if single and "/drive_c/" in path else ""      # as Wine shows it
+        prefix = os.path.realpath(real[:path.index("/drive_c/")]) if win else ""
         me, info, found = os.getpid(), {}, set()
         for d in os.listdir("/proc"):
             if not d.isdigit() or int(d) == me:
@@ -535,6 +564,14 @@ class Launcher:
                 hit = True
             if not hit and path and (path + "/" in norm or norm.startswith(path)):
                 hit = True
+            if not hit and single and path in norm and not re.search(r"gameshelf(\.py)? launch ", norm):
+                hit = True              # an emulator with this ROM open
+            if not hit and win and win in norm:
+                try:                    # the same C:\\ path can exist in another prefix
+                    env = Path(f"/proc/{pid}/environ").read_bytes().split(b"\0")
+                    hit = any(kv.startswith(b"WINEPREFIX=") and os.path.realpath(os.fsdecode(kv[11:])) == prefix for kv in env)
+                except OSError:
+                    pass
             if not hit and appid:
                 try:
                     env = Path(f"/proc/{pid}/environ").read_bytes().split(b"\0")
@@ -692,7 +729,7 @@ def selftest_new_version(app: Path, timeout: int = 120) -> str | None:
 class Updater(threading.Thread):
     FILES = ("gameshelf.py", "ui.html", "phone.html", "overlay.html", "couch.html", "padmap.js", "ui.css", "gameshelf.svg", "install.sh", "README.md")
 
-    digest: tuple[str, str] | None = None      # (zip url, "sha256:...") GitHub lists for the newest version
+    digests: dict[str, str] = {}               # {zip url: "sha256:..."} as GitHub lists them
 
     def __init__(self, launcher: "Launcher"):
         super().__init__(daemon=True)
@@ -711,7 +748,6 @@ class Updater(threading.Thread):
 
     def latest(self, repo: str) -> tuple[str, str] | None:
         """(version, zip url) of the newest release or version tag."""
-        self.digest = None
         rel = self.newest_test(repo) if load_config().get("test_updates") else None
         try:
             rel = rel or github(f"repos/{repo}/releases/latest")       # GitHub leaves test versions (pre-releases) out here
@@ -728,8 +764,8 @@ class Updater(threading.Thread):
             assets = rel.get("assets", [])
             asset = next((a["browser_download_url"] for a in assets if a["name"] == want), None) or \
                 next((a["browser_download_url"] for a in assets if a["name"].endswith(".zip") and "steamdeck" not in a["name"]), None)
-            self.digest = next(((a["browser_download_url"], a["digest"]) for a in assets
-                                if a.get("browser_download_url") == asset and a.get("digest")), None)
+            # (kept per download: another check at the same time mustn't make this one forget its checksum)
+            self.digests = {**self.digests, **{a["browser_download_url"]: a.get("digest") or "" for a in assets}}
             return rel["tag_name"], asset or rel["zipball_url"]
         if not best:
             return None
@@ -832,8 +868,7 @@ class Updater(threading.Thread):
     def verify(self, url: str, data: bytes):
         """The download has to match the checksum GitHub lists for that file; if it doesn't, nothing is installed."""
         import hashlib
-        known, digest = self.digest or (None, "")
-        want = digest.partition("sha256:")[2].strip().lower() if known == url else ""
+        want = self.digests.get(url, "").partition("sha256:")[2].strip().lower()
         if not want:
             log("update: GitHub lists no checksum for this download - only checking that it starts")
             return
@@ -843,6 +878,7 @@ class Updater(threading.Thread):
 
     def _install(self, tag: str, url: str):
         import tempfile
+        self.wait_for_games()        # not under a game that's running: this Gameshelf would mix with the new one's files
         log(f"updating {VERSION} -> {tag}")
         data = http_get(url, timeout=120, raw=True)
         self.verify(url, data)
@@ -876,13 +912,19 @@ class Updater(threading.Thread):
                                  capture_output=True, text=True)
             if chk.returncode != 0:
                 raise RuntimeError("update failed a safety check: " + chk.stderr[-300:])
-            backup = app.parent / "app.previous"
+            backup, making = app.parent / "app.previous", app.parent / "app.previous.new"
+            shutil.rmtree(making, ignore_errors=True)
+            try:
+                shutil.copytree(app, making, ignore=shutil.ignore_patterns("__pycache__"))
+            except (OSError, shutil.Error) as e:            # a full drive: the copy that's there stays
+                shutil.rmtree(making, ignore_errors=True)
+                raise RuntimeError(f"couldn't keep a copy of this version first, so nothing was changed: {e}") from e
             shutil.rmtree(backup, ignore_errors=True)
-            shutil.copytree(app, backup, ignore=shutil.ignore_patterns("__pycache__"))
+            os.replace(making, backup)
             try:
                 for f in {*self.FILES, *(p.name for p in src.iterdir() if p.is_file() and p.suffix in (".py", ".html", ".js", ".css", ".svg", ".sh", ".md"))}:
                     if (src / f).exists():
-                        shutil.copy2(src / f, app / f)
+                        self.put(src / f, app / f)
                 if (src / "deck").is_dir():
                     shutil.copytree(src / "deck", app / "deck", dirs_exist_ok=True)
                 for stale in app.glob("gs_*.py"):         # modules a newer version merged or renamed
@@ -906,24 +948,39 @@ class Updater(threading.Thread):
         return new_ver.group(1)
 
     @staticmethod
+    def put(src: Path, dest: Path):
+        """Copy one of the app's files so that it's always whole, even if the PC is switched off halfway."""
+        part = dest.with_name(f".{dest.name}.part")
+        try:
+            shutil.copy2(src, part)
+            os.replace(part, dest)
+        finally:
+            part.unlink(missing_ok=True)
+
+    @staticmethod
     def restore(backup: Path, app: Path, why: str = "update failed"):
         """Put the previous version back (after a failed update, or when you go back)."""
+        if not (backup / "gameshelf.py").is_file():
+            raise RuntimeError("the copy of the previous version isn't complete")
         log(f"{why} - putting the previous version back")
         for p in app.iterdir():
             if p.is_file() and not (backup / p.name).exists():
                 p.unlink()
         for p in backup.iterdir():
             if p.is_file():
-                shutil.copy2(p, app / p.name)
+                Updater.put(p, app / p.name)
             elif p.is_dir():
                 shutil.rmtree(app / p.name, ignore_errors=True)
                 shutil.copytree(p, app / p.name)
         shutil.rmtree(app / "__pycache__", ignore_errors=True)
 
-    def restart(self):
-        # wait for games we're tracking playtime for to finish first
-        while any(p.poll() is None for p in self.launcher.running.values()):
+    def wait_for_games(self):
+        """Wait until no game we're tracking playtime for is running."""
+        while any(p.poll() is None for p in list(self.launcher.running.values())):
             time.sleep(30)
+
+    def restart(self):
+        self.wait_for_games()
         time.sleep(1)
         os.execv(sys.executable, [sys.executable, str(HERE / "gameshelf.py"), "serve"])
 

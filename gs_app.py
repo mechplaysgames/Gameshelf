@@ -325,8 +325,7 @@ def serve():
                         info = check_project_update(g)
                         if info.get("latest"):
                             ex = json.loads(db.get(g["id"]).get("extra") or "{}")
-                            ex["gh_latest"] = info["latest"]; ex.setdefault("gh_repo", info["repo"])
-                            db.update(g["id"], extra=json.dumps(ex))
+                            set_extra(db, g["id"], gh_latest=info["latest"], gh_repo=ex.get("gh_repo") or info["repo"])
                     except Exception as e:  # noqa: BLE001
                         report("project check", g["title"], e)
                     time.sleep(3)
@@ -587,8 +586,8 @@ def main(argv=None):
         p = getattr(L, "last_proc", None)
         if p:
             p.wait()
-            if argv[1] in L.running or True:
-                time.sleep(2)   # let playtime / Proton bookkeeping finish
+            if getattr(L, "waiter", None):
+                L.waiter.join(120)      # let play time, saves and Proton bookkeeping finish
         return 0
     if cmd == "background":       # started at login: run the service, no window
         if server_up():

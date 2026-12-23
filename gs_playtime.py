@@ -51,6 +51,14 @@ class PlaytimeWatcher(threading.Thread):
         return out
 
     @staticmethod
+    def counted_elsewhere(g: dict, procs: str) -> bool:
+        """Started from a Steam shortcut ("gameshelf launch <id>"): that process counts the play time itself."""
+        if json.loads(g.get("launch") or "{}").get("type") not in ("file", "rom", "command"):
+            return False                 # (a store's game: nobody else counts it)
+        gid = g["id"].lower()
+        return f"gameshelf launch {gid} " in procs or f"gameshelf.py launch {gid} " in procs
+
+    @staticmethod
     def shared_dirs(games: list[dict]) -> set[str]:
         """Folders that hold more than one game (or are library folders): seeing them running says nothing."""
         paths = sorted({(g.get("path") or "").lower().rstrip("/") for g in games if g.get("path")})
@@ -71,6 +79,10 @@ class PlaytimeWatcher(threading.Thread):
                 shared = self.shared_dirs(games)
                 for g in games:
                     if g["id"] in self.launcher.running:
+                        self.active.pop(g["id"], None)       # Gameshelf counts this one: don't add the same time later
+                        continue
+                    if self.counted_elsewhere(g, procs):
+                        self.active[g["id"]], self.ticked[g["id"]] = now, mono
                         continue
                     on = any(m in procs for m in self.markers(g) if m not in shared)
                     if on:

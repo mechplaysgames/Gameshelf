@@ -14,6 +14,7 @@ import struct
 from pathlib import Path
 
 from gs_archive import actual
+from gs_db import set_extra
 from gs_util import DATA_DIR, HOME, PLATFORMS, default_emulators, flatpaks, load_config
 
 EMUS = {"ps1": "duckstation", "ps2": "pcsx2", "ps3": "rpcs3"}
@@ -32,7 +33,9 @@ def emulator_command(platform: str, cfg: dict | None = None) -> str:
 def _config_dir(emu: str, kind: str, exe: str | None) -> Path:
     var = HOME / ".var/app"
     if kind == "flatpak":
-        return {"duckstation": var / "org.duckstation.DuckStation/data/duckstation",
+        duck = var / "org.duckstation.DuckStation"      # it uses $XDG_CONFIG_HOME, which a Flatpak always sets
+        old = not (duck / "config/duckstation").exists() and (duck / "data/duckstation").exists()
+        return {"duckstation": duck / ("data/duckstation" if old else "config/duckstation"),
                 "pcsx2": var / "net.pcsx2.PCSX2/config/PCSX2",
                 "rpcs3": var / "net.rpcs3.RPCS3/config/rpcs3"}[emu]
     if exe:   # portable installs keep their settings next to the program
@@ -494,8 +497,7 @@ def disc_id(g: dict, db=None) -> dict | None:
     if not did or not did.get("serial"):
         did = learn_disc_id(g)
     if did and did.get("serial") and db is not None:
-        ex["disc"] = did
-        db.update(g["id"], extra=json.dumps(ex))
+        set_extra(db, g["id"], disc=did)
     return did
 
 

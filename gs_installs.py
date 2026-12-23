@@ -119,7 +119,13 @@ def install_project_update(db: "DB", g: dict) -> str:
         cur = json.loads(g.get("launch") or "{}").get("file", "")
         if cur.lower().endswith(".appimage") and Path(cur).parent == folder:
             asset = Path(cur).name
-    extract_download(data, asset, folder)
+    try:
+        extract_download(data, asset, folder)
+    except Exception as e:
+        # what's missing or half replaced comes back from the copy; files the game added stay
+        ok = subprocess.run(["cp", "-a", "--reflink=auto", "--remove-destination", f"{backup}/.", str(folder)], capture_output=True).returncode == 0
+        raise RuntimeError(f"The update couldn't be installed ({e}). " + ("The version you had is back." if ok else
+                           f"The version you had is in {backup}.")) from e
     set_extra(db, g["id"], gh_tag=info["latest"], gh_repo=info["repo"],
               candidates=[c["path"] for c in find_launch_candidates(folder)[:12]])
     return f"Updated to {info['latest']} (old version backed up in {backup.parent.name})"
@@ -185,6 +191,32 @@ def find_recomps(db: "DB") -> list[dict]:
     return out
 
 
+def _leaves(m) -> bool:
+    """Does this link in a .tar point outside the folder it's unpacked in?"""
+    to = os.path.normpath(os.path.join(os.path.dirname(m.name), m.linkname))
+    return m.linkname.startswith("/") or to == ".." or to.startswith("../")
+
+
+def lay_over(src: Path, folder: Path):
+    """Put a new version's files over the old one's. Links are replaced (never written through), and each file is
+    swapped in whole."""
+    for d, dirs, files in os.walk(src):
+        to = folder / os.path.relpath(d, src)
+        if to.is_symlink() or (to.exists() and not to.is_dir()):
+            to.unlink()
+        to.mkdir(parents=True, exist_ok=True)
+        for n in [*files, *(x for x in dirs if os.path.islink(os.path.join(d, x)))]:
+            a, b, part = Path(d) / n, to / n, to / f".{n}.gameshelf-part"
+            part.unlink(missing_ok=True)
+            if a.is_symlink():
+                os.symlink(os.readlink(a), part)
+            else:
+                shutil.copy2(a, part)
+            if b.is_dir() and not b.is_symlink():
+                shutil.rmtree(b)
+            os.replace(part, b)
+
+
 def extract_download(data: bytes, asset: str, folder: Path):
     import tarfile
     import tempfile
@@ -212,12 +244,15 @@ def extract_download(data: bytes, asset: str, folder: Path):
         else:
             with tarfile.open(f) as t:
                 for m in t.getmembers():
-                    if m.name.startswith("/") or ".." in Path(m.name).parts or m.islnk():
+                    if m.name.startswith("/") or ".." in Path(m.name).parts or m.islnk() or m.isdev() or (m.issym() and _leaves(m)):
                         raise RuntimeError("unsafe file in download")
-                t.extractall(out)
+                if hasattr(tarfile, "data_filter"):
+                    t.extractall(out, filter="data")
+                else:
+                    t.extractall(out)
         kids = list(out.iterdir())
         src = kids[0] if len(kids) == 1 and kids[0].is_dir() else out
-        shutil.copytree(src, folder, dirs_exist_ok=True, symlinks=True)
+        lay_over(src, folder)
 
 
 def install_recomp(db: "DB", lib: "Library", launcher: "Launcher", repo: str):
