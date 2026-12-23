@@ -22,8 +22,9 @@ from gs_util import (
     PLATFORMS,
     update_config,
     VERSION,
+    write_atomic,
 )
-from gs_steam import (is_gameshelf_tile, read_kv, shortcut_appid, steam_launch, steam_running, steam_user_configs, write_kv)
+from gs_steam import (is_gameshelf_tile, read_shortcuts, shortcut_appid, steam_launch, steam_running, steam_user_configs, write_kv)
 
 
 # =========================================================================== #
@@ -110,14 +111,14 @@ def add_gameshelf_to_steam() -> dict:
         existing = {}
         if f.exists():
             try:
-                existing = read_kv(f.read_bytes())[0].get("shortcuts", {})
+                existing = read_shortcuts(f)
             except Exception:  # noqa: BLE001
                 raise RuntimeError("Couldn't read Steam's shortcut list, so nothing was changed") from None
             bak = cfgdir / "shortcuts.vdf.gameshelf-backup"
             if not bak.exists():
                 shutil.copy2(f, bak)
         keep = [v for v in existing.values() if isinstance(v, dict) and not is_gameshelf_tile(v)]
-        f.write_bytes(write_kv({"shortcuts": {str(i): v for i, v in enumerate(keep + [entry])}}))
+        write_atomic(f, write_kv({"shortcuts": {str(i): v for i, v in enumerate(keep + [entry])}}))
         grid = cfgdir / "grid"
         grid.mkdir(exist_ok=True)
         for src, name in (("capsule.png", f"{uid}p.png"), ("wide.png", f"{uid}.png"), ("hero.png", f"{uid}_hero.png"), ("logo.png", f"{uid}_logo.png")):

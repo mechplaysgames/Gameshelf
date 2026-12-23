@@ -13,7 +13,7 @@ import zipfile
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from gs_util import ART_DIR, DATA_DIR, VERSION, load_config, log, norm, update_config
+from gs_util import ART_DIR, DATA_DIR, VERSION, load_config, log, norm, update_config, write_atomic
 
 if TYPE_CHECKING:
     from gs_db import DB
@@ -26,9 +26,13 @@ PERSONAL_EXTRA = ("rating", "notes", "plan_hours", "fixes", "perf", "proton", "a
                   "ps2_widescreen", "dup_ok", "share_hide", "auto_hidden", "features_manual", "gh_repo", "link_group", "version_split", "record", "recordings", "controller_mode", "pt_offset")
 LOCKABLE = ("title", "description", "developer", "publisher", "release", "genres", "steam_appid")
 ART = ("cover", "hero", "logo")
+ROW_TABLES = ("play_log", "play_log_profile", "profile_data")
 # settings that belong to this machine (paths, emulators...) and aren't restored onto another one
 DEVICE_SETTINGS = {"folders", "emulators", "meta_version", "deck_init", "deck_shortcut", "library_created", "wineprefix",
-                   "token", "update_repo", "test_updates"}
+                   "token", "update_repo", "test_updates", "skip_version", "disc_ids_checked", "prefix_verbs", "prefix_per_game_since",
+                   # signing in to a cloud and pairing a phone happen on each PC. (Bringing "cloud" along could also start
+                   # uploading over the backups of your other PC before you've said what to do with them.)
+                   "cloud", "phone", "active_profile"}
 
 
 def _game_key(g: dict) -> list[str]:
@@ -137,6 +141,31 @@ def _apply_game(db: "DB", gid: str, b: dict, z: zipfile.ZipFile | None):
         set_extra(db, gid, **{k: v for k, v in b["extra"].items() if k in PERSONAL_EXTRA})
 
 
+def _apply_rows(db: "DB", b: dict, ids: dict[str, str]):
+    """Play history and other profiles' data from a backup, for these games ({id in the backup: id here})."""
+    with db.lock:
+        for r in b.get("play_log") or []:
+            gid = ids.get(r.get("game_id"))
+            if gid:
+                db.c.execute("INSERT INTO play_log(day, game_id, minutes) VALUES(?,?,?) ON CONFLICT(day, game_id) "
+                             "DO UPDATE SET minutes=max(minutes, excluded.minutes)", (r["day"], gid, r.get("minutes") or 0))
+        for r in b.get("play_log_profile") or []:
+            gid = ids.get(r.get("game_id"))
+            if gid:
+                db.c.execute("INSERT INTO play_log_profile(profile, day, game_id, minutes) VALUES(?,?,?,?) ON CONFLICT(profile, day, game_id) "
+                             "DO UPDATE SET minutes=max(minutes, excluded.minutes)", (r["profile"], r["day"], gid, r.get("minutes") or 0))
+        for r in b.get("profile_data") or []:
+            gid = ids.get(r.get("game_id"))
+            if gid:
+                db.c.execute("""INSERT INTO profile_data(profile, game_id, favorite, status, rating, notes, collections, playtime, last_played)
+                    VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(profile, game_id) DO UPDATE SET favorite=excluded.favorite,
+                    status=excluded.status, rating=excluded.rating, notes=excluded.notes, collections=excluded.collections,
+                    playtime=max(playtime, excluded.playtime), last_played=max(last_played, excluded.last_played)""",
+                             (r["profile"], gid, r.get("favorite") or 0, r.get("status") or "", r.get("rating") or 0,
+                              r.get("notes") or "", r.get("collections") or "[]", r.get("playtime") or 0, r.get("last_played") or 0))
+        db.c.commit()
+
+
 def restore_backup(db: "DB", data: bytes) -> dict:
     """Restore a .gsbackup file. Returns what was done."""
     try:
@@ -165,28 +194,10 @@ def restore_backup(db: "DB", data: bytes) -> dict:
                     dest.write_bytes(z.read(name))
                     arts[k] = str(dest)
             g["art_files"] = arts
+            # its play history and what other profiles set on it wait with it
+            g["rows"] = {t: [r for r in b.get(t) or [] if r.get("game_id") == g["id"]] for t in ROW_TABLES}
             pending.append(g)
-    with db.lock:
-        for r in b.get("play_log") or []:
-            gid = ids.get(r.get("game_id"))
-            if gid:
-                db.c.execute("INSERT INTO play_log(day, game_id, minutes) VALUES(?,?,?) ON CONFLICT(day, game_id) "
-                             "DO UPDATE SET minutes=max(minutes, excluded.minutes)", (r["day"], gid, r.get("minutes") or 0))
-        for r in b.get("play_log_profile") or []:
-            gid = ids.get(r.get("game_id"))
-            if gid:
-                db.c.execute("INSERT INTO play_log_profile(profile, day, game_id, minutes) VALUES(?,?,?,?) ON CONFLICT(profile, day, game_id) "
-                             "DO UPDATE SET minutes=max(minutes, excluded.minutes)", (r["profile"], r["day"], gid, r.get("minutes") or 0))
-        for r in b.get("profile_data") or []:
-            gid = ids.get(r.get("game_id"))
-            if gid:
-                db.c.execute("""INSERT INTO profile_data(profile, game_id, favorite, status, rating, notes, collections, playtime, last_played)
-                    VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(profile, game_id) DO UPDATE SET favorite=excluded.favorite,
-                    status=excluded.status, rating=excluded.rating, notes=excluded.notes, collections=excluded.collections,
-                    playtime=max(playtime, excluded.playtime), last_played=max(last_played, excluded.last_played)""",
-                             (r["profile"], gid, r.get("favorite") or 0, r.get("status") or "", r.get("rating") or 0,
-                              r.get("notes") or "", r.get("collections") or "[]", r.get("playtime") or 0, r.get("last_played") or 0))
-        db.c.commit()
+    _apply_rows(db, b, ids)
     have = {(w.get("steam_appid") or "", norm(w.get("title") or "")) for w in db.wish_all()}
     wish = 0
     for w in b.get("wishlist") or []:
@@ -199,7 +210,7 @@ def restore_backup(db: "DB", data: bytes) -> dict:
     if pending:
         old = _load_pending()
         keep = {json.dumps(p.get("keys")): p for p in old + pending}
-        PENDING.write_text(json.dumps(list(keep.values())))
+        write_atomic(PENDING, json.dumps(list(keep.values())))
     log(f"restored backup from {b.get('device')} ({time.strftime('%Y-%m-%d', time.localtime(b.get('created', 0)))}): "
         f"{matched} games, {len(pending)} waiting to be installed, {wish} wishlist items")
     return {"games": matched, "waiting": len(pending), "wishlist": wish, "settings": len(settings),
@@ -227,13 +238,14 @@ def apply_pending(db: "DB") -> int:
             continue
         art = {k: v for k, v in (g.get("art_files") or {}).items() if Path(v).is_file()}
         _apply_game(db, gid, {**g, "art": {}}, None)
+        _apply_rows(db, g.get("rows") or {}, {g["id"]: gid})
         if art:
             cur = db.get(gid)
             locked = set(json.loads(cur.get("locked") or "[]") or []) | set(art)
             db.update(gid, locked=json.dumps(sorted(locked)), **art)
         done += 1
     if left:
-        PENDING.write_text(json.dumps(left))
+        write_atomic(PENDING, json.dumps(left))
     else:
         PENDING.unlink(missing_ok=True)
     if done:
@@ -248,7 +260,7 @@ def auto_backup(db: "DB", keep: int = 4) -> Path | None:
     if olds and time.time() - olds[-1].stat().st_mtime < 7 * 86400:
         return None
     f = BACKUP_DIR / time.strftime("gameshelf-%Y-%m-%d.gsbackup")
-    f.write_bytes(make_backup(db))
+    write_atomic(f, make_backup(db))
     for o in sorted(BACKUP_DIR.glob("gameshelf-*.gsbackup"))[:-keep]:
         o.unlink(missing_ok=True)
     return f

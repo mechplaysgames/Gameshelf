@@ -31,6 +31,7 @@ from gs_util import (
     warn,
 )
 from gs_identify import (clean_company, identify_folder, identify_rom)
+from gs_db import (merge_extra, set_extra)
 from gs_steam import (fill_steam_store_cache, steam_store_cache)
 from gs_sources import (strip_html)
 from gs_online import (steam_features)
@@ -137,8 +138,7 @@ class Metadata(threading.Thread):
                     upd[kind] = p
             if upd:
                 if "cover" in upd:
-                    ex["art_source"] = "steamgriddb"
-                    upd["extra"] = json.dumps(ex)
+                    set_extra(self.db, g["id"], art_source="steamgriddb")
                 self.db.update(g["id"], **upd)
                 n += 1
         log(f"SteamGridDB: better art for {n} game(s)")
@@ -551,17 +551,13 @@ class Metadata(threading.Thread):
                 p = self.fetch_image(art["hero2"], g["id"], "hero")
             if p:
                 upd[kind] = p
-        cur = self.db.get(g["id"])          # keep what other parts of Gameshelf saved while we were busy
-        fresh = json.loads((cur or {}).get("extra") or "{}")
-        for k in ("protondb", "hltb", "size", "news", "rating", "notes", "fixes", "perf", "proton", "proton_auto", "last_exit",
-                  "nongame_checked", "auto_hidden", "features_manual", "kids_ok", "kids_hidden", "ps2_widescreen", "dup_ok",
-                  "plan_hours", "share_hide",
-                  "prefix", "args", "backup", "gh_repo", "gh_tag", "status"):
-            if k in fresh:
-                extra[k] = fresh[k]
-        upd["extra"] = json.dumps(extra)
         upd["meta"] = "done" if (upd.get("cover") or g.get("cover")) else "notfound"
-        self.db.update(g["id"], **upd)
+        with self.db.lock:                  # keep what you or other parts of Gameshelf saved while we were busy
+            cur = self.db.get(g["id"]) or {}
+            for k in set(json.loads(cur.get("locked") or "[]")) - locked:       # you set this one yourself just now
+                upd.pop(k, None)
+            merge_extra(self.db, g["id"], json.loads(g.get("extra") or "{}"), extra)
+            self.db.update(g["id"], **upd)
 
     def run(self):
         while True:

@@ -31,6 +31,7 @@ from gs_util import (
     similar,
     update_config,
 )
+from gs_db import (merge_extra)
 from gs_steam import (
     fill_steam_store_cache,
     owned_steam_appids,
@@ -653,12 +654,10 @@ class Library:
                 if g.get("last_played", 0) > (old.get("last_played") or 0):
                     upd["last_played"] = g["last_played"]
                 if "extra" in g:
-                    ex = json.loads(old.get("extra") or "{}")
                     new_ex = json.loads(g["extra"])
-                    if ex.get("rom_id", {}).get("name"):
+                    if (_oex.get("rom_id") or {}).get("name"):
                         new_ex.pop("rom_name", None)
-                    ex.update(new_ex)
-                    upd["extra"] = json.dumps(ex)
+                    merge_extra(self.db, g["id"], _oex, {**_oex, **new_ex})     # (you may have just saved a note: keep it)
                 self.db.update(g["id"], **upd)
             gone = [gid for gid in existing if gid not in seen]
             if not games and len(existing) > 3:

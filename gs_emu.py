@@ -14,6 +14,7 @@ import struct
 from pathlib import Path
 
 from gs_archive import actual
+from gs_db import set_extra
 from gs_util import DATA_DIR, HOME, PLATFORMS, default_emulators, flatpaks, load_config
 
 EMUS = {"ps1": "duckstation", "ps2": "pcsx2", "ps3": "rpcs3"}
@@ -494,8 +495,7 @@ def disc_id(g: dict, db=None) -> dict | None:
     if not did or not did.get("serial"):
         did = learn_disc_id(g)
     if did and did.get("serial") and db is not None:
-        ex["disc"] = did
-        db.update(g["id"], extra=json.dumps(ex))
+        set_extra(db, g["id"], disc=did)
     return did
 
 

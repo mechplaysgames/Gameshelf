@@ -173,6 +173,25 @@ USER_SET_EXTRA = ("rating", "notes", "plan_hours", "fixes", "perf", "proton", "a
 QUIET_KEYS = {"steamf", "hltb", "news", "size", "launches", "disc_check"}
 
 
+def merge_extra(db: "DB", gid: str, before: dict, after: dict):
+    """Save what changed between two versions of a game's extra data, and leave the rest as it is now: something slow
+    (a download, a look-up) may have started from data that others have added to since."""
+    with db.lock:
+        r = db.c.execute("SELECT extra FROM games WHERE id=?", (gid,)).fetchone()
+        if not r:
+            return
+        now = json.loads(r[0] or "{}")
+        new = dict(now)
+        for k in {*before, *after}:
+            if k not in after:
+                new.pop(k, None)
+            elif k not in before or before[k] != after[k]:
+                new[k] = after[k]
+        if new != now:
+            db.c.execute("UPDATE games SET extra=? WHERE id=?", (json.dumps(new), gid))
+            db.c.commit()
+
+
 def set_extra(db: "DB", gid: str, **kv):
     """Change a few keys of a game's extra data without overwriting what other threads wrote meanwhile."""
     with db.lock:

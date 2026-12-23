@@ -6,6 +6,7 @@ import difflib
 import json
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import threading
@@ -25,6 +26,7 @@ DATA_DIR = Path(os.environ.get("XDG_DATA_HOME", HOME / ".local/share")) / "games
 CACHE_DIR = Path(os.environ.get("XDG_CACHE_HOME", HOME / ".cache")) / "gameshelf"   # only things that can be downloaded again
 ART_DIR = DATA_DIR / "img"     # covers etc.: kept with your library (cleanup tools empty ~/.cache)
 CONFIG_FILE = CONF_DIR / "config.json"
+CONFIG_COPY = CONF_DIR / "config.json.last-good"
 DB_FILE = DATA_DIR / "library.db"
 LOG_FILE = DATA_DIR / "gameshelf.log"
 PORT = int(os.environ.get("GAMESHELF_PORT", "8766"))
@@ -412,14 +414,59 @@ def detect_folders() -> list[dict]:
     return out
 
 
+def write_atomic(path: Path, data: str | bytes, mode: int | None = None):
+    """Write a whole file or nothing: a crash, a full drive or a power cut halfway leaves the old one as it was."""
+    path = Path(os.path.realpath(path))
+    if mode is None:
+        try:
+            mode = path.stat().st_mode & 0o777
+        except OSError:
+            mode = 0o644
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.{secrets.token_hex(4)}.tmp")
+    try:
+        with open(tmp, "wb") as f:
+            os.fchmod(f.fileno(), mode)
+            f.write(data.encode() if isinstance(data, str) else data)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def _read_config(path: Path) -> dict | None:
+    """The settings in this file; None if it's damaged."""
+    try:
+        cfg = json.loads(path.read_text(encoding="utf-8"))
+    except (ValueError, FileNotFoundError):
+        return None
+    return cfg if isinstance(cfg, dict) else None
+
+
+def _rescue_config() -> dict:
+    """config.json is damaged: keep it for a look, and go on with the copy from the last time it was saved."""
+    aside = CONFIG_FILE.with_name(f"config.json.damaged-{time.strftime('%Y-%m-%d_%H%M%S')}")
+    os.replace(CONFIG_FILE, aside)
+    cfg = _read_config(CONFIG_COPY)
+    log(f"config.json was damaged (kept as {aside.name}) -", "using the last good copy" if cfg else "starting fresh")
+    if cfg:
+        save_config(cfg)
+    return cfg or {}
+
+
 def load_config() -> dict:
+    with CONFIG_LOCK:
+        return _load_config()
+
+
+def _load_config() -> dict:
     CONF_DIR.mkdir(parents=True, exist_ok=True)
     cfg = {}
     if CONFIG_FILE.exists():
-        try:
-            cfg = json.loads(CONFIG_FILE.read_text())
-        except json.JSONDecodeError:
-            log("config.json unreadable - starting fresh")
+        cfg = _read_config(CONFIG_FILE)
+        if cfg is None:
+            cfg = _rescue_config()
     changed = False
     defaults = {"sources": {"steam": True, "heroic": True, "lutris": True, "itch": True, "bottles": True, "wine": True, "folders": True},
                 "folders": None, "emulators": None, "steamgriddb_key": "",
@@ -456,9 +503,10 @@ def update_config(**kw) -> dict:
 
 def save_config(cfg):
     CONF_DIR.mkdir(parents=True, exist_ok=True)
-    tmp = CONFIG_FILE.with_suffix(".tmp")
-    tmp.write_text(json.dumps(cfg, indent=2))
-    os.replace(tmp, CONFIG_FILE)
+    text = json.dumps(cfg, indent=2)
+    with CONFIG_LOCK:
+        for f in (CONFIG_FILE, CONFIG_COPY):       # (only you can read them: your SteamGridDB and other keys are in there)
+            write_atomic(f, text, 0o600)
 
 
 ACTIVE_PROFILE = ["main"]
