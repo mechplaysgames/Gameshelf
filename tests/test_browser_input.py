@@ -147,8 +147,8 @@ class Input(tb.Browser):
         self.couch(1920, 1080)
         self.js("window.__same = 1")
         with mock.patch.object(gs_server, "TOKEN", "a-new-one"):
-            self.until(lambda: self.js("window.__same || 0") == 0, "it loads itself again")
-            self.pg.wait_for_function("typeof S !== 'undefined' && S.games.length > 5")
+            # it loads itself again (one wait that carries on through the reload: asking the page during it fails)
+            self.pg.wait_for_function("!window.__same && typeof S !== 'undefined' && S.games.length > 5")
 
     def test_couch_game_page_follows_the_game(self):
         self.couch(1920, 1080)
