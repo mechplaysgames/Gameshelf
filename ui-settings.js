@@ -93,6 +93,7 @@ async function openSettings() {
    <label class="f" style="max-width:340px;margin:0 0 8px"><span>FPS limit for every PC game</span><input class="in" id="pd_fps" type="number" min="0" placeholder="Off (e.g. 141 for a 144 Hz screen)" value="${(s.perf_defaults && s.perf_defaults.fps_cap) || ""}"></label>
    <p class="hint" style="margin:0 0 8px">A game's page can set its own limit, or 0 for none. Emulated consoles keep their own speed.</p>
    <label class="toggle" style="padding-left:0"><input type="checkbox" id="pd_mh" ${s.perf_defaults && s.perf_defaults.mangohud ? "checked" : ""}> MangoHud on for every game</label>
+   <label class="toggle" style="padding-left:0"><input type="checkbox" id="pd_live" ${!s.perf_defaults || s.perf_defaults.live !== false ? "checked" : ""}> Change the FPS limit and MangoHud while playing <span style="color:var(--mute)">(hold Select + Start; loads MangoHud hidden with every game)</span></label>
    <label class="toggle" style="padding-left:0;${S.tools && !S.tools.gamemode ? "opacity:.45" : ""}"><input type="checkbox" id="pd_gm" ${!s.perf_defaults || s.perf_defaults.gamemode !== false ? "checked" : ""} ${S.tools && !S.tools.gamemode ? "disabled" : ""}> GameMode on for every game${S.tools && !S.tools.gamemode ? " (not installed on this PC)" : ""}</label><div id="cloud"></div></div>
  <div class="etab" style="display:none" id="phone"></div>
  ${S.deck ? '<div class="etab" style="display:none" id="deckp"></div>' : ""}
@@ -303,7 +304,7 @@ function settingsBody() {
     autostart: $("#s_autostart").checked,
     window_ready: $("#s_winready").checked,
     backup_before_launch: $("#s_bk").checked,
-    perf_defaults: { mangohud: $("#pd_mh").checked, gamemode: $("#pd_gm").checked, fps_cap: +$("#pd_fps").value || null },
+    perf_defaults: { mangohud: $("#pd_mh").checked, gamemode: $("#pd_gm").checked, live: $("#pd_live").checked, fps_cap: +$("#pd_fps").value || null },
     steam_sync: {
       enabled: $("#ss_en").checked,
       sources: [...document.querySelectorAll(".ss_src:checked")].map((x) => x.value),

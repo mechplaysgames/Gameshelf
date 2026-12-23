@@ -60,6 +60,7 @@ from gs_saves import (BACKUP_DIR, cloud_after_backup, cloud_connect, cloud_downl
 from gs_launch import (previous_version, vtuple)
 from gs_emu import (game_settings, save_game_settings)
 import gs_discs
+import gs_live
 import gs_obs
 import gs_thumbs
 import gs_uninstall
@@ -389,6 +390,8 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
                                        "rev": db.rev()})       # goes up whenever anything in the library changes
             if u.path == "/api/storage":
                 return self.send(200, sizes.report())
+            if u.path == "/api/live":        # what the in-game overlay can change right now
+                return self.send(200, gs_live.state(launcher, q.get("id", "")))
             if u.path == "/api/deck":
                 return self.send(200, deck_status())
             if u.path == "/api/plan":
@@ -536,6 +539,8 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
                 if g["id"] in launcher.running and launcher.running[g["id"]].poll() is None:
                     raise RuntimeError("Close the game first: the emulator saves its own settings when it exits and would undo these")
                 return save_game_settings(g, b.get("changes") or {}, b.get("patches") or {}, db)
+            if path == "/api/live":
+                return gs_live.change(launcher, b.get("id", ""), b)
             if path == "/api/game/stop":
                 return {"result": launcher.stop(b["id"])}
             if path == "/api/rescan":

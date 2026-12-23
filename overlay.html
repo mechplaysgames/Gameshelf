@@ -20,6 +20,10 @@ button .k{margin-left:auto;color:var(--mute);font-weight:500;font-size:13px}
 button.sel{border-color:var(--accent);background:#25304a}
 button.danger.sel{border-color:var(--bad);background:#3a1f25}
 button:disabled{opacity:.5}
+.set{display:flex;align-items:center;gap:8px;margin:8px 0;padding:8px 10px 8px 16px;border-radius:12px;border:2px solid var(--line);font-weight:600;font-size:17px}
+.set.sel{border-color:var(--accent);background:#25304a}
+.set b{margin-left:auto;min-width:88px;text-align:center;font-variant-numeric:tabular-nums}
+.set button{width:40px;height:38px;margin:0;padding:0;justify-content:center;border-radius:9px;flex:none}
 #msg{min-height:20px;color:var(--mute);font-size:14px;text-align:center;margin-top:6px}
 .none{text-align:center;color:var(--mute);padding:20px}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}}
@@ -67,9 +71,53 @@ async function highlight() {
   catch (e) { say(e.message); }
 }
 
+// Settings that change while the game runs, until it closes. Only the ones that work for this game are listed.
+let live = {};
+const pct = (v) => (v ? v + "%" : "Muted");
+function settings() {
+  const vol = (key, label) => ({ id: key, label, value: pct(live[key]), step: (d) => change(key, Math.max(0, Math.min(100, (Math.round(live[key] / 5) + d) * 5))) });
+  return [
+    ...(live.fps === undefined ? [] : [{ id: "fps", label: "FPS limit", value: live.fps || "Off", step: (d) => {
+      const s = live.fps_steps, i = s.indexOf(live.fps) + d;
+      if (i >= 0 && i < s.length) change("fps", s[i]);
+    } }]),
+    ...(live.hud === undefined ? [] : [{ id: "hud", label: "MangoHud", value: live.hud ? "On" : "Off", step: (d) => change("hud", d > 0), press: () => change("hud", !live.hud) }]),
+    ...(live.game_volume === undefined ? [] : [vol("game_volume", "Game volume")]),
+    ...(live.volume === undefined ? [] : [vol("volume", "Volume")]),
+  ];
+}
+const waiting = {};          // the newest value of each setting that's still to be sent (a held button is faster than the PC)
+let sending = false;
+async function change(key, v) {
+  if (live[key] === v) return;
+  live[key] = v; waiting[key] = v; say(""); draw(key);
+  if (sending) return;
+  sending = true;
+  while (Object.keys(waiting).length) {
+    const b = { ...waiting };
+    Object.keys(b).forEach((k) => delete waiting[k]);
+    try { await api("/api/live", { id: game ? game.id : "", ...b }); }
+    catch (e) { await loadLive(); say(e.message); }       // show what it really is
+  }
+  sending = false;
+}
+function draw(key) {
+  const s = settings().find((x) => x.id === key), el = $(`[data-set="${key}"] b`);
+  if (s && el) el.textContent = s.value;
+}
+async function loadLive() {
+  const at = buttons()[sel];
+  try { live = await api("/api/live?id=" + encodeURIComponent(game ? game.id : "")); } catch { live = {}; }
+  const i = buttons().findIndex((b) => at && (b.id || b.act) === (at.id || at.act));      // stay on the same line
+  sel = Math.max(0, i);
+  render();
+}
+function side(d) { const b = buttons()[sel]; if (b && b.step) b.step(d); }
+
 function buttons() {
   return [
     { label: "▶ Resume", key: "B", act: resume },
+    ...settings(),
     { label: armed ? "⏹ Press again to quit" : "⏹ Quit game", key: armed ? "A" : "", act: quit, danger: true, off: !game || busy },
     ...(game && game.recording ? [{ label: game.highlights ? `★ Mark a highlight (${game.highlights} so far)` : "★ Mark a highlight", key: "", act: highlight }] : []),
     { label: "☰ Go to Gameshelf", key: "", act: library },
@@ -85,22 +133,24 @@ function render() {
     ${game.recording ? ' · <span class="rec">● Recording</span>' : ""}</div></div></div>${btnHtml()}<div id="msg">${esc(note)}</div>`;
 }
 function btnHtml() {
-  return buttons().map((b, i) => `<button class="${i === sel ? "sel" : ""} ${b.danger ? "danger" : ""}" ${b.off ? "disabled" : ""}
+  return buttons().map((b, i) => b.step ? `<div class="set ${i === sel ? "sel" : ""}" data-set="${b.id}" onmouseenter="sel=${i};mark()">${b.label}<b>${b.value}</b>
+    <button aria-label="${b.label} down" onclick="sel=${i};side(-1)">◀</button><button aria-label="${b.label} up" onclick="sel=${i};side(1)">▶</button></div>` : `<button class="${i === sel ? "sel" : ""} ${b.danger ? "danger" : ""}" ${b.off ? "disabled" : ""}
     onmouseenter="sel=${i};mark()" onclick="sel=${i};press()">${b.label}<span class="k">${b.key}</span></button>`).join("");
 }
-function mark() { document.querySelectorAll("#panel button").forEach((b, i) => b.classList.toggle("sel", i === sel)); }
-function move(d) { const n = buttons().length; sel = (sel + d + n) % n; if (armed && sel !== 1) { armed = false; render(); } mark(); }
-function press() { const b = buttons()[sel]; if (b && !b.off) b.act(); }
+function mark() { document.querySelectorAll("#panel > button, #panel > .set").forEach((b, i) => b.classList.toggle("sel", i === sel)); }
+function move(d) { const n = buttons().length; sel = (sel + d + n) % n; if (armed && !buttons()[sel].danger) { armed = false; render(); } mark(); }
+function press() { const b = buttons()[sel]; if (!b || b.off) return; if (b.act) b.act(); else if (b.press) b.press(); }
 
 document.addEventListener("keydown", (e) => {
   if (e.key === "ArrowDown" || e.key === "Tab") { move(1); e.preventDefault(); }
   else if (e.key === "ArrowUp") { move(-1); e.preventDefault(); }
+  else if (e.key === "ArrowLeft" || e.key === "ArrowRight") { side(e.key === "ArrowLeft" ? -1 : 1); e.preventDefault(); }
   else if (e.key === "Enter" || e.key === " ") { press(); e.preventDefault(); }
   else if (e.key === "Escape" || e.key === "Backspace") resume();
 });
 
-// Controller: D-pad / left stick to move, A to choose, B or Start to resume
-let prev = {}, ready = false, centered = {}, lastIn = {};
+// Controller: D-pad / left stick to move and (left/right, held to repeat) to change a setting, A to choose, B or Start to resume
+let prev = {}, ready = false, centered = {}, lastIn = {}, held = {}, centeredX = {};
 setTimeout(() => (ready = true), 600);          // don't react to the combo that's still held down
 function once(k, pad, fn) {                    // Steam's virtual copy of the controller: one press, not two
   const now = performance.now(), l = lastIn[k];
@@ -115,11 +165,19 @@ function padLoop() {
     const b = (i) => !!q.buttons[i];
     if (Math.abs(q.axes[1] || 0) < 0.3) centered[p.index] = true;      // ignore a stick until it has rested in the middle
     const ay = centered[p.index] ? q.axes[1] || 0 : 0;
-    const st = { up: b(12) || ay < -0.6, down: b(13) || ay > 0.6, a: b(0), b: b(1), start: b(9) };
+    if (Math.abs(q.axes[0] || 0) < 0.3) centeredX[p.index] = true;
+    const ax = centeredX[p.index] ? q.axes[0] || 0 : 0;
+    const st = { up: b(12) || ay < -0.6, down: b(13) || ay > 0.6, left: b(14) || ax < -0.6, right: b(15) || ax > 0.6, a: b(0), b: b(1), start: b(9) };
     const was = prev[p.index] || { start: st.start };      // Start still held from the combo isn't a press
     if (ready) {
       if (st.up && !was.up) once("up", p.index, () => move(-1));
       if (st.down && !was.down) once("down", p.index, () => move(1));
+      for (const [k, d] of [["left", -1], ["right", 1]]) {
+        const h = p.index + k, now = performance.now();
+        if (!st[k]) delete held[h];
+        else if (!was[k]) { held[h] = now + 450; once(k, p.index, () => side(d)); }
+        else if (held[h] && now > held[h]) { held[h] = now + 110; once(k, p.index, () => side(d)); }
+      }
       if (st.a && !was.a) once("a", p.index, press);
       if ((st.b && !was.b) || (st.start && !was.start)) once("b", p.index, resume);
     }
@@ -136,6 +194,7 @@ async function load() {
     game = r && { ...r, recording: st.recording && st.recording.recording === r.id, highlights: (st.recording || {}).highlights };
   } catch { game = null; }
   render();
+  loadLive();
 }
 load();
 setInterval(() => { if (game) { const m = $(".meta"); if (m && game.since) m.firstChild.textContent = "Playing for " + fmt(Date.now() / 1000 - game.since) + " "; } }, 15000);
