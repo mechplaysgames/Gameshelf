@@ -40,7 +40,8 @@ async function api(path, body) {
   if (!r.ok || j.error) throw new Error(j.error || r.statusText);
   return j;
 }
-let game = null, sel = 0, armed = false, busy = false;
+let game = null, sel = 0, armed = false, busy = false, note = "";
+const say = (t) => { note = t; if ($("#msg")) $("#msg").textContent = t; };       // stays when the buttons are drawn again
 const fmt = (s) => { const m = Math.floor(s / 60); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`; };
 
 // The app stops any navigation here and hides the overlay (nothing is loaded), and the game gets focus back. Not window.close(): that destroys the
@@ -50,20 +51,20 @@ function library() { location.href = "/?from=overlay"; }
 
 async function quit() {
   if (!game || busy) return;
-  if (!game.can_quit) { $("#msg").textContent = "This game was started by another launcher: quit it from the game's own menu."; return; }
-  if (!armed) { armed = true; render(); setTimeout(() => { if (!busy) { armed = false; render(); } }, 3000); return; }
-  busy = true; render(); $("#msg").textContent = "Closing the game…";
+  if (!game.can_quit) return say("This game was started by another launcher: quit it from the game's own menu.");
+  if (!armed) { armed = true; note = ""; render(); setTimeout(() => { if (!busy) { armed = false; render(); } }, 3000); return; }
+  busy = true; render(); say("Closing the game…");
   try {
     const r = await api("/api/game/stop", { id: game.id });
-    $("#msg").textContent = r.result === "still running" ? "It's not closing — try again" : "Game closed";
+    say(r.result === "still running" ? "It's not closing. Try again" : "Game closed");
     if (r.result !== "still running") setTimeout(library, 600);
-  } catch (e) { $("#msg").textContent = e.message; }
+  } catch (e) { say(e.message); }
   busy = false; armed = false; render();
 }
 
 async function highlight() {
-  try { const r = await api("/api/highlight", {}); game.highlights = r.count; render(); $("#msg").textContent = r.message; }
-  catch (e) { $("#msg").textContent = e.message; }
+  try { const r = await api("/api/highlight", {}); game.highlights = r.count; render(); say(r.message); }
+  catch (e) { say(e.message); }
 }
 
 function buttons() {
@@ -81,7 +82,7 @@ function render() {
   }
   $("#panel").innerHTML = `<div class="head"><img src="/img?id=${encodeURIComponent(game.id)}&k=cover" onerror="this.style.display='none'">
     <div><h1>${esc(game.title)}</h1><div class="meta">${game.since ? "Playing for " + fmt(Date.now() / 1000 - game.since) : "Playing"}
-    ${game.recording ? ' · <span class="rec">● Recording</span>' : ""}</div></div></div>${btnHtml()}<div id="msg"></div>`;
+    ${game.recording ? ' · <span class="rec">● Recording</span>' : ""}</div></div></div>${btnHtml()}<div id="msg">${esc(note)}</div>`;
 }
 function btnHtml() {
   return buttons().map((b, i) => `<button class="${i === sel ? "sel" : ""} ${b.danger ? "danger" : ""}" ${b.off ? "disabled" : ""}

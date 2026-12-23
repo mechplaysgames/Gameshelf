@@ -39,9 +39,15 @@ async function api(path, body) {
     body: body ? JSON.stringify(body) : undefined,
   });
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(j.error || "Error " + r.status);
+  if (!r.ok) throw Object.assign(new Error(j.error || "Error " + r.status), { status: r.status });
   return j;
 }
+/* a button whose request failed says why, also where nothing else looks at the error */
+window.addEventListener("unhandledrejection", (e) => {
+  if (!e.reason || !e.reason.status) return;
+  e.preventDefault();
+  toast(e.reason.message, 1);
+});
 function toast(m, err, undo) {
   const t = $("#toast"), now = Date.now();
   if (undo) {
@@ -73,7 +79,7 @@ async function doUndo() {
   try {
     await f();
     await load();
-    if (S.cur && $("#detail").classList.contains("show")) await openGame(S.cur.id);
+    if (S.cur && $("#detail").classList.contains("show")) await reopenGame();
     if (S.sel) markPicked();
     toast("Undone");
   } catch (e) {
@@ -100,7 +106,7 @@ async function load() {
   S.tools = S.tools || (await api("/api/tools").catch(() => ({})));
   // the browser asks "changed since last time?" (ETag): when it hasn't, keep the list we have
   const r = await fetch("/api/games", { headers: { "X-Token": TOKEN } });
-  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || "Error " + r.status);
+  if (!r.ok) throw Object.assign(new Error((await r.json().catch(() => ({}))).error || "Error " + r.status), { status: r.status });
   const tag = r.headers.get("ETag");
   if (!S.games || !tag || tag !== S._gamesTag) {
     S.games = await r.json();

@@ -182,7 +182,7 @@ async function api(path, body) {
   const r = await fetch(path, body ? { method: "POST", headers: { "X-Token": TOKEN, "Content-Type": "application/json" }, body: JSON.stringify(body) }
                                    : { headers: { "X-Token": TOKEN } });
   const j = await r.json().catch(() => ({}));
-  if (!r.ok || j.error) throw new Error(j.error || r.statusText);
+  if (!r.ok || j.error) throw Object.assign(new Error(j.error || r.statusText), { status: r.status });
   return j;
 }
 const S = { games: [], view: "home", tab: "home", running: [], recording: null, cur: null, plat: "All", q: "", back: [],
@@ -339,10 +339,17 @@ function showInfo(g, where) {
   }, 150);
 }
 const infoHeight = (where) => ({ home: 22, library: 8 }[where] || 0) * unit();
+function logoFail(img) {                       // no logo after all: the name
+  const h = document.createElement("h1");
+  h.textContent = img.alt;
+  if (S.view === "game") h.style.cssText = "font-size:calc(var(--u)*6);margin:0;line-height:1.05";
+  img.replaceWith(h);
+  fitGame();
+}
 function heroHTML(g, kicker) {
   if (!g) return `<div class="hero"><h1>Welcome</h1><div class="meta">Add games in the full Gameshelf (Start → Exit to desktop).</div></div>`;
   const run = S.running.find((r) => r.id === g.id);
-  const title = g.logo ? `<img class="logo" src="${esc(g.logo)}" alt="${esc(g.title)}" onerror="this.outerHTML='<h1>${esc(g.title).replace(/'/g, "")}</h1>'">` : `<h1>${esc(g.title)}</h1>`;
+  const title = g.logo ? `<img class="logo" src="${esc(g.logo)}" alt="${esc(g.title)}" onerror="logoFail(this)">` : `<h1>${esc(g.title)}</h1>`;
   return `<div class="hero"><div class="kicker">${esc(kicker)}</div>${title}<div class="meta">${details(g)}</div>
     <div class="btns">${run ? `<div class="btn danger f" data-act="quit" data-id="${esc(g.id)}">⏹ Quit game</div>` :
       `<div class="btn primary f" data-act="play" data-id="${esc(g.id)}">▶ ${g.last_played ? "Resume" : "Play"}</div>`}
@@ -384,7 +391,7 @@ async function renderGame(opts) {
   const run = S.running.find((r) => r.id === g.id);
   const pt = g.group_playtime || g.playtime;
   const last = g.last_exit && g.last_exit.seconds >= 60 ? fmtMin(Math.round(g.last_exit.seconds / 60)) : "";
-  const title = g.logo ? `<img class="logo" style="max-width:min(50vw,calc(var(--u)*70));max-height:calc(var(--u)*16);object-fit:contain;object-position:left bottom" src="${esc(g.logo)}" onload="fitGame()" onerror="this.outerHTML='<h1 style=&quot;font-size:calc(var(--u)*6);margin:0&quot;>${esc(g.title).replace(/'/g, "")}</h1>'">` : `<h1 style="font-size:calc(var(--u)*6);margin:0;line-height:1.05">${esc(g.title)}</h1>`;
+  const title = g.logo ? `<img class="logo" style="max-width:min(50vw,calc(var(--u)*70));max-height:calc(var(--u)*16);object-fit:contain;object-position:left bottom" src="${esc(g.logo)}" alt="${esc(g.title)}" onload="fitGame()" onerror="logoFail(this)">` : `<h1 style="font-size:calc(var(--u)*6);margin:0;line-height:1.05">${esc(g.title)}</h1>`;
   const recs = (g.recordings || []).slice(0, 3).map((r) => esc(r.file.split("/").pop())).join("<br>");
   $("#scroll").innerHTML = `<div class="gp" style="height:calc(100vh - var(--u)*14)"><div class="left">
     <div class="kicker">${esc([g.platform, g.store, g.year].filter(Boolean).join(" · "))}</div>${title}
@@ -455,7 +462,7 @@ function setFocus(el, quiet) {
   if (el.dataset.tab && S.tab !== el.dataset.tab && !$("#sheet").classList.contains("show")) { /* move over tabs without switching */ }
 }
 function focusFirst() {
-  const first = $("#sheet.show .f") || $("#scroll .btn.primary.f, #scroll .btn.danger.f") || $("#scroll .f");
+  const first = $("#sheet.show .f") || $("#scroll .btn.primary.f, #scroll .btn.danger.f") || $("#scroll .f") || $(`.tab[data-tab="${S.tab}"]`);
   setFocus(first, true);
 }
 function rect(e) { return e.getBoundingClientRect(); }
@@ -731,7 +738,8 @@ async function menuAction(k, el) {
     if (k !== "sleep" && powerArmed !== k) {
       powerArmed = k;
       el.firstChild.textContent = k === "restart" ? "↻ Press again to restart" : "⏻ Press again to shut down";
-      setTimeout(() => (powerArmed = ""), 3000);
+      const label = el.firstChild, was = k === "restart" ? "↻ Restart" : "⏻ Shut down";
+      setTimeout(() => { label.textContent = was; if (powerArmed === k) powerArmed = ""; }, 3000);
       return;
     }
     try { await api("/api/power", { action: k }); closeSheet(); toast(k === "sleep" ? "Going to sleep…" : k === "restart" ? "Restarting…" : "Shutting down…"); }
@@ -792,6 +800,7 @@ function active() { idleAt = Date.now(); document.body.classList.remove("dim"); 
 setInterval(() => { if (Date.now() - idleAt > DIM_MS) document.body.classList.add("dim"); }, 5000);
 function input(k) {
   active();
+  S.typed = false;
   if ($("#saver").classList.contains("show")) return hideSaver();
   if (launchOn()) return k === "b" ? hideLaunch() : undefined;
   document.body.classList.remove("mouse");
@@ -813,11 +822,24 @@ function input(k) {
     case "start": return $("#sheet").classList.contains("show") ? closeSheet() : powerMenu();
   }
 }
+function typeSearch(q) {
+  active();
+  S.q = q;
+  S.typed = true;
+  renderSearch();
+  const hit = $(".results .card");
+  hit ? setFocus(hit, true) : focusFirst();
+}
 document.addEventListener("keydown", (e) => {
   const map = { ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right", Enter: "a", " ": "a", Escape: "b",
                 Backspace: "b", PageUp: "lt", PageDown: "rt", F1: "start" };
-  if (S.view === "search" && /^[a-z0-9]$/i.test(e.key)) { active(); S.q += e.key.toLowerCase(); renderSearch(); focusFirst(); return; }
-  if (S.view === "search" && e.key === "Backspace") { S.q = S.q.slice(0, -1); renderSearch(); focusFirst(); e.preventDefault(); return; }
+  if (S.view === "search" && !$("#sheet").classList.contains("show") && !$("#saver").classList.contains("show") && !launchOn()) {
+    // a real keyboard types, and the first result is ready for Enter. Space types too, once you're typing; before that it's A
+    const space = e.key === " " && !S.typed;
+    if (e.key.length === 1 && !space && !e.ctrlKey && !e.altKey && !e.metaKey) { e.preventDefault(); return typeSearch(S.q + e.key.toLowerCase()); }
+    if (e.key === "Backspace") { e.preventDefault(); return typeSearch(S.q.slice(0, -1)); }
+    if (e.key === "Enter" && S.typed && !(foc && foc.classList.contains("card"))) return e.preventDefault();       // no results
+  }
   if (e.key === "ContextMenu") { e.preventDefault(); return input("hold"); }
   const k = map[e.key];
   if (k) { e.preventDefault(); input(k); }
@@ -858,6 +880,7 @@ function diag(kind, extra) {
   api("/api/couch/diag", { kind, focus: document.hasFocus(), visible: document.visibilityState, view: S.view, pads: padSnap(), ...(extra || {}) }).catch(() => {});
 }
 window.addEventListener("error", (e) => diag("error", { message: String(e.message || e.error).slice(0, 300), where: `${e.lineno}:${e.colno}` }));
+window.addEventListener("unhandledrejection", (e) => { if (e.reason && e.reason.status) { e.preventDefault(); toast(e.reason.message); } });      // say why it didn't work
 window.addEventListener("unhandledrejection", (e) => diag("error", { message: String(e.reason && (e.reason.stack || e.reason)).slice(0, 300) }));
 window.addEventListener("gamepaddisconnected", (e) => diag("disconnected", { pad: e.gamepad.id.slice(0, 60) }));
 window.addEventListener("focus", () => diag("focus"));
@@ -999,6 +1022,7 @@ async function status() {
     // running: you opened it on purpose, so the controller is yours
     if (S._statusSeen && !hadGame && S.running.length) padBlocked = true;
     S._statusSeen = true;
+    if (S.running.length && $("#saver").classList.contains("show")) hideSaver();
     if (hadGame && !S.running.length) active();       // you were playing, not away: no screensaver straight after a game
     if (!S.running.length && Date.now() - padLaunchAt > PAD_STARTING_MS) padBlocked = false;   // all games closed
     const wait = S.running.find((r) => r.waiting_for);
@@ -1009,13 +1033,36 @@ async function status() {
     }
     S.recording = (st.recording || {}).recording || null;
     $("#recdot").style.display = S.recording ? "inline" : "none";
-    if (was !== JSON.stringify(S.running.map((r) => r.id)) && (S.view === "home" || S.view === "game") && !$("#sheet").classList.contains("show")) {
-      const at = place();
-      if (S.view === "home") { renderHome(); const el = cardAt(at); el ? setFocus(el, true) : focusFirst(); }
+    if (was !== JSON.stringify(S.running.map((r) => r.id))) {
+      S.stale = true;
+      if (hadGame) S.playedAt = Date.now();
     }
-  } catch {}
+    if (st.rev !== S.rev && (S.stale || Date.now() - (S.loadedAt || 0) > 15000)) {       // something changed in the library
+      await loadGames();
+      S.rev = st.rev;
+      if (Date.now() - (S.playedAt || 0) < 30000) S.stale = true;       // a game's time and date come in just after it closes
+    }
+    if (S.stale && !$("#sheet").classList.contains("show") && !launchOn()) await refresh();
+  } catch (e) {
+    if (e.status === 403) location.reload();       // Gameshelf restarted (an update, usually): this page's key is out of date
+  }
+}
+/* a game started or closed: Home and the game's page say so, and you stay where you were */
+async function refresh() {
+  S.stale = false;
+  if (S.view === "home") {
+    const at = place();
+    renderHome();
+    const el = cardAt(at);
+    el ? setFocus(el, true) : focusFirst();
+  } else if (S.view === "game" && S.cur) {
+    const act = foc && foc.dataset.act;
+    await renderGame({ id: S.cur.id, keepFocus: true });
+    if (S.view === "game" && !$("#sheet").classList.contains("show") && !document.body.contains(foc)) setFocus($(`#scroll [data-act="${act}"]`) || $("#scroll .btn.f"), true);
+  }
 }
 async function loadGames() {
+  S.loadedAt = Date.now();
   const L = await api("/api/games");
   S.games = Array.isArray(L) ? L : L.games || [];
 }
@@ -1032,7 +1079,6 @@ async function loadGames() {
   setTab("home");
   hints();
   setInterval(status, 3000);
-  setInterval(() => loadGames().then(() => { if (S.view === "home" && foc && !foc.closest(".hero")) {} }).catch(() => {}), 120000);
   const day = new Date().toDateString();     // once a day, ask Gameshelf to look again for covers it couldn't find
   if (localStorage.getItem("couch_art_retry") !== day) { localStorage.setItem("couch_art_retry", day); api("/api/art/retry", {}).catch(() => {}); }
 })();

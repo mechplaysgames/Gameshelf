@@ -21,10 +21,7 @@ async function poll() {
     }
     const dq = $("#detailquit");
     if (dq && !dq.dataset.armed) dq.style.display = S.cur && S.running.some((r) => r.id === S.cur.id && r.can_quit) ? "" : "none";
-    if (S.version && s.version !== S.version) {
-      location.reload();
-      return;
-    }
+    if (S.version && s.version !== S.version) return await renew();
     S.version = s.version;
     S.upd = s.update || {};
     const ju = s.update && s.update.just_updated;
@@ -61,11 +58,17 @@ async function poll() {
     S._wasBusy = busy;
   } catch (e) {
     $("#status").innerHTML = '<span class="dot busy"></span><span>Reconnecting…</span>';
-    try {
-      const r = await fetch("/api/ping");
-      if (r.ok) location.reload();
-    } catch (_) {}
+    if (e.status === 403) await renew().catch(() => {});
   }
+}
+/* Gameshelf was restarted, usually by an update, so this page's key is out of date. Get the new one, save your notes with it, and
+   load the new version of the page: straight away, or once you've closed the window you were typing in. */
+async function renew() {
+  const key = /TOKEN = "([^"]+)"/.exec(await (await fetch("/")).text());
+  if (key) TOKEN = key[1];
+  await saveNotes(true);
+  if (S._guard && S._guard()) return;
+  location.reload();
 }
 
 /* ---------- command bar (Ctrl + K) ---------- */
@@ -187,6 +190,7 @@ function cardKey(e, el) {
   if (m[e.key] !== undefined) {
     e.preventDefault();
     if (S.view.kind === "page" || (S.group && !isCouch())) return padMove(e.key.slice(5).toLowerCase());     // rows of different lengths
+    if (i + m[e.key] < 0) return void ($("#main").scrollTop = 0);      // the first row: stay on this game
     focusCard(i + m[e.key]);
   } else if (e.key === "Enter" || (e.key === " " && S.sel)) {
     if (e.target !== el) return;      // Play has the focus, not the card
@@ -223,9 +227,8 @@ document.addEventListener("keydown", (e) => {
     else if ($("#side").classList.contains("open")) toggleDrawer(false);
     else if (S.sel) stopSelect();
     else if ($("#detail").classList.contains("show")) closeDetail();
-    else {
-      $("#q").value = "";
-      S.q = "";
+    else if (S.q || $("#q").value) {
+      $("#q").value = S.q = "";
       renderGrid();
     }
   }
@@ -250,10 +253,12 @@ function padActive() {
 }
 /* ---------- controller: D-pad / stick navigation on every page, dialog and setting ---------- */
 const padMenu = () => $(".ctx");
+const padDialog = () => [...document.querySelectorAll("dialog[open]")].pop();      // a question, or the command bar
 const PADSEL =
   "button:not([disabled]),a[href],input:not([type=hidden]):not([disabled]),select:not([disabled]),textarea,.card,.nav,.tab,[onclick]";
 function padRoot() {
   if (padMenu()) return padMenu();
+  if (padDialog()) return padDialog();
   return $("#modal").classList.contains("show")
     ? $("#modal")
     : $("#detail").classList.contains("show")
@@ -263,6 +268,9 @@ function padRoot() {
 function padTargets() {
   const root = padRoot();
   return [...root.querySelectorAll(PADSEL)].filter((el) => {
+    // the Play button on a card isn't a stop of its own. Asking where it is would also lay out every card that's off
+    // screen, one by one: seconds for each press in a big library
+    if (el.parentElement.closest(".card")) return false;
     if (root === document.body && el.closest("#detail,#modal")) return false;
     if (el.matches("[onclick]") && el.querySelector(PADSEL) && !el.matches(".card,.nav,.tab,.chip,button"))
       return false; // a clickable row with buttons inside: use the buttons
@@ -332,7 +340,7 @@ function padMove(dir) {
 function padPress() {
   const el = document.activeElement;
   if (!el || el === document.body) return padMove("down");
-  if (el.classList.contains("card")) return openGame(el.dataset.id);
+  if (el.classList.contains("card")) return S.sel ? pickCard(el) : openGame(el.dataset.id);
   if (el.tagName === "SELECT") {
     el.selectedIndex = (el.selectedIndex + 1) % el.options.length;
     el.dispatchEvent(new Event("change", { bubbles: true }));
@@ -355,6 +363,7 @@ function padPress() {
 }
 function padBack() {
   if (padMenu()) return closeCtx(true);
+  if (padDialog()) return padDialog().close("");
   if ($("#modal").classList.contains("show")) return tryClose();
   if ($("#detail").classList.contains("show")) return closeDetail();
   if (document.activeElement && /^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName))
@@ -371,8 +380,19 @@ function padScroll(dy) {
 }
 let padRep = {};
 const padCentered = {};
+let padOn = false;
 function pad() {
-  const p = [...(navigator.getGamepads ? navigator.getGamepads() : [])].find((x) => x && (!window.GSPad || GSPad.read(x)));
+  requestAnimationFrame(pad);          // first, so one bad press can never stop the controller for good
+  try {
+    padTick();
+  } catch (e) {
+    console.error(e);
+  }
+}
+function padTick() {
+  // with several controllers, the one used last (a receiver can report one that's switched off)
+  const p = [...(navigator.getGamepads ? navigator.getGamepads() : [])].filter((x) => x && (!window.GSPad || GSPad.read(x)))
+    .reduce((a, b) => (a && a.timestamp >= b.timestamp ? a : b), null);
   const active = padActive();
   if (p && !active) {
     padWasActive = false;
@@ -404,18 +424,20 @@ function pad() {
   if (p && active && !padWasActive) {
     padPrev = read();
     padWasActive = true;
-    return requestAnimationFrame(pad);
+    return;
   }
   if (p && active) {
     const st = read(),
+      was = padPrev,
       now = performance.now();
-    const hit = (k) => st[k] && !padPrev[k];
+    padPrev = st;
+    const hit = (k) => st[k] && !was[k];
     const rep = (k) => {
       if (!st[k]) {
         padRep[k] = 0;
         return false;
       }
-      if (!padPrev[k]) {
+      if (!was[k]) {
         padRep[k] = now + 380;
         return true;
       }
@@ -427,7 +449,7 @@ function pad() {
     };
     const couch = document.body.classList.contains("couch"),
       det = $("#detail").classList.contains("show"),
-      mod = $("#modal").classList.contains("show");
+      mod = $("#modal").classList.contains("show") || !!padDialog();
     for (const d of ["up", "down", "left", "right"])
       if (rep(d)) {
         if (couch && !det && !mod) {
@@ -439,7 +461,7 @@ function pad() {
             right: () => focusCard(cur + 1),
             left: () => focusCard(cur - 1),
             down: () => focusCard(cur < 0 ? 0 : cur + cols()),
-            up: () => focusCard(cur - cols()),
+            up: () => (cur < 0 ? focusCard(0) : cur >= cols() && focusCard(cur - cols())),
           })[d]();
         } else padMove(d);
       }
@@ -455,16 +477,15 @@ function pad() {
     if (hit("x") && !det && !mod) randomPick();
     if (hit("lb") && !mod) det ? stepGameTab(-1) : couchStep(-1);
     if (hit("rb") && !mod) det ? stepGameTab(1) : couchStep(1);
-    if (hit("start")) toggleCouch();
+    if (hit("start") && !mod) toggleCouch();
     if (hit("select") && !mod) openSettings();
     if (st.ry) padScroll(st.ry * 22);
-    padPrev = st;
   }
-  requestAnimationFrame(pad);
 }
 window.addEventListener("gamepadconnected", () => {
   toast("Controller connected");
-  pad();
+  if (!padOn) pad();          // once: each time it reconnects would scroll faster
+  padOn = true;
 });
 document.addEventListener("keydown", (e) => {
   // arrow keys / Enter / Esc work the same way (Steam's keyboard templates, or a keyboard)

@@ -94,7 +94,7 @@ function renderBody(){const b=$("#body");if(!b)return;
 async function loadWish(){try{S.wish=await api("/p/wishlist");renderBody()}catch(e){}}
 const ST=[["playing","▶ Playing"],["backlog","☰ Backlog"],["beaten","✔ Beaten"],["dropped","✕ Dropped"],["","No status"]];
 async function openGame(id){const g=S.games.find(x=>x.id===id);if(!g)return;S.cur=g;drawGame(g);$("#sheet").classList.add("show");
-  try{Object.assign(g,await api("/p/game?id="+encodeURIComponent(id)));if(S.cur===g)drawGame(g)}catch(e){toast(e.message)}}
+  try{Object.assign(g,await api("/p/game?id="+encodeURIComponent(id)));if(S.cur===g&&document.activeElement!==$("#notes"))drawGame(g)}catch(e){toast(e.message)}}
 function drawGame(g){const run=(S.running||[]).some(r=>r.id===g.id),quit=(S.canQuit||[]).includes(g.id);
   $("#sheetbody").innerHTML=`<div class="top"><div class="poster">${poster(g)}</div><div style="min-width:0"><h2 style="margin:0 0 6px;font-size:20px">${esc(g.title)}</h2>
    <div class="sub">${esc(g.store)} · ${esc(g.platform)}</div><div class="sub" style="margin-top:4px">${fmtTime(g.playtime)}${g.hltb_main?` · takes about ${Math.round(g.hltb_main)} hrs`:""}</div>
@@ -109,6 +109,7 @@ async function quitGame(id,btn){if(!btn.dataset.sure){const was=btn.textContent;
 function closeSheet(){saveNotes();$("#sheet").classList.remove("show")}
 async function play(id,btn){btn.disabled=true;btn.textContent="Starting…";try{const r=await api("/p/launch",{id});toast(r.result==="already running"?`${r.title} is already running`:`Starting ${r.title} on your PC`);closeSheet();poll()}catch(e){toast(e.message)}btn.disabled=false;btn.textContent="▶ Play on PC"}
 async function poll(){if(S.paired===false)return;try{const s=await api("/p/status");const n=$("#now");const was=JSON.stringify(S.running||[]);S.running=s.running;S.canQuit=s.can_quit||[];if(was!==JSON.stringify(s.running)&&S.cur&&$("#sheet").classList.contains("show")&&document.activeElement!==$("#notes"))drawGame(S.cur);if(s.running.length){n.style.display="flex";if(!n.querySelector("[data-sure]"))n.innerHTML=`<span>🎮</span><span>Playing <b>${esc(s.running.map(r=>r.title).join(", "))}</b> on your PC</span>${S.canQuit.length===1?`<button class="btn danger" style="margin-left:auto;padding:9px 13px;white-space:nowrap" data-id="${esc(S.canQuit[0])}" onclick="quitGame(this.dataset.id,this)">⏹ Quit</button>`:""}`}else n.style.display="none"}catch(e){}}
-async function start(){try{S.games=await api("/p/games");S.paired=true;shell();poll()}catch(e){}}
+async function start(){try{S.games=await api("/p/games");S.paired=true;shell();poll()}catch(e){if(S.paired===false)return;
+  $("#app").innerHTML=`<div class="pair"><p>Can't reach Gameshelf on your PC. Is it on, and on the same Wi-Fi?</p><button class="btn primary" onclick="start()">Try again</button></div>`}}
 start();setInterval(poll,4000);document.addEventListener("visibilitychange",()=>{if(document.hidden)saveNotes();else if(S.paired)api("/p/games").then(g=>{S.games=g;renderBody()}).catch(()=>{})});
 </script></body></html>

@@ -354,8 +354,8 @@ function openCtx(id, x, y, from) {
       const c = await askText(many ? `Add ${ids.length} games to a collection` : `Add ${g.title} to a collection`, "", { ok: "Add" });
       if (c && c.trim()) quick(ids, { collection: c.trim() }, `Added to ${c.trim()}`);
     },
-    cover: () => openGame(id).then(() => openCovers()),
-    edit: () => openGame(id).then(() => openEdit()),
+    cover: () => openGame(id).then((ok) => ok && openCovers()),
+    edit: () => openGame(id).then((ok) => ok && openEdit()),
     sel: () => pickCard(from),
     hide: () => quick(ids, { hidden: g.hidden ? 0 : 1 }, g.hidden ? "Unhidden" : "Hidden"),
   };
