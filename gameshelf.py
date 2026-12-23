@@ -17,7 +17,7 @@ import sys
 from pathlib import Path
 
 # The version lives here (the release workflow and older updaters read it from this line).
-VERSION = "1.32.1"
+VERSION = "1.32.2"
 
 # The app itself is in the gs_*.py files next to this one. RELEASING.md lists what each one does.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
