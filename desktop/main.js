@@ -15,6 +15,7 @@ const argOf = (argv, n) => { const a = argv.find((x) => x.startsWith(`--${n}=`))
 let url = argOf(process.argv, 'url') || 'http://127.0.0.1:8766/';
 let couch = process.argv.includes('--couch') || !!process.env.SteamGamepadUI || !!process.env.GAMESCOPE_WAYLAND_DISPLAY;
 const origin = () => new URL(url).origin;
+const ours = (u) => { try { return new URL(u).origin === origin(); } catch { return false; } };   // one of Gameshelf's own pages
 
 let win = null, tray = null, overlay = null, quitting = false, startedServer = false;
 const wantOverlay = process.argv.includes('--overlay');
@@ -25,11 +26,35 @@ if (!app.requestSingleInstanceLock()) { app.quit(); }
 app.on('second-instance', (_e, argv) => {
   if (argv.includes('--hidden')) { if (!win) createWindow(); return; }   // already running: nothing to do
   const u = argOf(argv, 'url');
+  if (argv.includes('--overlay')) {       // the page behind the game stays as it is
+    if (u && !ours(u)) { url = u; if (win) load(); }
+    showOverlay();
+    return;
+  }
+  if (argv.includes('--couch')) { openCouch(u); return; }
   if (u && u !== url) { url = u; if (win) load(); }
-  if (argv.includes('--overlay')) { showOverlay(); return; }
-  if (argv.includes('--couch') && win) win.setFullScreen(true);
   show();
 });
+
+// Couch mode, full screen. The address asked for last says nothing about the page you're on now ("Exit to desktop" leaves
+// couch mode inside the page), so look at the page itself; if it's couch mode already, keep your place.
+function onCouch() {
+  const u = win ? win.webContents.getURL() : '';
+  return ours(u) && new URL(u).pathname === '/couch';
+}
+function openCouch(u) {
+  url = u || new URL('/couch', origin()).toString();
+  if (win) {
+    if (!onCouch()) load();
+    win.setFullScreen(true);
+  }
+  show();                                 // no window yet: this opens one, and it goes full screen when the page is there
+}
+function toggleCouch() {
+  if (!onCouch() || !win.isVisible()) { openCouch(); return; }
+  url = new URL('/?desktop=1', origin()).toString();
+  load();                                 // leaves full screen too (did-navigate)
+}
 
 // ---------- in-game overlay (Gameshelf opens it when you hold Select + Start in a game) ----------
 const OVERLAY_TITLE = 'Gameshelf Overlay';
@@ -82,7 +107,7 @@ function showOverlay() {
     overlay.webContents.on('will-navigate', (e, u) => {               // "Go to Gameshelf"
       e.preventDefault();
       hideOverlay();
-      if (u.startsWith(origin())) show();
+      if (ours(u)) show();
     });
     overlay.on('blur', () => { /* stays until you choose; clicking the dimmed area resumes */ });
   } else {
@@ -109,6 +134,7 @@ function saveState() {
 }
 
 function load() {
+  if (!win) return;                       // closed while it was waiting to try again
   win.loadURL(url).catch(() => {});
 }
 
@@ -134,14 +160,14 @@ function createWindow() {
   win.once('ready-to-show', () => { if (!startHidden) { win.show(); raise(); } });
   win.webContents.on('did-fail-load', (_e, code, _d, failed) => {
     if (code === -3) return;                         // aborted by a newer load
-    if (!failed || failed.startsWith(origin())) { startServer(); setTimeout(load, 1500); }
+    if (!failed || ours(failed)) { startServer(); setTimeout(load, 1500); }
   });
   win.webContents.setWindowOpenHandler(({ url: u }) => {
-    if (/^https?:/.test(u) && !u.startsWith(origin())) shell.openExternal(u);
-    else if (u.startsWith(origin())) win.loadURL(u);
+    if (/^https?:/.test(u) && !ours(u)) shell.openExternal(u);
+    else if (ours(u)) win.loadURL(u);
     return { action: 'deny' };
   });
-  win.webContents.on('will-navigate', (e, u) => { if (!u.startsWith(origin())) { e.preventDefault(); shell.openExternal(u); } });
+  win.webContents.on('will-navigate', (e, u) => { if (!ours(u)) { e.preventDefault(); shell.openExternal(u); } });
   win.webContents.on('did-navigate', (_e, u) => {       // couch mode is full screen; "Exit to desktop" leaves it
     try {
       const p = new URL(u);
@@ -201,7 +227,7 @@ function makeTray() {
   tray.setToolTip('Gameshelf');
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: 'Open Gameshelf', click: show },
-    { label: 'Couch mode (full screen)', click: () => { show(); win.setFullScreen(!win.isFullScreen()); } },
+    { label: 'Couch mode (full screen)', click: toggleCouch },
     { label: 'Rescan games', click: () => inPage("typeof rescan === 'function' && rescan()") },
     { type: 'separator' },
     { label: 'Close window', click: () => { quitting = true; app.quit(); } },
