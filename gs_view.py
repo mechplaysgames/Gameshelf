@@ -58,10 +58,6 @@ def group_keys(g: dict) -> set[str]:
     return keys or {"id:" + g["id"]}
 
 
-def group_key(g: dict) -> str:
-    return sorted(group_keys(g))[0]
-
-
 def version_rank(g: dict) -> tuple:
     """Which copy of a game gets the card: installed first, then recomp/port > PC store > emulated ROM."""
     pref = {"folder": 0, "manual": 1, "steam": 2, "heroic": 3, "lutris": 4, "rom": 5}.get(g["source"], 6)

@@ -51,7 +51,7 @@ def warn(key: str, *msg, every: int = 3600):
 def bug(where: str, e: BaseException):
     """Log an unexpected error with its full traceback (these are bugs worth reporting)."""
     import traceback  # noqa: PLC0415
-    log(f"unexpected error in {where}: {type(e).__name__}: {e}\n" + "".join(traceback.format_exception(e)).rstrip())
+    log(f"unexpected error in {where}: {type(e).__name__}: {e}\n" + "".join(traceback.format_exception(type(e), e, e.__traceback__)).rstrip())
 
 
 # errors that are just a message for you (e.g. "Close Steam first"), as opposed to bugs

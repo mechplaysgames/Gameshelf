@@ -83,6 +83,7 @@ class Emulators(unittest.TestCase):
     def test_install_then_set_up(self):
         proc = mock.Mock()
         proc.wait.return_value = 0
+        E.DATA_DIR.mkdir(parents=True, exist_ok=True)       # the install log goes here; the app makes it at start-up
         with mock.patch("gs_emulators.subprocess.Popen", return_value=proc) as popen, \
              mock.patch("gs_emulators.fill_missing_emulators", return_value=["ps3"]) as fill, \
              mock.patch("gs_emulators.notify"), mock.patch("gs_emulators.threading.Thread") as T:

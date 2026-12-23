@@ -369,8 +369,7 @@ function padScroll(dy) {
       : $("#main");
   if (box) box.scrollTop += dy;
 }
-let padHeld = {},
-  padRep = {};
+let padRep = {};
 const padCentered = {};
 function pad() {
   const p = [...(navigator.getGamepads ? navigator.getGamepads() : [])].find((x) => x && (!window.GSPad || GSPad.read(x)));
