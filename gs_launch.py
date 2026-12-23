@@ -66,6 +66,11 @@ def split_launch_options(raw: str) -> tuple[list[str], list[str], dict]:
     return post, pre, env
 
 
+def reads_playlists(command: str) -> bool:
+    """Can this emulator open an .m3u playlist? PCSX2, Flycast and these others can't: they get the first disc."""
+    return bool(re.search(r"retroarch", command, re.I)) or not re.search(r"pcsx2|flycast|xemu|ppsspp|rpcs3", command, re.I)
+
+
 HISTORY_KEEP = 10
 HISTORY_LOG_MAX = 400_000      # the start and the end of a very long log are what matter
 
@@ -175,13 +180,15 @@ class Launcher:
             rom, discs = real_file(L["file"]), [real_file(d) for d in L.get("discs") or []]
             dirs = {str(Path(rom).parent)}
             if len(discs) > 1:
+                dirs |= {str(Path(d).parent) for d in discs}
+            if len(discs) > 1 and reads_playlists(tmpl):
                 # multi-disc game: an .m3u playlist lets the emulator swap discs
                 m3u_dir = DATA_DIR / "m3u"
                 m3u_dir.mkdir(parents=True, exist_ok=True)
                 m3u = m3u_dir / (re.sub(r"[^A-Za-z0-9 ._-]+", "_", g["title"])[:80] + ".m3u")
                 m3u.write_text("\n".join(discs) + "\n")
                 rom = str(m3u)
-                dirs |= {str(Path(d).parent) for d in discs} | {str(m3u_dir)}
+                dirs.add(str(m3u_dir))
             parts = []
             for tok in shlex.split(tmpl):
                 tok = re.sub(r"\{core:([^}]+)\}", lambda m: retroarch_core(m.group(1)), tok)
@@ -270,6 +277,9 @@ class Launcher:
         L = json.loads(g.get("launch") or "{}")
         if L.get("type") != "rom":
             return
+        f = L.get("file") or ""
+        if not os.path.exists(f) and not (gs_archive.is_archive(f) and gs_archive.unpacked(f)):
+            raise RuntimeError(f"Can't find {f}")
         zipped = [f for f in dict.fromkeys([L.get("file") or "", *(L.get("discs") or [])]) if gs_archive.is_archive(f)]
         if zipped and not gs_archive.opens_archives(L["platform"], load_config()["emulators"].get(L["platform"], "")):
             for f in zipped:
@@ -356,7 +366,15 @@ class Launcher:
         shutil.copy2(logpath, DATA_DIR / "last-launch.log") if logpath.exists() else None
         tag = secrets.token_hex(6)
         env["GAMESHELF_LAUNCH"] = tag       # every process the game starts inherits this, so Force quit can find them all
-        p = subprocess.Popen(cmd, env=env, cwd=cwd, stdout=logf, stderr=subprocess.STDOUT, start_new_session=True)
+        try:
+            p = subprocess.Popen(cmd, env=env, cwd=cwd, stdout=logf, stderr=subprocess.STDOUT, start_new_session=True)
+        except FileNotFoundError as e:
+            if cwd and not os.path.isdir(cwd):
+                raise RuntimeError(f"Can't find the folder {cwd}") from e
+            raise RuntimeError(f"Couldn't start {cmd[0]}: it isn't installed, or it was moved."
+                               + (" Check Settings → Emulators." if L0.get("type") == "rom" else "")) from e
+        finally:
+            logf.close()                    # (the game has its own copy)
         mark("starting it")
         total, prev, parts = (time.monotonic() - t0) * 1000, t0, []
         for name, t in steps:
@@ -447,10 +465,18 @@ class Launcher:
                             cur = self.db.get(gid)
                     except Exception as e:  # noqa: BLE001
                         log("save vault: couldn't check which saves changed:", repr(e))
-                if cur and proton and not pinned:
+                if cur and proton and not pinned and not getattr(p, "gs_force_quit", False):     # you quit it: that's no crash
                     self.learn(cur, proton, pname, rc, secs)
-                self.running.pop(gid, None)
-            threading.Thread(target=wait, daemon=True).start()
+
+            def finish():
+                try:
+                    wait()
+                finally:
+                    with self.db.lock:
+                        if self.running.get(gid) is p:       # (you may have started it again meanwhile)
+                            self.running.pop(gid, None)
+            self.waiter = threading.Thread(target=finish, daemon=True)
+            self.waiter.start()
         return "launched"
 
 
@@ -512,6 +538,10 @@ class Launcher:
                 path = ""
         if not appid and not path:
             return set()
+        real = g.get("path") or ""
+        single = bool(path) and os.path.isfile(real)          # a ROM or program, not a folder
+        win = ("c:/" + path.split("/drive_c/", 1)[1]) if single and "/drive_c/" in path else ""      # as Wine shows it
+        prefix = os.path.realpath(real[:path.index("/drive_c/")]) if win else ""
         me, info, found = os.getpid(), {}, set()
         for d in os.listdir("/proc"):
             if not d.isdigit() or int(d) == me:
@@ -535,6 +565,14 @@ class Launcher:
                 hit = True
             if not hit and path and (path + "/" in norm or norm.startswith(path)):
                 hit = True
+            if not hit and single and path in norm and not re.search(r"gameshelf(\.py)? launch ", norm):
+                hit = True              # an emulator with this ROM open
+            if not hit and win and win in norm:
+                try:                    # the same C:\\ path can exist in another prefix
+                    env = Path(f"/proc/{pid}/environ").read_bytes().split(b"\0")
+                    hit = any(kv.startswith(b"WINEPREFIX=") and os.path.realpath(os.fsdecode(kv[11:])) == prefix for kv in env)
+                except OSError:
+                    pass
             if not hit and appid:
                 try:
                     env = Path(f"/proc/{pid}/environ").read_bytes().split(b"\0")

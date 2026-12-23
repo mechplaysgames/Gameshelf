@@ -1,0 +1,251 @@
+"""Finding, starting and quitting games: bugs found in the December 2026 check, each with the case that broke."""
+import json
+import os
+import subprocess
+import threading
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import _env
+import gs_archive
+import gs_emu
+import gs_playtime
+import gs_tuning
+from gs_db import DB, set_extra
+from gs_launch import Launcher
+from gs_sources import Library, find_launch_candidates, import_heroic, import_roms
+from gs_util import BIOS_RE, update_config
+
+H = _env.HOME
+
+
+def until(what, seconds=10):
+    end = time.time() + seconds
+    while time.time() < end and not what():
+        time.sleep(0.05)
+    return what()
+
+
+class Finding(unittest.TestCase):
+    def test_bioshock_is_a_game_and_a_bios_is_not(self):
+        for n in ("BioShock (USA).iso", "BioShock 2.iso"):
+            self.assertFalse(BIOS_RE.match(n), n)
+        for n in ("bios.bin", "ps2-bios-usa.bin", "bios_CD_U.bin", "Xbox BIOS.bin", "gba_bios.bin", "scph1001.bin", "dc_boot.bin"):
+            self.assertTrue(BIOS_RE.match(n), n)
+
+    def test_games_with_crash_or_clean_in_their_name_are_found(self):
+        d = H / "Crash Twinsanity"
+        for n in ("CrashTwinsanity.exe", "CrashReportClient.exe", "UnityCrashHandler64.exe", "crashpad_handler.exe", "cleanup.exe"):
+            _env.write(d / n, b"MZ")
+        self.assertEqual([Path(c["path"]).name for c in find_launch_candidates(d)], ["CrashTwinsanity.exe"])
+        _env.write(H / "Clean Slate/CleanSlate.exe", b"MZ")
+        self.assertTrue(find_launch_candidates(H / "Clean Slate"))
+
+    def test_a_change_during_a_scan_is_looked_at_afterwards(self):
+        lib = Library(DB(H / "again.db"))
+        runs, inside, go = [], threading.Event(), threading.Event()
+
+        def merge(*_a):
+            runs.append(1)
+            inside.set()
+            go.wait(10)
+        update_config(folders=[])
+        with mock.patch.object(lib, "merge", merge):
+            t = threading.Thread(target=lib.scan)
+            t.start()
+            self.assertTrue(inside.wait(20))
+            lib.scan()                      # returns at once: a scan is running
+            go.set()
+            t.join(20)
+        self.assertEqual(len(runs), 2)
+
+    def test_heroic_games_get_their_folder_from_the_installed_list(self):
+        r = H / ".config/heroic"
+        _env.write(r / "store_cache/gog_library.json", json.dumps({"games": [{"app_name": "77", "title": "Gog Game", "install": {}}]}))
+        _env.write(r / "gog_store/installed.json", json.dumps({"installed": [{"appName": "77", "install_path": "/games/Gog Game"}]}))
+        g = next(x for x in import_heroic() if x["title"] == "Gog Game")
+        self.assertEqual((g["installed"], g["path"]), (1, "/games/Gog Game"))
+
+
+class Rescans(unittest.TestCase):
+    def setUp(self):
+        self.db = DB(H / f"fix-{self._testMethodName}.db")
+        self.root = H / self._testMethodName
+        self.rom = _env.write(self.root / "Okami (USA).iso")
+        self.cfg = [{"path": str(self.root), "type": "roms", "platform": "ps2"}]
+        self.lib = Library(self.db)
+        self.scan()
+
+    def scan(self):
+        self.lib.merge({"rom": import_roms(self.cfg)}, self.cfg)
+
+    def test_a_renamed_rom_keeps_its_collections_cover_and_stays_hidden(self):
+        self.db.update(self.db.all()[0]["id"], collections='["Favs"]', hidden=1, locked='["cover"]', cover="/my/cover.png")
+        self.rom.rename(self.root / "Okami.iso")
+        self.scan()
+        g, = self.db.all()
+        self.assertTrue(g["id"].endswith("/Okami.iso"))
+        self.assertEqual((g["collections"], g["hidden"], g["locked"], g["cover"]), ('["Favs"]', 1, '["cover"]', "/my/cover.png"))
+
+    def test_a_note_saved_while_scanning_is_kept(self):
+        gid = self.db.all()[0]["id"]
+        found = import_roms(self.cfg)
+        found[0]["extra"] = json.dumps({**json.loads(found[0]["extra"]), "discs": 7})       # something to write
+        real = self.db.all
+
+        def all_then_note(*a):
+            rows = real(*a)
+            set_extra(self.db, gid, notes="stuck at the boss")      # right after the scan read the library
+            return rows
+        with mock.patch.object(self.db, "all", all_then_note):
+            self.lib.merge({"rom": found}, self.cfg)
+        ex = json.loads(self.db.get(gid)["extra"])
+        self.assertEqual((ex.get("notes"), ex.get("discs")), ("stuck at the boss", 7))
+
+
+class Starting(unittest.TestCase):
+    def setUp(self):
+        self.db = DB(H / f"start-{self._testMethodName}.db")
+        self.l = Launcher(self.db)
+
+    def add(self, launch, gid="folder:/games/T", **kw):
+        self.db.insert({"id": gid, "source": "folder", "store": "", "title": "T", "platform": "pc", "installed": 1, "extra": "{}",
+                        "launch": json.dumps(launch), **kw})
+        return gid
+
+    def test_only_emulators_that_read_playlists_get_one(self):
+        L = {"type": "rom", "platform": "ps2", "file": "/r/a/X (Disc 1).iso", "discs": ["/r/a/X (Disc 1).iso", "/r/b/X (Disc 2).iso"]}
+        g = self.db.get(self.add(L))
+        update_config(emulators={"ps2": "flatpak run net.pcsx2.PCSX2 -- {rom}"})
+        cmd = self.l.build(g, dry=True)[0]
+        self.assertEqual(cmd[-1], "/r/a/X (Disc 1).iso")
+        self.assertIn("--filesystem=/r/b", cmd)          # so you can change to disc 2 in PCSX2's menu
+        update_config(emulators={"ps2": "retroarch -L pcsx2 {rom}"})
+        self.assertTrue(self.l.build(g, dry=True)[0][-1].endswith(".m3u"))
+
+    def test_disc_1_starts_when_one_zip_holds_two(self):
+        a, b = _env.write(H / "best/Game (Disc 1).iso", "x"), _env.write(H / "best/Game (Disc 2).iso", "xxxx")
+        self.assertEqual(gs_archive._best([b, a], "ps2"), a)
+
+    def test_a_missing_rom_or_program_says_so(self):
+        update_config(emulators={"ps2": "no-such-emulator {rom}"}, controller_fixes=False, backup_before_launch=False)
+        with self.assertRaisesRegex(RuntimeError, "Can't find /nope/x.iso"):
+            self.l.launch(self.add({"type": "rom", "platform": "ps2", "file": "/nope/x.iso"}, "rom:1"))
+        rom = _env.write(H / "there/x.iso")
+        with self.assertRaisesRegex(RuntimeError, "no-such-emulator.*Settings → Emulators"):
+            self.l.launch(self.add({"type": "rom", "platform": "ps2", "file": str(rom)}, "rom:2"))
+
+    def test_starting_again_while_the_last_run_is_being_wrapped_up(self):
+        gid = self.add({"type": "command", "command": "sleep 0.2"})
+        hold, reached = threading.Event(), threading.Event()
+
+        def slow(*_a, **_k):
+            reached.set()
+            hold.wait(10)
+        with mock.patch("gs_launch.add_history", slow):
+            self.l.launch(gid)
+            first = self.l.waiter
+            self.assertTrue(reached.wait(10))
+            self.db.update(gid, launch=json.dumps({"type": "command", "command": "sleep 60"}))
+            self.l.launch(gid)
+            hold.set()
+            first.join(10)
+        self.assertIn(gid, self.l.running)               # the second run can still be quit
+        self.assertEqual(self.l.stop(gid, grace=1), "stopped")
+
+    def test_quitting_a_windows_game_early_doesnt_blame_proton(self):
+        exe = _env.write(H / "Win/game.exe", b"MZ")
+        gid = self.add({"type": "file", "file": str(exe)}, steam_appid="1")
+        umu = _env.write(H / "bin2/umu-run", "#!/bin/sh\nsleep 60\n", 0o755)
+        update_config(controller_fixes=False, backup_before_launch=False)
+        with mock.patch("gs_launch.which_any", return_value=str(umu)):
+            self.l.launch(gid)
+        self.assertEqual(self.l.stop(gid, grace=2), "stopped")
+        self.l.waiter.join(10)
+        ex = json.loads(self.db.get(gid)["extra"])
+        self.assertIn("last_exit", ex)
+        self.assertFalse((ex.get("proton_auto") or {}).get("failed"))
+
+    def test_an_emulator_opened_by_itself_can_be_quit(self):
+        rom = _env.write(H / "quit/Okami (USA).iso")
+        gid = self.add({"type": "rom", "platform": "ps2", "file": str(rom)}, "rom:q", path=str(rom))
+        p = subprocess.Popen(["tail", "-f", str(rom)], stdout=subprocess.DEVNULL)
+        try:
+            self.assertTrue(until(lambda: p.pid in self.l.external_pids(self.db.get(gid))))
+        finally:
+            p.kill()
+            p.wait()
+
+    def test_a_bottles_game_is_matched_in_its_own_bottle_only(self):
+        pfx = H / "bottles/A"
+        exe = _env.write(pfx / "drive_c/Games/Thing/thing.exe", b"MZ")
+        gid = self.add({"type": "cmd", "cmd": ["true"]}, "bottles:q", path=str(exe))
+        arg = "C:\\Games\\Thing\\thing.exe"
+        mine, other = (subprocess.Popen(["perl", "-e", "sleep 60", arg], env={**os.environ, "WINEPREFIX": str(x)}) for x in (pfx, H / "bottles/B"))
+        try:
+            self.assertTrue(until(lambda: mine.pid in self.l.external_pids(self.db.get(gid))))
+            self.assertNotIn(other.pid, self.l.external_pids(self.db.get(gid)))
+        finally:
+            for p in (mine, other):
+                p.kill()
+                p.wait()
+
+
+class Counting(unittest.TestCase):
+    def tick(self, procs, launch):
+        """What the watcher adds in two looks, a minute apart."""
+        db = DB(H / f"count-{self._testMethodName}.db")
+        db.insert({"id": "folder:/games/Some Game", "source": "folder", "title": "Some Game", "installed": 1, "path": "/games/Some Game",
+                   "launch": json.dumps(launch), "extra": "{}"})
+        w = gs_playtime.PlaytimeWatcher(db, mock.Mock(running={}))
+        clock = [1000.0]
+
+        class Done(BaseException):
+            pass
+        looks = []
+
+        def sleep(_s):
+            looks.append(1)
+            clock[0] += 60
+            if len(looks) > 3:
+                raise Done
+        with mock.patch("gs_playtime.running_cmdlines", return_value=procs), mock.patch("gs_playtime.time.sleep", sleep), \
+             mock.patch("gs_playtime.time.monotonic", lambda: clock[0]):
+            with self.assertRaises(Done):
+                w.run()
+        return db.get("folder:/games/Some Game")["playtime"], w
+
+    def test_a_game_started_from_steams_shortcut_isnt_counted_twice(self):
+        procs = ["python3 /home/d/.local/share/gameshelf/app/gameshelf.py launch folder:/games/some game", "/games/some game/game.x86_64"]
+        minutes, w = self.tick(procs, {"type": "file", "file": "/games/Some Game/game.x86_64"})
+        self.assertEqual(minutes, 0)                    # the process Steam started counts it
+        self.assertIn("folder:/games/Some Game", w.active)      # still shown as playing
+
+    def test_a_game_started_elsewhere_still_counts(self):
+        self.assertEqual(self.tick(["/games/some game/game.x86_64"], {"type": "file", "file": "x"})[0], 2)
+
+
+class Setup(unittest.TestCase):
+    def test_a_common_exe_name_doesnt_get_another_games_fixes(self):
+        db = gs_tuning.UmuDB()
+        db.rows, db.loaded = [{"TITLE": "Oddworld: Stranger's Wrath HD", "STORE": "none", "CODENAME": "none", "UMU_ID": "umu-15750",
+                               "EXE_STRINGS (Optional)": "Strangers Wrath HD/Launcher.exe"}], time.time()
+        self.assertIsNone(db.lookup("Some Other Game", exe="/games/Some Other Game/Launcher.exe"))
+        self.assertEqual(db.lookup("x", exe="/games/Strangers Wrath HD/Launcher.exe"), "umu-15750")
+
+    def test_offline_launches_dont_each_wait_for_the_fixes_list(self):
+        db = gs_tuning.UmuDB()
+        with mock.patch("gs_tuning.http_get", side_effect=OSError("offline")) as get, mock.patch("gs_tuning.CACHE_DIR", H / "nocache"):
+            db.load()
+            db.load()
+        self.assertEqual(get.call_count, 1)
+
+    def test_duckstation_flatpak_settings_folder(self):
+        base = H / ".var/app/org.duckstation.DuckStation"
+        self.assertEqual(gs_emu._config_dir("duckstation", "flatpak", None), base / "config/duckstation")
+
+
+if __name__ == "__main__":
+    unittest.main()

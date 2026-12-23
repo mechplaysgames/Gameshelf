@@ -75,6 +75,7 @@ class UmuDB:
     def __init__(self):
         self.rows: list[dict] = []
         self.loaded = 0.0
+        self.failed = 0.0       # when the download last failed (offline: don't make every launch wait for it)
 
     def load(self):
         if self.rows and time.time() - self.loaded < 86400:
@@ -85,12 +86,15 @@ class UmuDB:
         text = ""
         if cache.exists() and time.time() - cache.stat().st_mtime < 7 * 86400:
             text = cache.read_text(errors="ignore")
+        elif time.time() - self.failed < 900:
+            return
         else:
             try:
                 text = http_get(self.URL, timeout=20, raw=True).decode("utf-8", "ignore")
                 cache.parent.mkdir(parents=True, exist_ok=True)
                 cache.write_text(text)
             except Exception as e:  # noqa: BLE001
+                self.failed = time.time()
                 report("umu-database download failed:", e)
                 text = cache.read_text(errors="ignore") if cache.exists() else ""
         self.rows = [r for r in csv.DictReader(io.StringIO(text)) if r.get("UMU_ID")]
@@ -103,10 +107,11 @@ class UmuDB:
             for r in self.rows:
                 if r["STORE"].lower() == st and r["CODENAME"] == codename:
                     return r["UMU_ID"]
-        exe_l = Path(exe).name.lower() if exe else ""
+        exe_l = "/" + exe.replace("\\", "/").lower().lstrip("/") if exe else ""
         best, score = None, 0.0
         for r in self.rows:
-            if exe_l and exe_l in (r.get("EXE_STRINGS (Optional)") or "").lower():
+            known = (r.get("EXE_STRINGS (Optional)") or "").strip().lower()
+            if exe_l and known and exe_l.endswith("/" + known):      # "Strangers Wrath HD/Launcher.exe": not just any Launcher.exe
                 return r["UMU_ID"]
             sc = similar(title, r["TITLE"])
             if sc > score:

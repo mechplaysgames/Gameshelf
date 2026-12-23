@@ -43,6 +43,7 @@ from gs_steam import (
 )
 
 import gs_archive
+from gs_db import set_extra
 
 if TYPE_CHECKING:
     from gs_db import DB
@@ -165,11 +166,16 @@ def import_heroic() -> list[dict]:
                     pass
             return int(t.get("totalPlayed") or 0), lp
 
+        nile = [x for x in (_jload(root / "nile_config/nile/installed.json", []) or []) if isinstance(x, dict)]
+        gog = [x for x in (_jload(root / "gog_store/installed.json", {}) or {}).get("installed", []) if isinstance(x, dict)]
+        places = {x.get("appName"): x.get("install_path") for x in gog} | {x.get("id"): x.get("path") for x in nile}
+        for f in (HOME / ".config/legendary/installed.json", root / "legendaryConfig/legendary/installed.json"):
+            places |= {k: v.get("install_path") for k, v in (_jload(f, {}) or {}).items() if isinstance(v, dict)}
         installed = {
             "legendary": set((_jload(root / "legendaryConfig/legendary/installed.json", {}) or {}).keys())
             | set((_jload(HOME / ".config/legendary/installed.json", {}) or {}).keys()),
-            "gog": {x.get("appName") for x in (_jload(root / "gog_store/installed.json", {}) or {}).get("installed", [])},
-            "nile": {x.get("id") for x in (_jload(root / "nile_config/nile/installed.json", []) or []) if isinstance(x, dict)},
+            "gog": {x.get("appName") for x in gog},
+            "nile": {x.get("id") for x in nile},
         }
         libs = [("legendary", "Epic", root / "store_cache/legendary_library.json", "library"),
                 ("gog", "GOG", root / "store_cache/gog_library.json", "games"),
@@ -197,7 +203,7 @@ def import_heroic() -> list[dict]:
                                cover=it.get("art_square") or it.get("art_cover"), hero=it.get("art_background") or it.get("art_cover"),
                                logo=it.get("art_logo"), description=strip_html(desc)[:1500] or None,
                                developer=it.get("developer") or None, playtime=pt, last_played=lp,
-                               platform="PC", path=(it.get("install") or {}).get("install_path")))
+                               platform="PC", path=(it.get("install") or {}).get("install_path") or (places.get(app) if is_inst else None)))
     return games
 
 
@@ -543,10 +549,13 @@ class Library:
         self.scan_lock = threading.Lock()
         self.status = {"scanning": False, "last_scan": 0, "counts": {}, "errors": []}
         self.shrunk_since: dict[str, float] = {}
+        self.again = False
 
     def scan(self):
         if not self.scan_lock.acquire(blocking=False):
+            self.again = True            # something changed while a scan is running: that scan looks once more
             return
+        self.again = False
         try:
             self.status["scanning"] = True
             cfg = load_config()
@@ -592,6 +601,8 @@ class Library:
         finally:
             self.status["scanning"] = False
             self.scan_lock.release()
+        if self.again:
+            self.scan()
 
     def _shrunk_folders(self, source: str, existing: dict, games: list[dict], roots: list[Path], now: int) -> set[str]:
         """Folders where this scan suddenly found far fewer games than before (a drive still mounting, a network
@@ -654,12 +665,21 @@ class Library:
                     upd["last_played"] = g["last_played"]
                 if "extra" in g:
                     ex = json.loads(old.get("extra") or "{}")
+                    before = dict(ex)
                     new_ex = json.loads(g["extra"])
                     if ex.get("rom_id", {}).get("name"):
                         new_ex.pop("rom_name", None)
                     ex.update(new_ex)
                     upd["extra"] = json.dumps(ex)
-                self.db.update(g["id"], **upd)
+                    if ex == before:
+                        del upd["extra"]
+                with self.db.lock:
+                    if "extra" in upd:         # onto what's there now: a game may have ended, or you saved a note, since the scan read it
+                        del upd["extra"]
+                        set_extra(self.db, g["id"], **new_ex)
+                    if "playtime" in upd and upd["playtime"] <= ((self.db.get(g["id"]) or {}).get("playtime") or 0):
+                        del upd["playtime"]
+                    self.db.update(g["id"], **upd)
             gone = [gid for gid in existing if gid not in seen]
             if not games and len(existing) > 3:
                 log(f"scan: {source} returned nothing (was {len(existing)}) - keeping the library as it was")
@@ -690,7 +710,12 @@ class Library:
                     succ = succ if succ != gid and self.db.get(succ or "") else None
                     if succ:      # the file was renamed or moved: carry play time, favorite, status etc. over
                         new = self.db.get(succ)
-                        upd = {k: old[k] for k in ("favorite", "status", "collections", "last_played") if old.get(k) and not new.get(k)}
+                        upd = {k: old[k] for k in ("favorite", "status", "collections", "last_played", "hidden")
+                               if old.get(k) not in (None, "", 0, "[]") and new.get(k) in (None, "", 0, "[]")}
+                        mine = [k for k in json.loads(old.get("locked") or "[]") if k in ("title", "cover", "hero", "logo", "description",
+                                                                                          "developer", "publisher", "release", "genres")]
+                        if mine and new.get("locked") in (None, "", "[]"):       # covers and details you set yourself
+                            upd.update({k: old.get(k) for k in mine}, locked=json.dumps(mine))
                         if (old.get("playtime") or 0) > (new.get("playtime") or 0):
                             upd["playtime"] = old["playtime"]
                         oex, nex = json.loads(old.get("extra") or "{}"), json.loads(new.get("extra") or "{}")

@@ -587,8 +587,8 @@ def main(argv=None):
         p = getattr(L, "last_proc", None)
         if p:
             p.wait()
-            if argv[1] in L.running or True:
-                time.sleep(2)   # let playtime / Proton bookkeeping finish
+            if getattr(L, "waiter", None):
+                L.waiter.join(120)      # let play time, saves and Proton bookkeeping finish
         return 0
     if cmd == "background":       # started at login: run the service, no window
         if server_up():
