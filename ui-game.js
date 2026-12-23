@@ -618,6 +618,8 @@ function perfBlock(g) {
   const cb = (k, l, ok) =>
     `<label class="toggle" style="padding:4px 0;${ok ? "" : "opacity:.45"}"><input type="checkbox" id="pf_${k}" ${on(k)} ${ok ? "" : "disabled"}> ${l}</label>`;
   return `<div class="sec"><h5>Performance</h5><div class="grid2">${cb("mangohud", "MangoHud (FPS overlay)", t.mangohud)}${cb("gamemode", "GameMode (CPU boost)", t.gamemode)}${cb("gamescope", "Gamescope (fullscreen wrapper)", t.gamescope)}${cb("fsr", "FSR upscaling (needs Gamescope)", t.gamescope)}${cb("hdr", "HDR", true)}</div>
+   <label class="toggle" style="padding:4px 0;${t.mangohud ? "" : "opacity:.45"}"><input type="checkbox" id="pf_live" ${(p.live ?? d.live) !== false ? "checked" : ""} ${t.mangohud ? "" : "disabled"}> Change the FPS limit and MangoHud while playing: hold Select + Start</label>
+   <p class="hint" style="margin:0">This loads MangoHud with the game, hidden. Switch it off if the game has trouble with that.</p>
    ${t.gamemode ? "" : '<p class="hint" style="margin:4px 0 0">GameMode isn\'t installed on this PC, so that switch can\'t do anything.</p>'}
    <p class="hint" style="margin:4px 0 0">HDR works best with Gamescope on. Without it, Windows games use Proton's Wayland mode, which can stop Sunshine and the Steam overlay from getting controller input.</p>
    ${
@@ -654,6 +656,7 @@ function readPerf() {
     gamescope: $("#pf_gamescope").checked,
     fsr: $("#pf_fsr").checked,
     hdr: $("#pf_hdr").checked,
+    live: $("#pf_live").checked,
     fps_cap: $("#pf_fps").value === "" ? null : +$("#pf_fps").value,      // empty: the default; 0: no limit
     width: w,
     height: h,

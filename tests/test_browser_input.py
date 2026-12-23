@@ -225,6 +225,33 @@ class Input(tb.Browser):
         o.wait_for_timeout(500)
         self.assertIn("not closing", o.inner_text("#msg"))
 
+    def test_overlay_changes_settings_while_playing(self):
+        o = self.pg = self.page(self.cx)
+        sent = []
+
+        def live(r):
+            if r.request.method == "POST":
+                sent.append(r.request.post_data_json)
+                return r.fulfill(content_type="application/json", body="{}")
+            r.fulfill(content_type="application/json", body=json.dumps({"fps": 60, "fps_steps": [30, 60, 120, 0], "hud": False, "volume": 50, "game_volume": 100}))
+        o.route("**/api/status", lambda r: r.fulfill(content_type="application/json", body=json.dumps({"running": [{"id": "manual:3", "title": "X", "can_quit": True, "since": 1}]})))
+        o.route("**/api/live**", live)
+        o.goto(self.url + "/overlay")
+        o.wait_for_selector("[data-set=fps]")
+        self.assertIn("Resume", o.inner_text("#panel .sel"))         # A straight away still resumes
+        o.keyboard.press("ArrowDown")
+        for _ in range(3):                    # 120, no limit, and no further
+            o.keyboard.press("ArrowRight")
+        self.assertEqual(o.inner_text("[data-set=fps] b"), "Off")
+        o.keyboard.press("ArrowDown")
+        o.keyboard.press("Enter")
+        self.assertEqual(o.inner_text("[data-set=hud] b"), "On")
+        o.click("[data-set=volume] button >> nth=0")
+        self.assertEqual(o.inner_text("[data-set=volume] b"), "45%")
+        o.wait_for_timeout(300)
+        now = {k: v for b in sent for k, v in b.items()}
+        self.assertEqual(now, {"id": "manual:3", "fps": 0, "hud": True, "volume": 45})
+
 
 for _n in [n for n in dir(tb.Browser) if n.startswith("test_")]:      # only the checks above, not test_browser's again
     setattr(Input, _n, None)

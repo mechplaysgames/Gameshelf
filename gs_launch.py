@@ -37,7 +37,7 @@ from gs_util import (
     which_any,
 )
 from gs_sources import (_kind)
-from gs_tuning import (apply_fixes, apply_perf, effective_perf, FIXES, installed_protons, shader_cache_env, umu_gameid)
+from gs_tuning import (apply_fixes, apply_perf, effective_perf, FIXES, installed_protons, perf_tools, shader_cache_env, umu_gameid)
 from gs_saves import (cloud_after_backup, ludusavi_cmd, save_backup)
 import gs_archive
 
@@ -123,6 +123,7 @@ class Launcher:
         self.running: dict[str, subprocess.Popen] = {}
         self.tags: dict[str, str] = {}      # game id -> marker put in the game's environment (see stop)
         self.started: dict[str, float] = {}  # game id -> when it was launched (for the overlay)
+        self.live: dict[str, dict] = {}      # game id -> what the overlay can change while it runs (gs_live)
         self.events: list[dict] = []
 
     def note(self, msg: str):
@@ -304,7 +305,17 @@ class Launcher:
                     log("display profile:", g["title"], "-", screen, {k: perf.get(k) for k in ("fps_cap", "hdr", "width", "height") if perf.get(k) is not None})
             except Exception as e:  # noqa: BLE001
                 log("display profile:", repr(e))
+            before = env.get("MANGOHUD_CONFIG")
             cmd = apply_perf(cmd, env, perf)
+            self.live.pop(gid, None)
+            try:
+                import gs_live  # noqa: PLC0415
+                if not before:                # (your own launch options keep deciding what MangoHud does)
+                    cmd, live = gs_live.prepare(gid, cmd, env, perf, perf_tools(), L0)
+                    if live:
+                        self.live[gid] = live
+            except Exception as e:  # noqa: BLE001
+                log("in-game settings:", repr(e))
             env.update({k: v for k, v in shader_cache_env(g).items() if k not in env})
         mark("performance options")
         if cfg.get("controller_fixes", True) and L0.get("type") in ("file", "rom", "command"):
