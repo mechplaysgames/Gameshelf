@@ -14,10 +14,11 @@
     "dist": "electron-builder --linux AppImage --publish never"
   },
   "devDependencies": {
-    "electron": "^38.0.0",
+    "electron": "^45.0.0",
     "electron-builder": "^26.0.0"
   },
   "build": {
+    "publish": null,
     "appId": "io.github.mechplaysgames.gameshelf",
     "productName": "Gameshelf",
     "artifactName": "Gameshelf-Desktop-x86_64.AppImage",
