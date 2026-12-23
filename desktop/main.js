@@ -72,7 +72,7 @@ function showOverlay() {
   if (!overlay) {
     overlay = new BrowserWindow({
       ...d.bounds, frame: false, transparent: true, backgroundColor: '#00000000', alwaysOnTop: true, skipTaskbar: true,
-      resizable: false, movable: false, minimizable: false, maximizable: false, show: false, title: OVERLAY_TITLE,
+      resizable: false, movable: false, minimizable: false, maximizable: false, roundedCorners: false, show: false, title: OVERLAY_TITLE,
       icon: path.join(__dirname, 'icon.png'), webPreferences: { contextIsolation: true, sandbox: true },
     });
     overlay.setMenu(null);
