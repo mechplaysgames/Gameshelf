@@ -79,11 +79,16 @@ def emulator_health(db: "DB") -> list[dict]:
             if EMU_FLATPAK.get(pid) and EMU_FLATPAK[pid] not in fp:
                 item["fixes"].append({"kind": "flatpak", "id": EMU_FLATPAK[pid], "label": f"Install {EMU_FLATPAK[pid].split('.')[-1]}"})
         else:
-            parts = shlex.split(tmpl)
-            if parts[:2] == ["flatpak", "run"] and len(parts) > 2:
-                if parts[2] not in fp:
-                    item["problems"].append(f"{parts[2]} isn't installed")
-                    item["fixes"].append({"kind": "flatpak", "id": parts[2], "label": f"Install {parts[2].split('.')[-1]}"})
+            try:
+                parts = shlex.split(tmpl)
+            except ValueError:
+                parts = []
+                item["problems"].append("The emulator command has a quote (\" or ') that isn't closed")
+            app = next((x for x in parts[2:] if not x.startswith("-")), None) if parts[:2] == ["flatpak", "run"] else None
+            if app:
+                if app not in fp:
+                    item["problems"].append(f"{app} isn't installed")
+                    item["fixes"].append({"kind": "flatpak", "id": app, "label": f"Install {app.split('.')[-1]}"})
             elif parts and not shutil.which(parts[0]):
                 item["problems"].append(f"'{parts[0]}' wasn't found")
             for core in re.findall(r"\{core:([^}]+)\}", tmpl):

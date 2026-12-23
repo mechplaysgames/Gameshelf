@@ -57,7 +57,8 @@ def load_dat(path: str) -> list[dict]:
             d["name"] = d.get("name") or d.get("comment") or ""
             if d["name"]:
                 games.append(d)
-        _DATS[path] = games
+        if games:                # (offline: try again next time, not only after a restart)
+            _DATS[path] = games
         return games
 
 

@@ -33,7 +33,9 @@ def emulator_command(platform: str, cfg: dict | None = None) -> str:
 def _config_dir(emu: str, kind: str, exe: str | None) -> Path:
     var = HOME / ".var/app"
     if kind == "flatpak":
-        return {"duckstation": var / "org.duckstation.DuckStation/data/duckstation",
+        duck = var / "org.duckstation.DuckStation"      # it uses $XDG_CONFIG_HOME, which a Flatpak always sets
+        old = not (duck / "config/duckstation").exists() and (duck / "data/duckstation").exists()
+        return {"duckstation": duck / ("data/duckstation" if old else "config/duckstation"),
                 "pcsx2": var / "net.pcsx2.PCSX2/config/PCSX2",
                 "rpcs3": var / "net.rpcs3.RPCS3/config/rpcs3"}[emu]
     if exe:   # portable installs keep their settings next to the program

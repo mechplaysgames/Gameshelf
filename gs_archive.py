@@ -16,6 +16,7 @@ import subprocess
 import threading
 import time
 import zipfile
+import zlib
 from pathlib import Path
 
 from gs_util import BIOS_RE, DATA_DIR, log, PLATFORMS
@@ -184,6 +185,7 @@ def actual(p: str) -> str:
 def _best(files: list[Path], platform: str) -> Path:
     exts = PLATFORMS[platform][2]
     return min(files, key=lambda f: (exts.index(f.suffix.lower()), "[!]" not in f.name, not re.search(r"\((USA|World)", f.name),
+                                     int(m.group(1)) if (m := re.search(r"(?:dis[ck]|cd)\s*(\d+)", f.name, re.I)) else 0,      # disc 1 first
                                      -f.stat().st_size, f.name))
 
 
@@ -198,7 +200,7 @@ def _extract(p: Path, dest: Path):
                 return
             except NotImplementedError:      # a newer zip method: 7z may know it
                 pass
-            except zipfile.BadZipFile as e:
+            except (zipfile.BadZipFile, zlib.error, EOFError) as e:
                 raise RuntimeError(f"{p.name} is damaged: {e}") from e
             except RuntimeError as e:        # what zipfile raises for a password
                 raise RuntimeError(f"{p.name} needs a password, so Gameshelf can't unpack it") from e

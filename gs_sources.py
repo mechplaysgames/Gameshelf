@@ -28,10 +28,10 @@ from gs_util import (
     PLATFORMS,
     pretty_folder,
     report,
+    sequel_numbers,
     similar,
     update_config,
 )
-from gs_db import (merge_extra)
 from gs_steam import (
     fill_steam_store_cache,
     owned_steam_appids,
@@ -44,6 +44,7 @@ from gs_steam import (
 )
 
 import gs_archive
+from gs_db import set_extra
 
 if TYPE_CHECKING:
     from gs_db import DB
@@ -166,11 +167,16 @@ def import_heroic() -> list[dict]:
                     pass
             return int(t.get("totalPlayed") or 0), lp
 
+        nile = [x for x in (_jload(root / "nile_config/nile/installed.json", []) or []) if isinstance(x, dict)]
+        gog = [x for x in (_jload(root / "gog_store/installed.json", {}) or {}).get("installed", []) if isinstance(x, dict)]
+        places = {x.get("appName"): x.get("install_path") for x in gog} | {x.get("id"): x.get("path") for x in nile}
+        for f in (HOME / ".config/legendary/installed.json", root / "legendaryConfig/legendary/installed.json"):
+            places |= {k: v.get("install_path") for k, v in (_jload(f, {}) or {}).items() if isinstance(v, dict)}
         installed = {
             "legendary": set((_jload(root / "legendaryConfig/legendary/installed.json", {}) or {}).keys())
             | set((_jload(HOME / ".config/legendary/installed.json", {}) or {}).keys()),
-            "gog": {x.get("appName") for x in (_jload(root / "gog_store/installed.json", {}) or {}).get("installed", [])},
-            "nile": {x.get("id") for x in (_jload(root / "nile_config/nile/installed.json", []) or []) if isinstance(x, dict)},
+            "gog": {x.get("appName") for x in gog},
+            "nile": {x.get("id") for x in nile},
         }
         libs = [("legendary", "Epic", root / "store_cache/legendary_library.json", "library"),
                 ("gog", "GOG", root / "store_cache/gog_library.json", "games"),
@@ -198,7 +204,7 @@ def import_heroic() -> list[dict]:
                                cover=it.get("art_square") or it.get("art_cover"), hero=it.get("art_background") or it.get("art_cover"),
                                logo=it.get("art_logo"), description=strip_html(desc)[:1500] or None,
                                developer=it.get("developer") or None, playtime=pt, last_played=lp,
-                               platform="PC", path=(it.get("install") or {}).get("install_path")))
+                               platform="PC", path=(it.get("install") or {}).get("install_path") or (places.get(app) if is_inst else None)))
     return games
 
 
@@ -418,6 +424,30 @@ def cue_tracks(cue: Path) -> list[Path]:
         return []
 
 
+def split_games(files: list[Path], pid: str) -> list[list[Path]]:
+    """The games in one sub-folder of a ROM folder: usually one (its discs, updates and DLC), but a folder like "RPG" or
+    "USA" holds several. When it isn't clear, it's one game."""
+    if len(files) < 2 or any(f.suffix.lower() in (".pkg", ".cia") for f in files):     # packages: a game with its updates
+        return [files]
+    groups: dict = {}
+    if pid in ("switch", "switch2"):          # updates and DLC share the game's title ID, apart from its last digits
+        for f in files:
+            m = re.search(r"\[([0-9a-f]{16})\]", f.stem, re.I)
+            if not m:
+                return [files]
+            groups.setdefault(int(m.group(1), 16) >> 13, []).append(f)
+        return list(groups.values())
+    for f in sorted(files, key=lambda f: len(f.stem)):
+        t = re.sub(r"\b(?:dis[ck]|cd)[\s_]*(?:\d+|one|two|three|four|[a-d]\b).*", "", clean_rom_title(re.sub(
+            r"[(\[]\s*(?:dis[ck]|cd)\b[^)\]]*[)\]]", "", f.stem)), flags=re.I)
+        n = norm(t)
+        if not n:                              # "Disc 1.cue": only the folder says which game it is
+            return [files]
+        same = next((k for k in groups if (n + " ").startswith(k[0] + " ") and sequel_numbers(t) == k[1]), None)     # "Zelda", "Zelda DLC"
+        groups.setdefault(same or (n, frozenset(sequel_numbers(t))), []).append(f)
+    return list(groups.values())
+
+
 def import_roms(folder_cfgs) -> list[dict]:
     games = []
     listings = gs_archive.Listings()
@@ -449,28 +479,44 @@ def import_roms(folder_cfgs) -> list[dict]:
         for key, files in sorted(groups.items()):
             files = [f for f in files if f not in tracks]
             cues = {f.with_suffix("").name.lower() for f in files if f.suffix.lower() in (".cue", ".m3u", ".gdi")}
-            files = [f for f in files if not (f.suffix.lower() == ".bin" and (cues or len(files) > 1))]
+            files = [f for f in files if not (f.suffix.lower() == ".bin" and (cues or len(files) > 1) and pid != "genesis")]     # (there a .bin is a game)
             if not files:
                 continue
             rank = {e: i for i, e in enumerate(exts)}
-            # one preferred file per disc (e.g. the .cue rather than its .bin)
-            per_disc: dict[int, Path] = {}
-            for f in sorted(files, key=lambda f: (rank.get(f.suffix.lower(), 99), -f.stat().st_size)):
-                m = re.search(r"(?:dis[ck]|cd)\s*(\d+)", f.stem, re.I)
-                per_disc.setdefault(int(m.group(1)) if m else 0, f)
-            discs = [per_disc[k] for k in sorted(per_disc)] if len(per_disc) > 1 and 0 not in per_disc else []
-            best = discs[0] if discs else sorted(files, key=lambda f: (rank.get(f.suffix.lower(), 99), -f.stat().st_size))[0]
+            by_rank = lambda f: (rank.get(f.suffix.lower(), 99), -f.stat().st_size)  # noqa: E731
+
+            def pick(files):
+                """(the discs of a multi-disc game, the file that starts it)"""
+                # one preferred file per disc (e.g. the .cue rather than its .bin)
+                per_disc: dict[int, Path] = {}
+                for f in sorted(files, key=by_rank):
+                    m = re.search(r"(?:dis[ck]|cd)\s*(\d+)", f.stem, re.I)
+                    per_disc.setdefault(int(m.group(1)) if m else 0, f)
+                discs = [per_disc[k] for k in sorted(per_disc)] if len(per_disc) > 1 and 0 not in per_disc else []
+                return discs, discs[0] if discs else min(files, key=by_rank)
+            in_folder = not key.endswith("\0disc")
             key = key.replace("\0disc", "")
-            name_src = disc_re.sub("", best.stem) if discs else (best.stem if best.parent == root else (best.stem if len(files) == 1 else Path(key).name))
-            if re.search(r"\[[0-9a-f]{16}\]", name_src, re.I):  # switch-style "[titleid][v123]"
-                name_src = re.sub(r"\[[^\]]*\]", "", name_src)
-            launch = {"type": "rom", "platform": pid, "file": str(best)}
-            if discs:
-                launch["discs"] = [str(d) for d in discs]
-            games.append(G("rom", f"{pid}:{best}", clean_rom_title(name_src), store="Emulated", platform=pname,
-                           launch=launch, path=str(best),
-                           extra=json.dumps({"rom_name": disc_re.sub("", best.stem) if discs else best.stem, "pid": pid,
-                                             "discs": len(discs) or None})))
+            parts = split_games(files, pid) if in_folder else [files]
+            first = pick(files)[1]
+            for part in parts:
+                discs, best = pick(part)
+                # a folder that used to be one entry: the game it started keeps that entry (play time, favorite, art...)
+                ident = first if first in part else best
+                if discs:
+                    name_src = disc_re.sub("", best.stem)
+                elif best.parent == root or len(part) == 1 or len(parts) > 1:
+                    name_src = best.stem
+                else:
+                    name_src = Path(key).name
+                if re.search(r"\[[0-9a-f]{16}\]", name_src, re.I):  # switch-style "[titleid][v123]"
+                    name_src = re.sub(r"\[[^\]]*\]", "", name_src)
+                launch = {"type": "rom", "platform": pid, "file": str(best)}
+                if discs:
+                    launch["discs"] = [str(d) for d in discs]
+                games.append(G("rom", f"{pid}:{ident}", clean_rom_title(name_src), store="Emulated", platform=pname,
+                               launch=launch, path=str(best),
+                               extra=json.dumps({"rom_name": disc_re.sub("", best.stem) if discs else best.stem, "pid": pid,
+                                                 "discs": len(discs) or None})))
     listings.save()
     return games
 
@@ -544,10 +590,13 @@ class Library:
         self.scan_lock = threading.Lock()
         self.status = {"scanning": False, "last_scan": 0, "counts": {}, "errors": []}
         self.shrunk_since: dict[str, float] = {}
+        self.again = False
 
     def scan(self):
         if not self.scan_lock.acquire(blocking=False):
+            self.again = True            # something changed while a scan is running: that scan looks once more
             return
+        self.again = False
         try:
             self.status["scanning"] = True
             cfg = load_config()
@@ -593,6 +642,8 @@ class Library:
         finally:
             self.status["scanning"] = False
             self.scan_lock.release()
+        if self.again:
+            self.scan()
 
     def _shrunk_folders(self, source: str, existing: dict, games: list[dict], roots: list[Path], now: int) -> set[str]:
         """Folders where this scan suddenly found far fewer games than before (a drive still mounting, a network
@@ -654,11 +705,22 @@ class Library:
                 if g.get("last_played", 0) > (old.get("last_played") or 0):
                     upd["last_played"] = g["last_played"]
                 if "extra" in g:
+                    ex = json.loads(old.get("extra") or "{}")
+                    before = dict(ex)
                     new_ex = json.loads(g["extra"])
                     if (_oex.get("rom_id") or {}).get("name"):
                         new_ex.pop("rom_name", None)
-                    merge_extra(self.db, g["id"], _oex, {**_oex, **new_ex})     # (you may have just saved a note: keep it)
-                self.db.update(g["id"], **upd)
+                    ex.update(new_ex)
+                    upd["extra"] = json.dumps(ex)
+                    if ex == before:
+                        del upd["extra"]
+                with self.db.lock:
+                    if "extra" in upd:         # onto what's there now: a game may have ended, or you saved a note, since the scan read it
+                        del upd["extra"]
+                        set_extra(self.db, g["id"], **new_ex)
+                    if "playtime" in upd and upd["playtime"] <= ((self.db.get(g["id"]) or {}).get("playtime") or 0):
+                        del upd["playtime"]
+                    self.db.update(g["id"], **upd)
             gone = [gid for gid in existing if gid not in seen]
             if not games and len(existing) > 3:
                 log(f"scan: {source} returned nothing (was {len(existing)}) - keeping the library as it was")
@@ -689,7 +751,12 @@ class Library:
                     succ = succ if succ != gid and self.db.get(succ or "") else None
                     if succ:      # the file was renamed or moved: carry play time, favorite, status etc. over
                         new = self.db.get(succ)
-                        upd = {k: old[k] for k in ("favorite", "status", "collections", "last_played") if old.get(k) and not new.get(k)}
+                        upd = {k: old[k] for k in ("favorite", "status", "collections", "last_played", "hidden")
+                               if old.get(k) not in (None, "", 0, "[]") and new.get(k) in (None, "", 0, "[]")}
+                        mine = [k for k in json.loads(old.get("locked") or "[]") if k in ("title", "cover", "hero", "logo", "description",
+                                                                                          "developer", "publisher", "release", "genres")]
+                        if mine and new.get("locked") in (None, "", "[]"):       # covers and details you set yourself
+                            upd.update({k: old.get(k) for k in mine}, locked=json.dumps(mine))
                         if (old.get("playtime") or 0) > (new.get("playtime") or 0):
                             upd["playtime"] = old["playtime"]
                         oex, nex = json.loads(old.get("extra") or "{}"), json.loads(new.get("extra") or "{}")

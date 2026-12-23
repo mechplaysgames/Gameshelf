@@ -337,7 +337,7 @@ PLATFORMS = {
     "x360": ("Xbox 360", r"\bxbox ?360\b", [".iso", ".xex", ".zar"], "Microsoft - Xbox 360"),
     "xbox": ("Xbox", r"\bxbox\b(?! ?(360|one|series))", [".iso"], "Microsoft - Xbox"),
 }
-BIOS_RE = re.compile(r"^(scph\d+|.*bios.*|ps[123]?bios|dc_boot|dc_flash|syscard\d|gba_bios)\.", re.I)
+BIOS_RE = re.compile(r"^(scph\d+|.*bios(?![a-z]).*|dc_boot|dc_flash|syscard\d|gba_bios)\.", re.I)
 
 
 def default_emulators() -> dict[str, str]:
@@ -562,9 +562,9 @@ def reset_flatpaks():
 
 
 # ---- Your own folders -------------------------------------------------------- #
-EXE_SKIP = re.compile(r"(unins|uninstall|crash|setup|redist|vcredist|dxweb|dxsetup|oalinst|dotnet|ndp\d|"
-                      r"ubisoftconnect|easyanticheat|eac_|updater|bssndrpt|capabilit|install|clean|rebuild|"
-                      r"test_|config|settings|dxwebsetup|physx|ue4prereq|prereq|helper|server|benchmark|"
+EXE_SKIP = re.compile(r"(unins|uninstall|^crash$|crash[\W_]*(?:rep|rpt|handl|pad|dump|send|upload|catch|monitor|serv|client|log|info|diag|msg|sight)|setup|redist|vcredist|dxweb|dxsetup|oalinst|dotnet|ndp\d|"
+                      r"ubisoftconnect|easyanticheat|eac_|updater|bssndrpt|capabilit|install|(?<![a-z])clean(?:up|er)?(?![a-z])|rebuild|"
+                      r"(?<![a-z])test_|config|settings|dxwebsetup|physx|ue4prereq|prereq|helper|(?<!ob)server|benchmark|"
                       r"apprun-hooks|\.so\b)", re.I)
 
 
