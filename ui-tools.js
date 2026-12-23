@@ -26,7 +26,7 @@ async function useCover(url) {
     await api("/api/game/update", { id: S.cur.id, cover: url });
     closeModal();
     await load();
-    openGame(S.cur.id);
+    reopenGame();
     toast("Cover changed");
   } catch (e) {
     toast(e.message, 1);
@@ -85,10 +85,11 @@ function stars(g) {
   return `<span class="stars" title="Your rating">${[1, 2, 3, 4, 5].map((i) => `<b class="${i <= (g.rating || 0) ? "on" : ""}" onclick="rate(${i === g.rating ? 0 : i})">★</b>`).join("")}</span>`;
 }
 async function rate(n) {
-  await api("/api/game/meta", { id: S.cur.id, rating: n });
-  S.cur.rating = n;
-  document.querySelector(".stars").outerHTML = stars(S.cur);
-  const x = S.games.find((g) => g.id === S.cur.id);
+  const g = S.cur;
+  await api("/api/game/meta", { id: g.id, rating: n });
+  g.rating = n;
+  if (S.cur === g) document.querySelector(".stars").outerHTML = stars(g);
+  const x = S.games.find((y) => y.id === g.id);
   if (x) x.rating = n;
 }
 /* Notes save themselves: a moment after you stop typing, and before the page they're on goes away */
@@ -920,8 +921,8 @@ async function pageHealth() {
             ({
               locate: `<button class="btn sm" onclick="hcLocate(${jsq(g.id)})">Locate file…</button>`,
               hide: `<button class="btn sm ghost" onclick="hcHide(${jsq(g.id)})">Hide</button>`,
-              troubleshoot: `<button class="btn sm" onclick="openGame(${jsq(g.id)}).then(()=>troubleshoot())">🩺 Troubleshoot</button>`,
-              cover: `<button class="btn sm" onclick="openGame(${jsq(g.id)}).then(()=>openCovers())">🖼 Change cover</button>`,
+              troubleshoot: `<button class="btn sm" onclick="openGame(${jsq(g.id)}).then((ok)=>ok&&troubleshoot())">🩺 Troubleshoot</button>`,
+              cover: `<button class="btn sm" onclick="openGame(${jsq(g.id)}).then((ok)=>ok&&openCovers())">🖼 Change cover</button>`,
               open: `<button class="btn sm" onclick="openGame(${jsq(g.id)})">Open</button>`,
             })[a] || "",
         )

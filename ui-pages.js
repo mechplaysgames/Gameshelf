@@ -336,12 +336,14 @@ async function savePlaytime(btn) {
 async function afterPlaytime() {
   await load();
   if (S.view.kind === "page") renderPage(2);
-  if (S.cur && $("#detail").classList.contains("show")) await openGame(S.cur.id);
+  if (S.cur && $("#detail").classList.contains("show")) await reopenGame();
 }
 
 async function pageStorage() {
   const r = await api("/api/storage");
   S._stBusy = r.busy || r.pending > 0;
+  clearTimeout(S._stT);
+  if (r.busy) S._stT = setTimeout(() => S.view.kind === "page" && S.view.val === "storage" && !S.cur && renderPage(2), 3000);
   const f = S._drive && r.drives.some((d) => d.mount === S._drive) ? S._drive : null;
   const games = r.games.filter((g) => !f || g.mount === f);
   const mx = Math.max(1, ...games.map((g) => g.bytes));

@@ -5,6 +5,7 @@ function modal(html) {
   S._setWas = S._guard = null;
   if (!$("#modal").classList.contains("show")) S._modalFrom = document.activeElement;
   $("#sheet").innerHTML = html;
+  $("#sheet").style.width = "";          // (a screenshot makes it wider)
   $("#modal").classList.add("show");
   $("#modal").setAttribute("aria-label", ($("#sheet h3") || {}).textContent || "Window");
   behindModal(true);
@@ -98,7 +99,7 @@ async function resetProton() {
   await api("/api/game/update", { id: S.cur.id, reset_proton: true });
   toast("Proton choice reset");
   closeModal();
-  openGame(S.cur.id);
+  reopenGame();
 }
 async function openEdit() {
   if (!S.protons) S.protons = await api("/api/protons").catch(() => []);

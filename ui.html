@@ -36,7 +36,7 @@
 <div id="runbar" style="display:none;position:fixed;left:50%;transform:translateX(-50%);top:64px;z-index:30;background:#1d2330;border:1px solid var(--accent);border-radius:30px;padding:8px 10px 8px 16px;gap:10px;align-items:center;box-shadow:0 10px 30px #000a"><span></span><button class="btn sm" id="runquit" style="display:none" onclick="forceQuit(this.dataset.id,this)">⏹ Force quit</button><button class="btn sm" onclick="S.padOverride=runKey();this.parentNode.style.display='none'">Use controller anyway</button></div>
 
 <script src="/padmap.js"></script>
-<script>const TOKEN = "__TOKEN__";</script>
+<script>let TOKEN = "__TOKEN__";</script>
 <script src="/ui-core.js?v=__VERSION__"></script>
 <script src="/ui-library.js?v=__VERSION__"></script>
 <script src="/ui-game.js?v=__VERSION__"></script>
