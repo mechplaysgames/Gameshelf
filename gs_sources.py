@@ -28,6 +28,7 @@ from gs_util import (
     PLATFORMS,
     pretty_folder,
     report,
+    sequel_numbers,
     similar,
     update_config,
 )
@@ -423,6 +424,30 @@ def cue_tracks(cue: Path) -> list[Path]:
         return []
 
 
+def split_games(files: list[Path], pid: str) -> list[list[Path]]:
+    """The games in one sub-folder of a ROM folder: usually one (its discs, updates and DLC), but a folder like "RPG" or
+    "USA" holds several. When it isn't clear, it's one game."""
+    if len(files) < 2 or any(f.suffix.lower() in (".pkg", ".cia") for f in files):     # packages: a game with its updates
+        return [files]
+    groups: dict = {}
+    if pid in ("switch", "switch2"):          # updates and DLC share the game's title ID, apart from its last digits
+        for f in files:
+            m = re.search(r"\[([0-9a-f]{16})\]", f.stem, re.I)
+            if not m:
+                return [files]
+            groups.setdefault(int(m.group(1), 16) >> 13, []).append(f)
+        return list(groups.values())
+    for f in sorted(files, key=lambda f: len(f.stem)):
+        t = re.sub(r"\b(?:dis[ck]|cd)[\s_]*(?:\d+|one|two|three|four|[a-d]\b).*", "", clean_rom_title(re.sub(
+            r"[(\[]\s*(?:dis[ck]|cd)\b[^)\]]*[)\]]", "", f.stem)), flags=re.I)
+        n = norm(t)
+        if not n:                              # "Disc 1.cue": only the folder says which game it is
+            return [files]
+        same = next((k for k in groups if (n + " ").startswith(k[0] + " ") and sequel_numbers(t) == k[1]), None)     # "Zelda", "Zelda DLC"
+        groups.setdefault(same or (n, frozenset(sequel_numbers(t))), []).append(f)
+    return list(groups.values())
+
+
 def import_roms(folder_cfgs) -> list[dict]:
     games = []
     listings = gs_archive.Listings()
@@ -454,28 +479,44 @@ def import_roms(folder_cfgs) -> list[dict]:
         for key, files in sorted(groups.items()):
             files = [f for f in files if f not in tracks]
             cues = {f.with_suffix("").name.lower() for f in files if f.suffix.lower() in (".cue", ".m3u", ".gdi")}
-            files = [f for f in files if not (f.suffix.lower() == ".bin" and (cues or len(files) > 1))]
+            files = [f for f in files if not (f.suffix.lower() == ".bin" and (cues or len(files) > 1) and pid != "genesis")]     # (there a .bin is a game)
             if not files:
                 continue
             rank = {e: i for i, e in enumerate(exts)}
-            # one preferred file per disc (e.g. the .cue rather than its .bin)
-            per_disc: dict[int, Path] = {}
-            for f in sorted(files, key=lambda f: (rank.get(f.suffix.lower(), 99), -f.stat().st_size)):
-                m = re.search(r"(?:dis[ck]|cd)\s*(\d+)", f.stem, re.I)
-                per_disc.setdefault(int(m.group(1)) if m else 0, f)
-            discs = [per_disc[k] for k in sorted(per_disc)] if len(per_disc) > 1 and 0 not in per_disc else []
-            best = discs[0] if discs else sorted(files, key=lambda f: (rank.get(f.suffix.lower(), 99), -f.stat().st_size))[0]
+            by_rank = lambda f: (rank.get(f.suffix.lower(), 99), -f.stat().st_size)  # noqa: E731
+
+            def pick(files):
+                """(the discs of a multi-disc game, the file that starts it)"""
+                # one preferred file per disc (e.g. the .cue rather than its .bin)
+                per_disc: dict[int, Path] = {}
+                for f in sorted(files, key=by_rank):
+                    m = re.search(r"(?:dis[ck]|cd)\s*(\d+)", f.stem, re.I)
+                    per_disc.setdefault(int(m.group(1)) if m else 0, f)
+                discs = [per_disc[k] for k in sorted(per_disc)] if len(per_disc) > 1 and 0 not in per_disc else []
+                return discs, discs[0] if discs else min(files, key=by_rank)
+            in_folder = not key.endswith("\0disc")
             key = key.replace("\0disc", "")
-            name_src = disc_re.sub("", best.stem) if discs else (best.stem if best.parent == root else (best.stem if len(files) == 1 else Path(key).name))
-            if re.search(r"\[[0-9a-f]{16}\]", name_src, re.I):  # switch-style "[titleid][v123]"
-                name_src = re.sub(r"\[[^\]]*\]", "", name_src)
-            launch = {"type": "rom", "platform": pid, "file": str(best)}
-            if discs:
-                launch["discs"] = [str(d) for d in discs]
-            games.append(G("rom", f"{pid}:{best}", clean_rom_title(name_src), store="Emulated", platform=pname,
-                           launch=launch, path=str(best),
-                           extra=json.dumps({"rom_name": disc_re.sub("", best.stem) if discs else best.stem, "pid": pid,
-                                             "discs": len(discs) or None})))
+            parts = split_games(files, pid) if in_folder else [files]
+            first = pick(files)[1]
+            for part in parts:
+                discs, best = pick(part)
+                # a folder that used to be one entry: the game it started keeps that entry (play time, favorite, art...)
+                ident = first if first in part else best
+                if discs:
+                    name_src = disc_re.sub("", best.stem)
+                elif best.parent == root or len(part) == 1 or len(parts) > 1:
+                    name_src = best.stem
+                else:
+                    name_src = Path(key).name
+                if re.search(r"\[[0-9a-f]{16}\]", name_src, re.I):  # switch-style "[titleid][v123]"
+                    name_src = re.sub(r"\[[^\]]*\]", "", name_src)
+                launch = {"type": "rom", "platform": pid, "file": str(best)}
+                if discs:
+                    launch["discs"] = [str(d) for d in discs]
+                games.append(G("rom", f"{pid}:{ident}", clean_rom_title(name_src), store="Emulated", platform=pname,
+                               launch=launch, path=str(best),
+                               extra=json.dumps({"rom_name": disc_re.sub("", best.stem) if discs else best.stem, "pid": pid,
+                                                 "discs": len(discs) or None})))
     listings.save()
     return games
 

@@ -69,6 +69,72 @@ class Finding(unittest.TestCase):
         self.assertEqual((g["installed"], g["path"]), (1, "/games/Gog Game"))
 
 
+class Subfolders(unittest.TestCase):
+    """roms/ps2/RPG with several games in it used to show up as one game called RPG."""
+    def titles(self, pid, *names):
+        root = H / f"sub-{self._testMethodName}-{pid}"
+        for n in names:
+            _env.write(root / n)
+        return sorted(g["title"] for g in import_roms([{"path": str(root), "type": "roms", "platform": pid}]))
+
+    def test_different_games_are_all_shown(self):
+        self.assertEqual(self.titles("ps2", "RPG/Final Fantasy X (USA).iso", "RPG/Final Fantasy XII (USA).iso", "RPG/Okami.iso"),
+                         ["Final Fantasy X", "Final Fantasy XII", "Okami"])
+        self.assertEqual(self.titles("genesis", "USA/Sonic.bin", "USA/Columns.bin"), ["Columns", "Sonic"])
+
+    def test_discs_versions_and_tracks_stay_one_game(self):
+        self.assertEqual(self.titles("ps1", "FF7/Final Fantasy VII (Disc 1).chd", "FF7/Final Fantasy VII (Disc 2).chd",
+                                     "Parasite Eve/disc1.chd", "Parasite Eve/disc2.chd", "RPGs/Lunar CD1.chd", "RPGs/Lunar CD2.chd", "RPGs/Suikoden.chd",
+                                     "Crash/Crash.cue", "Crash/Crash (Track 1).bin", "Crash/Crash (Track 2).bin"),
+                         ["Crash", "Final Fantasy VII", "Lunar CD1", "Suikoden", "disc1"])
+        self.assertEqual(self.titles("ps2", "Okami/Okami (USA).iso", "Okami/Okami (Europe).iso"), ["Okami"])
+
+    def test_switch_updates_and_dlc_stay_with_their_game(self):
+        self.assertEqual(self.titles("switch", "Zelda/Zelda [0100F2C0115B6000][v0].nsp", "Zelda/Zelda Upd [0100F2C0115B6800][v65536].nsp",
+                                     "Zelda/Zelda DLC [0100F2C0115B7001][v0].nsp"), ["Zelda"])
+        self.assertEqual(len(self.titles("switch", "Mix/Zelda [0100F2C0115B6000].nsp", "Mix/Mario [0100000000010000].nsp",
+                                         "Plain/base.nsp", "Plain/update.nsp")), 4)          # Zelda, Zelda + Mario, Plain
+
+    def test_the_folders_entry_keeps_everything_you_set(self):
+        root = H / "sub-keep"
+        big = _env.write(root / "RPG/Okami.iso", "x" * 50)
+        _env.write(root / "RPG/Persona 4.iso", "x")
+        cfg = [{"path": str(root), "type": "roms", "platform": "ps2"}]
+        db = DB(H / "sub-keep.db")
+        old = {"id": f"rom:ps2:{big}", "source": "rom", "title": "RPG", "platform": "PlayStation 2", "installed": 1, "path": str(big), "playtime": 90,
+               "favorite": 1, "cover": "/my.png", "locked": '["cover"]', "collections": '["Favs"]', "extra": '{"notes": "hi", "pid": "ps2"}',
+               "launch": json.dumps({"type": "rom", "platform": "ps2", "file": str(big)})}
+        db.insert(old)
+        Library(db).merge({"rom": import_roms(cfg)}, cfg)
+        rows = {g["title"]: g for g in db.all()}
+        self.assertEqual(sorted(rows), ["Okami", "Persona 4"])
+        g = rows["Okami"]
+        self.assertEqual([g[k] for k in ("id", "playtime", "favorite", "cover", "collections")], [old["id"], 90, 1, "/my.png", '["Favs"]'])
+        self.assertEqual(json.loads(g["extra"])["notes"], "hi")
+        self.assertEqual((rows["Persona 4"]["playtime"], rows["Persona 4"]["installed"]), (0, 1))
+
+    def test_the_entry_stays_when_another_disc_was_the_biggest(self):
+        root = H / "sub-discs"
+        _env.write(root / "RPG/Lunar (Disc 1).chd", "x")
+        d2 = _env.write(root / "RPG/Lunar (Disc 2).chd", "x" * 50)       # with Suikoden there, this is what the old entry was
+        _env.write(root / "RPG/Suikoden.chd", "x")
+        found = {g["title"]: g for g in import_roms([{"path": str(root), "type": "roms", "platform": "ps1"}])}
+        self.assertEqual(found["Lunar"]["id"], f"rom:ps1:{d2}")
+        self.assertTrue(json.loads(found["Lunar"]["launch"])["file"].endswith("(Disc 1).chd"))
+
+    def test_uninstalling_one_leaves_the_others(self):
+        import gs_uninstall
+        root = H / "sub-uninstall"
+        a, b = _env.write(root / "RPG/Okami.iso"), _env.write(root / "RPG/Persona 4.iso")
+        cfg = [{"path": str(root), "type": "roms", "platform": "ps2"}]
+        update_config(folders=cfg)
+        db = DB(H / "sub-uninstall.db")
+        Library(db).merge({"rom": import_roms(cfg)}, cfg)
+        g = next(x for x in db.all() if x["title"] == "Okami")
+        self.assertEqual(gs_uninstall.plan(db, g)["paths"], [str(a)])
+        self.assertTrue(b.exists())
+
+
 class Rescans(unittest.TestCase):
     def setUp(self):
         self.db = DB(H / f"fix-{self._testMethodName}.db")
