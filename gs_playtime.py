@@ -77,6 +77,8 @@ class PlaytimeWatcher(threading.Thread):
         paths = sorted({(g.get("path") or "").lower().rstrip("/") for g in games if g.get("path")})
         out = {os.path.expanduser(f.get("path", "")).lower().rstrip("/") + "/" for f in load_config().get("folders", [])}
         out |= {str(HOME).lower() + "/", str(HOME).lower() + "/games/"}
+        files = [g["path"].lower() for g in games if g["source"] == "lutris" and g.get("path")]
+        out |= {p for p in files if files.count(p) > 1}         # one launcher (Battle.net.exe) for several games
         for i, p in enumerate(paths):
             if i + 1 < len(paths) and paths[i + 1].startswith(p + "/"):
                 out.add(p + "/")
@@ -97,7 +99,8 @@ class PlaytimeWatcher(threading.Thread):
                     if self.counted_elsewhere(g, procs):
                         self.active[g["id"]], self.ticked[g["id"]] = now, mono
                         continue
-                    on = any(m in procs for m in self.markers(g) if m not in shared) or self.runs_file(g, procs)
+                    on = any(m in procs for m in self.markers(g) if m not in shared) or (
+                        (g.get("path") or "").lower() not in shared and self.runs_file(g, procs))
                     if on:
                         last = self.ticked.get(g["id"]) if g["id"] in self.active else None
                         if last is not None:

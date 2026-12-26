@@ -3,11 +3,12 @@
 /* Drawing a game's page again keeps the button or field you were on, and what you were typing in it. */
 const ZONES = ".actions,.stars,.gtabs,.facts,.sec";
 const zoneKey = (z) => (z.matches(".sec") ? (z.closest(".gpanel")?.dataset.p || "") + ":" + (z.id || (z.querySelector("h5") || {}).textContent) : z.className);
+const does = (el) => (el.getAttribute("onclick") || "").split("(")[0];      // a button in the same place may do something else now
 function focusSpot(el) {
   const d = $("#detail");
   if (!el || el === d || !d.contains(el)) return null;
   const z = el.closest(ZONES), text = /^(INPUT|TEXTAREA)$/.test(el.tagName) && !/checkbox|radio|range/.test(el.type);
-  return { id: el.id, zone: z && zoneKey(z), tag: el.tagName, i: [...(z || d).querySelectorAll(el.tagName)].indexOf(el), pad: el.classList.contains("padfocus"),
+  return { id: el.id, does: does(el), zone: z && zoneKey(z), tag: el.tagName, i: [...(z || d).querySelectorAll(el.tagName)].indexOf(el), pad: el.classList.contains("padfocus"),
     text: text && el.value !== el.defaultValue ? el.value : null, sel: text ? [el.selectionStart, el.selectionEnd] : null };
 }
 function findSpot(s) {
@@ -15,12 +16,12 @@ function findSpot(s) {
   const l = z ? [...z.querySelectorAll(s.tag)] : [];
   const el = (s.id && document.getElementById(s.id)) || l[Math.min(s.i, l.length - 1)];
   // it's gone (or in the ⋯ More menu, which has closed): somewhere close by that doesn't start anything
-  return el && el.offsetParent !== null && !el.disabled ? el : s.zone === "actions" ? $("#morebtn") : d.querySelector('.gtabs [aria-selected="true"]');
+  return el && does(el) === s.does && el.offsetParent !== null && !el.disabled ? el : s.zone === "actions" ? $("#morebtn") : d.querySelector('.gtabs [aria-selected="true"]');
 }
 function keepFocus(draw) {
   const at = focusSpot(document.activeElement), from = focusSpot(S._modalFrom);
   draw();
-  if (from) S._modalFrom = findSpot(from);          // where closing the window on top goes back to
+  if (from && (S._modalFrom = findSpot(from)) && from.pad) S._modalFrom.classList.add("padfocus");          // where closing the window on top goes back to
   const el = at && findSpot(at);
   if (!el) return;
   if (el.tagName === at.tag && at.text !== null && el.value !== at.text) {

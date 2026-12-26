@@ -19,7 +19,6 @@ import threading
 import time
 from pathlib import Path
 
-from gs_cleanup import _trash
 from gs_db import set_extra
 from gs_util import DATA_DIR, HOME, flatpaks, log, write_atomic
 
@@ -479,8 +478,8 @@ class Recorder:
         def move():
             try:
                 if never:
-                    written(Path(out))
-                    self.note(f"{g['title']} didn't start, so its recording " + ("is in the Trash." if _trash(Path(out)) else f"is still at {out}"))
+                    # not deleted: some games start fine without Gameshelf being able to see them
+                    self.note(f"Gameshelf didn't see {g['title']} start, so it stopped recording. The video is at {out}.")
                     return
                 dest = file_recording(out, Path(a["folder"]), a["series"])
                 rec = {"file": str(dest), "time": int(time.time()), "minutes": int((time.time() - a["since"]) // 60)}

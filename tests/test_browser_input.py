@@ -189,6 +189,19 @@ class Input(tb.Browser):
         self.tap(0)
         self.until(lambda: self.plays == [gid], "Play plays")
 
+    def test_the_highlight_never_moves_onto_play_by_itself(self):
+        gid = self.by_pad()
+        self.db.update(gid, installed=0, source="rom")
+        self.js("reopenGame()")
+        self.until(lambda: self.js("!$('#detail .actions .play')"), "not on this PC")
+        self.js("padFocus($('#detail .actions button'))")
+        self.db.update(gid, installed=1)
+        self.js("reopenGame()")
+        self.until(lambda: self.js("!!$('#detail .actions .play')"), "back again")
+        self.tap(0)
+        self.pg.wait_for_timeout(300)
+        self.assertEqual(self.plays, [])
+
     def test_the_highlight_stays_after_a_change(self):
         gid = self.by_pad()
         self.tap(15)
@@ -296,6 +309,9 @@ class Input(tb.Browser):
         self.assertFalse(self.js("launchOn() || padBlocked"))
         self.assertNotIn("before", self.js("$('#toast').textContent"))
         self.assertLessEqual(self.js("$('.panel').scrollHeight - $('.panel').clientHeight"), 0)
+        self.tap(0)                                                          # too soon: meant for what was there before
+        self.assertTrue(self.js("$('#sheet').classList.contains('show') && !launchOn()"))
+        c.wait_for_timeout(1000)
         self.tap(0)                                                          # Launch again
         self.until(lambda: self.js("launchOn()"), "again")
         c.wait_for_selector("#sheet.show")

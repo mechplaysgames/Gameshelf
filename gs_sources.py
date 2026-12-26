@@ -572,11 +572,19 @@ def folder_state(db: "DB", folder_cfgs) -> list[dict]:
         r = root_of(g.get("path") or "", roots)
         plat = json.loads(g.get("launch") or "{}").get("platform") if g["source"] == "rom" else None
         count[str(r), plat] = count.get((str(r), plat), 0) + 1
+    there: dict[str, bool] = {}
+    # (a network drive that's gone can keep a check waiting for minutes: the page doesn't wait along)
+    checks = [threading.Thread(target=lambda r=r: there.update({str(r): r.is_dir()}), daemon=True) for r in roots]
+    for t in checks:
+        t.start()
+    end = time.monotonic() + 2
+    for t in checks:
+        t.join(max(0, end - time.monotonic()))
     out = []
     for f in folder_cfgs or []:
         p = Path(os.path.expanduser(f.get("path") or ""))
         plat = f.get("platform") if f.get("type") == "roms" else None
-        out.append({**f, "found": bool(f.get("path")) and p.is_dir(), "games": count.get((str(p), plat), 0)})
+        out.append({**f, "found": there.get(str(p), False), "games": count.get((str(p), plat), 0)})
     return out
 
 
@@ -792,23 +800,41 @@ class Library:
                         new = self.db.get(succ)
                         upd = {k: old[k] for k in ("favorite", "status", "collections", "last_played", "hidden")
                                if old.get(k) not in (None, "", 0, "[]") and new.get(k) in (None, "", 0, "[]")}
+                        both = succ in existing and part_of.get(gid) == succ       # two entries you could see until now, one game from here on
+                        if both:
+                            upd.pop("hidden", None)          # hiding one of them didn't hide the other
                         mine = [k for k in json.loads(old.get("locked") or "[]") if k in ("title", "cover", "hero", "logo", "description",
                                                                                           "developer", "publisher", "release", "genres")]
                         if mine and new.get("locked") in (None, "", "[]"):       # covers and details you set yourself
                             upd.update({k: old.get(k) for k in mine}, locked=json.dumps(mine))
                         if (old.get("playtime") or 0) > (new.get("playtime") or 0):
                             upd["playtime"] = old["playtime"]
+                        if both and old.get("playtime"):
+                            upd["playtime"] = (new.get("playtime") or 0) + old["playtime"]
                         oex, nex = json.loads(old.get("extra") or "{}"), json.loads(new.get("extra") or "{}")
                         for k in ("rating", "notes", "fixes", "perf", "features_manual", "kids_ok", "kids_hidden", "args", "prefix",
                                   "proton", "plan_hours", "ps2_widescreen", "dup_ok", "share_hide", "link_group", "version_split", "record", "recordings", "controller_mode", "pt_offset"):
                             if oex.get(k) and not nex.get(k):
                                 nex[k] = oex[k]
+                        if both and oex.get("notes") and oex["notes"] not in nex["notes"]:
+                            nex["notes"] += "\n\n" + oex["notes"]
                         upd["extra"] = json.dumps(nex)
                         with self.db.lock:
                             self.db.c.execute("UPDATE play_log SET game_id=? WHERE game_id=? AND NOT EXISTS "
                                               "(SELECT 1 FROM play_log p2 WHERE p2.game_id=? AND p2.day=play_log.day)", (succ, gid, succ))
                             self.db.c.execute("UPDATE OR IGNORE play_log_profile SET game_id=? WHERE game_id=?", (succ, gid))
+                            if both:
+                                for o in self.db.c.execute("SELECT * FROM profile_data WHERE game_id=?", (gid,)).fetchall():
+                                    self.db.c.execute(
+                                        "UPDATE profile_data SET playtime=playtime+?, last_played=max(COALESCE(last_played, 0), ?), "
+                                        "favorite=max(COALESCE(favorite, 0), ?), status=CASE WHEN COALESCE(status, '')='' THEN ? ELSE status END, "
+                                        "rating=CASE WHEN COALESCE(rating, 0)=0 THEN ? ELSE rating END, "
+                                        "notes=trim(COALESCE(notes, '')||char(10)||?, char(10)) WHERE game_id=? AND profile=?",
+                                        (o["playtime"] or 0, o["last_played"] or 0, o["favorite"] or 0, o["status"] or "", o["rating"] or 0,
+                                         o["notes"] or "", succ, o["profile"]))
                             self.db.c.execute("UPDATE OR IGNORE profile_data SET game_id=? WHERE game_id=?", (succ, gid))
+                            if both:
+                                self.db.c.execute("DELETE FROM profile_data WHERE game_id=?", (gid,))
                             self.db.c.commit()
                         self.db.update(succ, count_play=False, **upd)
                         self.db.delete(gid)

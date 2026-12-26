@@ -145,11 +145,20 @@ class Subfolders(unittest.TestCase):
         base = _env.write(root / "RPG/Okami.gba", "x" * 50)
         cfg = [{"path": str(root), "type": "roms", "platform": "gba"}]
         db.insert({"id": f"rom:gba:{base}", "source": "rom", "title": "Okami", "platform": "Game Boy Advance", "installed": 1, "path": str(base),
-                   "extra": '{"pid": "gba"}', "launch": "{}"})
+                   "extra": '{"pid": "gba", "notes": "mine"}', "launch": "{}", "playtime": 10})
+        db.update(gid, hidden=1)
+        for i, minutes in ((gid, 7), (f"rom:gba:{base}", 5)):
+            db.c.execute("INSERT INTO profile_data(profile, game_id, playtime, notes) VALUES('kid', ?, ?, ?)", (i, minutes, f"kid {minutes}"))
         Library(db).merge({"rom": import_roms(cfg)}, cfg)
         rows = {g["title"]: g for g in db.all()}
         self.assertEqual(sorted(rows), ["Okami", "Zelda"])                      # no "not installed" leftover
-        self.assertEqual((rows["Okami"]["playtime"], rows["Okami"]["favorite"]), (90, 1))
+        g = rows["Okami"]
+        self.assertEqual((g["playtime"], g["favorite"], g["hidden"] or 0), (100, 1, 0))      # hiding the DLC didn't hide the game
+        self.assertEqual(json.loads(g["extra"])["notes"], "mine\n\nhi")
+        kid = [tuple(r) for r in db.c.execute("SELECT game_id, playtime, notes FROM profile_data WHERE profile='kid'")]
+        self.assertEqual(kid, [(g["id"], 12, "kid 5\nkid 7")])
+        Library(db).merge({"rom": import_roms(cfg)}, cfg)
+        self.assertEqual(db.get(g["id"])["playtime"], 100)                      # once
 
     def test_switch_updates_and_dlc_stay_with_their_game(self):
         self.assertEqual(self.titles("switch", "Zelda/Zelda [0100F2C0115B6000][v0].nsp", "Zelda/Zelda Upd [0100F2C0115B6800][v65536].nsp",
@@ -353,6 +362,18 @@ class Counting(unittest.TestCase):
 
     def test_a_game_started_elsewhere_still_counts(self):
         self.assertEqual(self.tick(["/games/some game/game.x86_64"], {"type": "file", "file": "x"})[0], 2)
+
+    def test_one_launcher_for_several_lutris_games_isnt_them_all_running(self):
+        db = DB(H / "lutris-shared.db")
+        exe = _env.write(H / "lutris/bnet/Battle.net.exe", b"MZ")
+        for i in (1, 2):
+            db.insert({"id": f"lutris:{i}", "source": "lutris", "title": f"Game {i}", "installed": 1, "path": str(exe), "launch": "{}", "extra": "{}"})
+        w = gs_playtime.PlaytimeWatcher(db, mock.Mock(running={}))
+        nap = mock.Mock(side_effect=[None, SystemExit])
+        with mock.patch("gs_playtime.running_cmdlines", return_value=[str(exe).lower()]), mock.patch("gs_playtime.time.sleep", nap):
+            with self.assertRaises(SystemExit):
+                w.run()
+        self.assertEqual(w.active, {})
 
 
 class Setup(unittest.TestCase):

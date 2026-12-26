@@ -30,7 +30,7 @@ def unknown():
     print(json.dumps({{"errors": {{"unknownGames": names}}, "games": {{}}}})); sys.exit(1)
 if a[0] == "find":
     i = opt[opt.index("--steam-id") + 1] if "--steam-id" in opt else None
-    hits = [n for n in known if i and known[n] == i] or [n for n in names if n in known]
+    hits = [n for n in known if i and known[n] == i][:None if "--multiple" in opt else 1] or [n for n in names if n in known]
     if not hits and "--normalized" in opt:
         easy = lambda t: re.sub(r"[^a-z0-9]", "", re.sub(r"[(].*?[)]", "", t.lower().replace("\\u2122", "")))
         hits = [n for n in known if easy(n) == easy(names[0])]
@@ -91,6 +91,20 @@ class Names(unittest.TestCase):
         self.assertEqual(self.name(self.add("DARK SOULS\u2122 III", "heroic")), "Dark Souls III")
         for wrong in ("DOOM", "HITMAN\u2122", "HITMAN 3", "PREY", "\u2122"):                     # another year, number, or two that fit
             self.assertIsNone(self.name(self.add(wrong, "heroic")), wrong)
+
+    def test_one_steam_id_with_several_names(self):
+        self.known({"Hatoful Kareshi": "310080", "Hatoful Boyfriend": "310080"})
+        self.assertEqual(S.look_up(self.db.get(self.add("Hatoful Boyfriend", appid="310080"))), "Hatoful Boyfriend")
+
+    def test_another_games_backups_arent_offered(self):
+        a = self.add("Prey", appid="3970", path="/a", save_lookup={"title": "Prey", "name": "Prey", "time": time.time()})
+        b = self.db.get(self.add("Prey", appid="480490", path="/b"))
+        (S.BACKUP_DIR / "Prey").mkdir(parents=True)
+        _env.write(S.BACKUP_DIR / "Prey/mapping.yaml", '---\nname: "Prey"\nbackups:\n  - name: "backup-1"\n    when: "2026-12-01T10:00:00.5Z"\n')
+        self.assertEqual(S.earlier_names(b, "Prey (2017)"), ["Prey"])
+        self.assertEqual(S.earlier_names(b, "Prey (2017)", self.db), [])
+        self.db.delete(a)
+        self.assertEqual(S.earlier_names(b, "Prey (2017)", self.db), ["Prey"])       # nobody else's: maybe this one's
 
     def test_recomps_go_by_their_project(self):
         mm = "The Legend of Zelda: Majora's Mask"

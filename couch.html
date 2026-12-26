@@ -664,11 +664,13 @@ async function launchEnd() {
   }
   exitsSeen[p.id] = key;
   S.playing = null;
+  if (!x.code && x.seconds < 10) return "";          // it handed over to another program (Steam, a launcher): the game is still on its way
   if (!S.running.some((r) => r.id !== p.id)) padBlocked = false;
   if (launching.id === p.id) hideLaunch();
   if (!x.why || launchOn() || $("#sheet").classList.contains("show")) return "";
   if ($("#saver").classList.contains("show")) hideSaver();
   S.pendingPlay = p.id;
+  S.sheetAt = Date.now();             // (a press meant for the launch screen doesn't launch it again)
   sheet(`${g.title} didn't start`, [
     { k: "playanyway", label: "↻ Launch again" },
     { k: "full:" + p.id, label: "Open in full Gameshelf", right: "settings, logs, versions" },
@@ -792,6 +794,7 @@ async function menuAction(k, el) {
     show("library", { keepFocus: true });
     return setFocus($(`#scroll [data-act="${what}"]`), true);
   }
+  if (k === "playanyway" && Date.now() - (S.sheetAt || 0) < 1000) return;
   if (k === "playanyway") { closeSheet(); return play(S.pendingPlay, true); }
   if (k === "sounds") { S.sounds = !S.sounds; localStorage.setItem("couch_sounds", S.sounds ? "1" : "0"); el.querySelector(".r").textContent = S.sounds ? "On" : "Off"; return; }
   if (k === "text") {

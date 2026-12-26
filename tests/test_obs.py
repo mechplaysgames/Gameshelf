@@ -229,12 +229,11 @@ class StoreGames(unittest.TestCase):
         self.rec.tick()
         clip = self.fake.recording
         self.play(121)
-        with mock.patch.object(O, "_trash", side_effect=lambda p: p.unlink() or True) as trash:
-            self.rec.tick()
-            self.assertEqual(self.files(0), [])
-        trash.assert_called_once_with(O.Path(clip))
+        self.rec.tick()
+        self.assertEqual(self.files(0), [])
         self.assertIsNone(self.fake.recording)
-        self.assertIn("Trash", self.notes[-1])
+        self.assertTrue(O.Path(clip).exists())             # kept: it may have been running without Gameshelf seeing it
+        self.assertIn(str(clip), self.notes[-1])
         self.assertEqual(self.rec.status, {})
 
     def test_a_recording_you_started_meanwhile_isnt_thrown_away(self):
@@ -242,9 +241,7 @@ class StoreGames(unittest.TestCase):
         self.rec.tick()
         self.rec.active[self.ID]["since"] -= 121           # what's being recorded now is much newer
         self.play(121)
-        with mock.patch.object(O, "_trash") as trash:
-            self.rec.tick()
-        trash.assert_not_called()
+        self.rec.tick()
         self.assertIsNotNone(self.fake.recording)
         self.assertNotIn("StopRecord", self.fake.calls)
 
@@ -252,8 +249,7 @@ class StoreGames(unittest.TestCase):
         self.play()
         self.rec.tick()
         self.play(gid="steam:620")
-        with mock.patch.object(O, "_trash", return_value=True):
-            self.rec.tick()
+        self.rec.tick()
         self.assertEqual(self.fake.calls.count("StartRecord"), 2)
         self.assertTrue(self.rec.active["steam:620"]["started"])
 

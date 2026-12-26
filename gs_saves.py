@@ -111,7 +111,8 @@ def look_up(g: dict) -> str | None:
     from gs_util import is_port  # noqa: PLC0415
     appid = str(g.get("steam_appid") or "")
     by_id = ["--steam-id", appid] if appid.isdigit() and not is_port(g) else []        # (a port's is the original game's)
-    hit = _find(*by_id, "--", title)                      # Ludusavi tries the ID first, then the exact title
+    hits = _find(*by_id, "--multiple", "--", title) if by_id else []      # (one Steam ID can have several names there)
+    hit = [n for n in hits if n == title] or [n for n in hits if _plain(n) == _plain(title)] or _find(*by_id, "--", title)
     if hit:
         return hit[0]
     hits = _find("--normalized", "--multiple", "--", title)
@@ -198,12 +199,21 @@ def backed_up() -> dict[str, Path]:
     return out
 
 
-def earlier_names(g: dict, name: str | None) -> list[str]:
+def _others(g: dict, db) -> set[str]:
+    """Names that are another game in the library."""
+    out = set()
+    for o in db.all("id != ?", (g["id"],)) if db is not None else []:
+        m = _remembered(o) or (lookup(o, db) if o["title"] == g["title"] else None)
+        out.add(_extra(o).get("ludusavi_name") or (m or {}).get("name"))
+    return out
+
+
+def earlier_names(g: dict, name: str | None, db=None) -> list[str]:
     """Other names there are backups under that may be this game's: its title (always used before 1.35) and what Ludusavi
     called it before."""
     m = _extra(g).get("save_lookup") or {}
-    here = backed_up()
-    return [n for n in dict.fromkeys([g["title"], m.get("name"), *(m.get("was") or [])]) if n and n != name and n in here]
+    here, others = backed_up(), _others(g, db)
+    return [n for n in dict.fromkeys([g["title"], m.get("name"), *(m.get("was") or [])]) if n and n != name and n in here and n not in others]
 
 
 def list_backups(g: dict, db=None) -> list[dict]:
@@ -213,7 +223,7 @@ def list_backups(g: dict, db=None) -> list[dict]:
     if not cmd:
         return []
     name, out = save_name(g, db), []
-    for n in [name, *earlier_names(g, name)]:
+    for n in [name, *earlier_names(g, name, db)]:
         if not n:
             continue
         r = subprocess.run([*cmd, "backups", "--api", "--path", str(BACKUP_DIR), "--", n], capture_output=True, text=True, timeout=60)
@@ -236,7 +246,9 @@ def save_status(g: dict, db=None) -> dict:
     name = _extra(g).get("ludusavi_name") or (m["name"] if m else g["title"])
     here, last = backed_up(), 0
     # (its title only when Ludusavi has no other name for it: "Prey" there is another game than Steam's Prey)
-    for n in dict.fromkeys([name or g["title"], *((m or {}).get("was") or [])]):
+    was = (m or {}).get("was") or []
+    others = _others(g, db) if was else set()
+    for n in dict.fromkeys([name or g["title"], *(x for x in was if x not in others)]):
         for when in mapping_backups(here[n]).values() if n in here else []:
             t = re.match(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d", when)
             if t:

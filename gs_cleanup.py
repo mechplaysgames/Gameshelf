@@ -203,9 +203,11 @@ HEROIC_DROPS = re.compile(r"""[:|/*?<>\\&{}%$@`!\u2122+'"\u00ae]""")      # what
 def heroic_prefixes(db: "DB") -> dict | None:
     """The Wine prefixes installed Heroic games use: {"paths": from Heroic's settings, "names" / "norms": folder names made
     from titles}. None when Heroic's files can't be read or don't say it for every game: then nothing can be called left over."""
-    paths, names, installed = set(), set(), set()
+    paths, names, installed, lists = set(), set(), set(), []
 
     def read(f: Path, kind):
+        if f.name in ("installed.json", "library.json"):
+            lists.append(f)
         d = json.loads(f.read_text(encoding="utf-8"))
         if not isinstance(d, kind):
             raise ValueError(f"{f} isn't what was expected")
@@ -215,7 +217,7 @@ def heroic_prefixes(db: "DB") -> dict | None:
         return os.path.realpath(os.path.expanduser(p))
     roots = [r for r, _ in heroic_roots()]
     try:
-        for f in (HOME / ".config/legendary/installed.json", *(r / "legendaryConfig/legendary/installed.json" for r in roots)):
+        for f in (HOME / ".config/legendary/installed.json", HOME / ".var/app/com.heroicgameslauncher.hgl/config/legendary/installed.json", *(r / "legendaryConfig/legendary/installed.json" for r in roots)):
             if f.exists():
                 installed |= {k for k, v in read(f, dict).items() if not v.get("is_dlc")}
         for r in roots:
@@ -244,7 +246,7 @@ def heroic_prefixes(db: "DB") -> dict | None:
     except (OSError, ValueError, AttributeError, TypeError, IndexError) as e:
         log("leftovers: couldn't read Heroic's settings, so its prefixes aren't listed:", repr(e))
         return None
-    if not roots or any(a not in sure and a not in titles for a in installed):
+    if not roots or not lists or any(a not in sure and a not in titles for a in installed):
         return None
     every = {t for ts in titles.values() for t in ts}
     names = {n.casefold() for t in every for n in (HEROIC_DROPS.sub("", t), HEROIC_DROPS.sub("", t).strip())}
