@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING
 from gs_util import (clean_rom_title, HOME, load_config, log, norm, notify, PLATFORMS, report, which_any)
 from gs_db import (set_extra)
 from gs_identify import (iso_read_file)
+from gs_sources import (heroic_roots, import_heroic)
 from gs_steam import (steam_libraries, steam_store_cache)
 from gs_tuning import (game_exe, game_prefix)
 from gs_emulators import (emulator_health)
@@ -180,11 +181,13 @@ def find_leftovers(db: "DB") -> list[dict]:
         if d.is_dir() and os.path.realpath(d) not in used and d.name[-6:] not in tags and (d / "drive_c").exists():
             out.append({"kind": "Proton prefix", "title": d.name, "path": str(d), "warn": True, "store": "Gameshelf"})
     hp = HOME / "Games" / "Heroic" / "Prefixes" / "default"
-    if hp.is_dir():
-        inst = {norm(g["title"]) for g in db.all("source='heroic' AND installed=1")}
-        for d in hp.glob("*"):
-            if d.is_dir() and norm(d.name) not in inst and (d / "drive_c").exists():
-                out.append({"kind": "Proton prefix", "title": d.name, "path": str(d), "warn": True, "store": "Heroic"})
+    keep = heroic_prefixes(db) if hp.is_dir() else None
+    for d in hp.glob("*") if keep else []:
+        here = os.path.realpath(d)
+        if d.is_dir() and (d / "drive_c").exists() and d.name.lower() not in ("default", "shared", "pfx") \
+                and not any(p == here or p.startswith(here + "/") for p in {*keep["paths"], *used}) \
+                and d.name.casefold() not in keep["names"] and norm(d.name) not in keep["norms"]:
+            out.append({"kind": "Proton prefix", "title": d.name, "path": str(d), "warn": True, "store": "Heroic"})
     out += old_ge_protons(db)
     from gs_installs import old_backups  # noqa: PLC0415
     out += old_backups(db)
@@ -192,6 +195,60 @@ def find_leftovers(db: "DB") -> list[dict]:
     for x in out:
         x["bytes"] = path_bytes(Path(x["path"]))
     return sorted([x for x in out if x["bytes"] > 0], key=lambda x: -x["bytes"])
+
+
+HEROIC_DROPS = re.compile(r"""[:|/*?<>\\&{}%$@`!\u2122+'"\u00ae]""")      # what Heroic leaves out of a title when it names a prefix folder
+
+
+def heroic_prefixes(db: "DB") -> dict | None:
+    """The Wine prefixes installed Heroic games use: {"paths": from Heroic's settings, "names" / "norms": folder names made
+    from titles}. None when Heroic's files can't be read or don't say it for every game: then nothing can be called left over."""
+    paths, names, installed = set(), set(), set()
+
+    def read(f: Path, kind):
+        d = json.loads(f.read_text(encoding="utf-8"))
+        if not isinstance(d, kind):
+            raise ValueError(f"{f} isn't what was expected")
+        return d
+
+    def place(p: str) -> str:
+        return os.path.realpath(os.path.expanduser(p))
+    roots = [r for r, _ in heroic_roots()]
+    try:
+        for f in (HOME / ".config/legendary/installed.json", *(r / "legendaryConfig/legendary/installed.json" for r in roots)):
+            if f.exists():
+                installed |= {k for k, v in read(f, dict).items() if not v.get("is_dlc")}
+        for r in roots:
+            for f in r.glob("*_store/installed.json"):                       # GOG (and others laid out the same way)
+                installed |= {x.get("appName") for x in read(f, dict).get("installed") or [] if not x.get("is_dlc")}
+            if (r / "nile_config/nile/installed.json").exists():
+                installed |= {x.get("id") for x in read(r / "nile_config/nile/installed.json", list)}
+            if (r / "sideload_apps/library.json").exists():
+                installed |= {x.get("app_name") for x in read(r / "sideload_apps/library.json", dict).get("games") or []}
+        titles: dict[str, set] = {}
+        for g in [*import_heroic(), *db.all("source='heroic' AND installed=1")]:      # (Heroic's own title, and yours)
+            if g.get("installed"):
+                titles.setdefault(g["id"].split(":", 2)[2], set()).add(g["title"])
+        installed = {str(a) for a in installed if a and "redist" not in str(a).lower()} | set(titles)
+        sure = set()                       # games whose prefix is known
+        for r in roots:
+            if (r / "config.json").exists():
+                p = (read(r / "config.json", dict).get("defaultSettings") or {}).get("winePrefix")
+                paths |= {place(p)} if p else set()
+            for app in installed:
+                f = r / "GamesConfig" / f"{app}.json"
+                p = (read(f, dict).get(app) or {}).get("winePrefix") if f.exists() else None
+                if p:
+                    paths.add(place(p))
+                    sure.add(app)
+    except (OSError, ValueError, AttributeError, TypeError, IndexError) as e:
+        log("leftovers: couldn't read Heroic's settings, so its prefixes aren't listed:", repr(e))
+        return None
+    if not roots or any(a not in sure and a not in titles for a in installed):
+        return None
+    every = {t for ts in titles.values() for t in ts}
+    names = {n.casefold() for t in every for n in (HEROIC_DROPS.sub("", t), HEROIC_DROPS.sub("", t).strip())}
+    return {"paths": paths, "names": names, "norms": {norm(x) for t in every for x in (t, HEROIC_DROPS.sub("", t))}}
 
 
 def old_unpacked(db: "DB", days: int = 30) -> list[dict]:

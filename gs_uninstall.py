@@ -138,7 +138,7 @@ def _delete(p: Path) -> bool:
         return False
 
 
-def _back_up_saves(g: dict):
+def _back_up_saves(g: dict, db: "DB"):
     try:
         if g["source"] == "rom":
             import gs_vault  # noqa: PLC0415
@@ -146,7 +146,7 @@ def _back_up_saves(g: dict):
         else:
             from gs_saves import ludusavi_cmd, save_backup  # noqa: PLC0415
             if ludusavi_cmd():
-                save_backup(g)
+                save_backup(g, db=db)
     except Exception as e:  # noqa: BLE001 - no saves, or a game Ludusavi doesn't know
         log("uninstall: saves of", g["title"], "not backed up:", e)
 
@@ -165,7 +165,7 @@ def uninstall(db: "DB", lib: "Library", g: dict, paths: list[str] | None = None,
         raise RuntimeError("Its files changed in the meantime, so nothing was removed. Try again.")
     if not pl["trash"] and not permanent:
         return {"no_trash": True}
-    _back_up_saves(g)
+    _back_up_saves(g, db)
     left = []
     for p in map(Path, pl["paths"]):
         if not (_delete(p) if permanent else _trash(p)):

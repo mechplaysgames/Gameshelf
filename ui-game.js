@@ -80,6 +80,7 @@ async function openGame(id) {
   loadShots(id);
   loadAch(id);
   loadExtras(id);
+  pcStat(id);
   if (g.steam_appid) loadNews(id);
   return true;
 }
@@ -343,7 +344,7 @@ function detailExtras(g) {
       ? `<div class="sec" id="vaultsec"><h5>Saves</h5><div class="row"><span style="flex:1;color:var(--mute)">${autoBk ? "Backed up before each launch · the last 10 versions are kept" : "Automatic backups off for this game"}</span>
     <button class="btn sm" onclick="vaultBackup(this)">Back up now</button><button class="btn sm" onclick="vaultShow()">Restore…</button></div><div id="vaultlist"></div></div>`
       : g.source !== "rom"
-      ? `<div class="sec"><h5>Saves</h5><div class="row"><span style="flex:1;color:var(--mute)">${S.tools && S.tools.ludusavi ? (autoBk ? "Backed up automatically before each launch" : "Automatic backups off for this game") : "Not backed up yet: save backups for PC games use Ludusavi, which isn't installed"}</span>
+      ? `<div class="sec"><h5>Saves</h5><div class="row"><span id="pcstat" style="flex:1;color:var(--mute)">${S.tools && S.tools.ludusavi ? (S.pcstat && S.pcstat.id === g.id ? pcStatus(S.pcstat, autoBk) : "Checking…") : "Not backed up yet: save backups for PC games use Ludusavi, which isn't installed"}</span>
     ${S.tools && S.tools.ludusavi ? `<button class="btn sm" onclick="backup(false)">Back up now</button><button class="btn sm" onclick="pcSaves()">Restore…</button>` : `<button class="btn sm primary" onclick="installLudusavi(this)">Install Ludusavi (~10 MB)</button>`}</div><div id="pcsaves"></div></div>`
       : "";
   const emu = g.emu_settings
@@ -565,6 +566,28 @@ async function vaultRestore(snap) {
     toast(e.message, 1);
   }
 }
+/* what's true about a PC game's backups: S.pcstat = {id, last, known, empty} from /api/game/saves */
+function pcStatus(s, auto) {
+  const last = s.last ? `Last backup: ${ago(s.last).toLowerCase()}` : "";
+  if (s.known === false) return last ? `${last}. Ludusavi doesn't know this game, so there won't be new ones` : "Not backed up: Ludusavi doesn't know this game";
+  if (!auto) return "Automatic backups off for this game" + (last ? ` · ${last.toLowerCase()}` : "");
+  if (last) return `${last} · a new one is made before you play if something changed`;
+  if (s.empty) return "Not backed up yet: Ludusavi found no saves for this game";
+  if (s.known === null) return "Couldn't ask Ludusavi about this game. Try again later";
+  return "No backup yet: one is made the next time you press Play";
+}
+async function pcStat(id) {
+  if (!$("#pcstat") || !(S.tools && S.tools.ludusavi)) return;
+  let s;
+  try {
+    s = { id, ...(await api("/api/game/saves?id=" + encodeURIComponent(id))) };
+  } catch (e) {
+    s = { id, last: 0, known: null };
+  }
+  if (!S.cur || S.cur.id !== id || !$("#pcstat")) return;
+  S.pcstat = s;
+  $("#pcstat").textContent = pcStatus(s, (!S.settings || S.settings.backup_before_launch !== false) && S.cur.backup !== false);
+}
 async function pcSaves() {
   const box = $("#pcsaves"), id = S.cur.id;
   box.innerHTML = '<p class="hint" style="margin:8px 0 0">Loading backups…</p>';
@@ -572,22 +595,24 @@ async function pcSaves() {
     const l = await api("/api/game/backups?id=" + encodeURIComponent(id));
     if (!S.cur || S.cur.id !== id) return;
     box.innerHTML = l.length
-      ? l.map((b, i) => `<div class="row" style="margin-top:6px"><span style="flex:1">${new Date(b.time * 1000).toLocaleString()}${i ? "" : ' <small style="color:var(--mute)">· newest</small>'}</span><button class="btn sm" onclick="pcRestore(${jsq(b.id)},${b.time},this)">Put back</button></div>`).join("") + '<p class="hint" style="margin:8px 0 0">Your saves from just before are backed up first, so you can undo this.</p>'
+      ? l.map((b, i) => `<div class="row" style="margin-top:6px"><span style="flex:1">${new Date(b.time * 1000).toLocaleString()}${i ? "" : ' <small style="color:var(--mute)">· newest</small>'}${b.game ? ` <small style="color:var(--mute)">· backed up as “${esc(b.game)}”</small>` : ""}</span><button class="btn sm" onclick="pcRestore(${jsq(b.id)},${b.time},this,${jsq(b.game || "")})">Put back</button></div>`).join("") + '<p class="hint" style="margin:8px 0 0">Your saves from just before are backed up first, so you can undo this.</p>'
       : '<p class="hint" style="margin:8px 0 0">No backups of this game yet. One is made each time you start it, if Ludusavi knows where it keeps its saves.</p>';
   } catch (e) {
     box.innerHTML = `<p class="hint" style="margin:8px 0 0">${esc(e.message)}</p>`;
   }
 }
-async function pcRestore(backup, time, btn) {
+async function pcRestore(backup, time, btn, game) {
   if (!confirm(`Put back the saves from ${new Date(time * 1000).toLocaleString()}?\n\nThe saves you have now are backed up first.`)) return;
   btn.disabled = true;
   btn.textContent = "Restoring…";
   try {
-    toast((await api("/api/game/backup", { id: S.cur.id, backup })).message);
+    toast((await api("/api/game/backup", { id: S.cur.id, backup, game })).message);
   } catch (e) {
     toast(e.message, 1);
   }
+  if (!S.cur) return;
   pcSaves();
+  pcStat(S.cur.id);
 }
 async function backup(restore) {
   toast("Backing up…");
@@ -597,6 +622,7 @@ async function backup(restore) {
   } catch (e) {
     toast(e.message, 1);
   }
+  if (S.cur) pcStat(S.cur.id);
 }
 function randomPick() {
   const pool = S.games.filter((g) => g.primary && g.installed && !g.hidden);

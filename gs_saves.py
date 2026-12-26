@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 import threading
 import time
+import unicodedata
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
@@ -34,51 +35,246 @@ def ludusavi_cmd() -> list[str] | None:
 FULL, DIFF = 3, 4          # full copies kept per game, and smaller "what changed" copies after each
 
 
-def save_name(g: dict) -> str:
-    return json.loads(g.get("extra") or "{}").get("ludusavi_name") or g["title"]
+# =========================================================================== #
+# What Ludusavi calls a game
+# =========================================================================== #
+LOOK_AGAIN = 7 * 86400     # a game Ludusavi doesn't know is looked up again after this long: its list keeps growing
+LOOK_LOCK = threading.Lock()
+LOOKING: dict[str, dict] = {}              # look-ups going on right now: the game's page and Play share one
+# recomps and ports go by the project's name there, not the original game's (Majora's Mask has two): what the folder,
+# repo or program is called, in small letters without spaces and dashes -> Ludusavi's name
+PORT_SAVES = (
+    (r"zelda64recomp", "The Legend of Zelda: Majora's Mask (Zelda 64: Recompiled)"),
+    (r"2ship2harkinian|^2ship", "The Legend of Zelda: Majora's Mask (2 Ship 2 Harkinian)"),
+    (r"shipofharkinian|harbourmastersshipwright|^shipwright$|^soh(?:elf|appimage|linux)?$", "The Legend of Zelda: Ocarina of Time (Ship of Harkinian)"),
+    (r"harbourmastersstarship|^starship$", "Star Fox 64 (Starship)"),
+    (r"harbourmastersghostship|^ghostship$", "Super Mario 64 (Ghostship)"),
+    (r"sm64coopdx|sm64excoop", "Super Mario 64 (Coop Deluxe)"), (r"^sm64ex", "Super Mario 64 (sm64ex)"),
+    (r"mariokart64recomp", "Mario Kart 64 (Recompiled)"), (r"banjorecomp", "Banjo-Kazooie (Banjo: Recompiled)"),
+    (r"dk64recomp", "Donkey Kong 64 (DK64: Rekongpiled)"), (r"unleashedrecomp", "Unleashed Recompiled"),
+    (r"marathonrecomp", "Marathon Recompiled"),
+)
 
 
-def list_backups(g: dict) -> list[dict]:
-    """The save backups Ludusavi has for this game, newest first: {"id", "time"}."""
+class UnknownGame(RuntimeError):
+    """Ludusavi doesn't have this game in its list."""
+
+
+def _extra(g: dict) -> dict:
+    return json.loads(g.get("extra") or "{}")
+
+
+def port_name(g: dict) -> str | None:
+    """Ludusavi's name for a recomp or port, going by the project it comes from."""
+    if g.get("source") not in ("folder", "manual"):
+        return None
+    ex, file = _extra(g), json.loads(g.get("launch") or "{}").get("file") or ""
+    folder = Path(g.get("path") or file)
+    folder = folder.parent if str(folder) == file else folder
+    said = [ex.get("gh_repo"), (ex.get("folder_id") or {}).get("project"), folder.name, Path(file).stem]
+    names = [re.sub(r"[^a-z0-9]", "", str(n).lower()) for n in said if n]
+    if any(re.search(r"opengoal|jakproject", n) for n in names):        # one project, several games
+        which = " ".join([*names, re.sub(r"[^a-z0-9]", "", (g.get("title") or "").lower())])
+        if re.search(r"jak(?:2|ii(?!i))", which):
+            return "Jak II (OpenGOAL)"
+        return "Jak and Daxter: The Precursor Legacy (OpenGOAL)" if re.search(r"jak1|precursorlegacy", which) else None
+    return next((name for pat, name in PORT_SAVES if any(re.search(pat, n) for n in names)), None)
+
+
+def _plain(title: str) -> str:
+    """A title without capitals, signs like \u2122 and punctuation. Numbers and every word stay: 'DOOM' isn't 'Doom (1993)'."""
+    t = re.sub(r"[\u2122\u00ae\u00a9]", "", title).replace("&", " and ").replace("'", "").replace("\u2019", "")
+    return " ".join(re.sub(r"[\W_]+", " ", unicodedata.normalize("NFC", t).casefold()).split())
+
+
+def _find(*args: str) -> list[str]:
+    """Ask Ludusavi for a game's name. [] when it doesn't know it; raises when it can't tell (offline, broken...)."""
+    r = subprocess.run([*(ludusavi_cmd() or ["ludusavi"]), "find", "--api", *args], capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+    try:
+        d = json.loads(r.stdout)
+        if d.get("games") or (d.get("errors") or {}).get("unknownGames"):
+            return list(d.get("games") or {})
+    except (ValueError, AttributeError):
+        pass
+    raise RuntimeError((r.stderr or r.stdout).strip()[-300:] or "Ludusavi couldn't look the game up")
+
+
+def look_up(g: dict) -> str | None:
+    """Ludusavi's name for this game, or None when it doesn't have it."""
+    title, mine, port = g["title"], _extra(g).get("ludusavi_name"), port_name(g)
+    if mine:
+        return next(iter(_find("--", mine)), None)
+    if port:
+        hit = _find("--", port)
+        if hit:
+            return hit[0]
+    from gs_util import is_port  # noqa: PLC0415
+    appid = str(g.get("steam_appid") or "")
+    by_id = ["--steam-id", appid] if appid.isdigit() and not is_port(g) else []        # (a port's is the original game's)
+    hit = _find(*by_id, "--", title)                      # Ludusavi tries the ID first, then the exact title
+    if hit:
+        return hit[0]
+    hits = _find("--normalized", "--multiple", "--", title)
+    return hits[0] if len(hits) == 1 and _plain(title) and _plain(hits[0]) == _plain(title) else None
+
+
+def _remembered(g: dict) -> dict | None:
+    """What was found for this game before, if that still counts: {"name": Ludusavi's name or None, "was": earlier ones}."""
+    m = _extra(g).get("save_lookup") or {}
+    return m if m.get("for") == _asked(g) and (m.get("name") or time.time() - (m.get("t") or 0) < LOOK_AGAIN) else None
+
+
+def _asked(g: dict) -> list:
+    return [g["title"], str(g.get("steam_appid") or ""), port_name(g) or "", _extra(g).get("ludusavi_name") or ""]
+
+
+def lookup(g: dict, db=None, wait: float = 130, again: bool = False) -> dict | None:
+    """_remembered(), asking Ludusavi if needed. None: it can't be told right now, or it takes longer than `wait` seconds
+    (the look-up goes on, so it's there the next time)."""
+    m = _remembered(g)
+    if m and not again:
+        return m
+    if not ludusavi_cmd():
+        return None
+    key = json.dumps([g.get("id"), _asked(g)])
+    with LOOK_LOCK:
+        job = LOOKING.get(key)
+        if not job:
+            job = LOOKING[key] = {"done": threading.Event(), "got": None}
+
+            def run():
+                try:
+                    old = _extra(g).get("save_lookup") or {}
+                    name = look_up(g)
+                    was = [n for n in dict.fromkeys([*(old.get("was") or []), old.get("name")]) if n and n != name]
+                    job["got"] = {"for": _asked(g), "name": name, "t": int(time.time()), "was": was}
+                    _keep(g, db, save_lookup=job["got"])
+                except Exception as e:  # noqa: BLE001
+                    log("saves: couldn't ask Ludusavi about", g["title"], "-", repr(e))
+                finally:
+                    with LOOK_LOCK:
+                        LOOKING.pop(key, None)
+                    job["done"].set()
+            threading.Thread(target=run, daemon=True).start()
+    job["done"].wait(wait)
+    if job["got"]:
+        g["extra"] = json.dumps({**_extra(g), "save_lookup": job["got"]})
+    return job["got"]
+
+
+def _keep(g: dict, db, **kv):
+    if db is not None and g.get("id"):
+        from gs_db import set_extra  # noqa: PLC0415
+        set_extra(db, g["id"], **kv)
+
+
+def save_name(g: dict, db=None, wait: float = 130, again: bool = False) -> str | None:
+    """What Ludusavi calls this game. None: it doesn't know it. A name you set yourself always counts."""
+    mine = _extra(g).get("ludusavi_name")
+    if mine:
+        return mine
+    m = lookup(g, db, wait, again)
+    return m["name"] if m else g["title"]          # can't be told right now: its title is right for most games
+
+
+# =========================================================================== #
+# Backing up and restoring
+# =========================================================================== #
+def backed_up() -> dict[str, Path]:
+    """{Ludusavi's name: its list of backups} for every game that has any."""
+    out = {}
+    for f in BACKUP_DIR.glob("*/mapping.yaml"):
+        try:
+            m = re.search(r"^name:[ \t]*(.+?)[ \t]*$", f.read_text(errors="replace"), re.M)
+        except OSError:
+            continue
+        name = m.group(1) if m else ""
+        try:
+            name = json.loads(name) if name.startswith('"') else name[1:-1].replace("''", "'") if name.startswith("'") else name
+        except ValueError:
+            continue
+        if name and not f.parent.name.startswith("."):
+            out[name] = f
+    return out
+
+
+def earlier_names(g: dict, name: str | None) -> list[str]:
+    """Other names there are backups under that may be this game's: its title (always used before 1.35) and what Ludusavi
+    called it before."""
+    m = _extra(g).get("save_lookup") or {}
+    here = backed_up()
+    return [n for n in dict.fromkeys([g["title"], m.get("name"), *(m.get("was") or [])]) if n and n != name and n in here]
+
+
+def list_backups(g: dict, db=None) -> list[dict]:
+    """The save backups Ludusavi has for this game, newest first: {"id", "time", "game": the name it's under, if that's
+    another one than Ludusavi has for it now}."""
     cmd = ludusavi_cmd()
     if not cmd:
         return []
-    r = subprocess.run([*cmd, "backups", "--api", "--path", str(BACKUP_DIR), save_name(g)], capture_output=True, text=True, timeout=60)
-    try:
-        games = json.loads(r.stdout).get("games") or {}
-    except ValueError:
-        return []
-    out = []
-    for x in games.values():
-        for b in x.get("backups") or []:
-            m = re.match(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)", str(b.get("when") or ""))
-            if b.get("name") and m:
-                out.append({"id": str(b["name"]), "time": int(datetime.fromisoformat(m.group(1) + "+00:00").timestamp())})
+    name, out = save_name(g, db), []
+    for n in [name, *earlier_names(g, name)]:
+        if not n:
+            continue
+        r = subprocess.run([*cmd, "backups", "--api", "--path", str(BACKUP_DIR), "--", n], capture_output=True, text=True, timeout=60)
+        try:
+            games = json.loads(r.stdout).get("games") or {}
+        except ValueError:
+            continue
+        for x in games.values():
+            for b in x.get("backups") or []:
+                m = re.match(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)", str(b.get("when") or ""))
+                if b.get("name") and m:
+                    out.append({"id": str(b["name"]), "time": int(datetime.fromisoformat(m.group(1) + "+00:00").timestamp()), "game": n if n != name else ""})
     return sorted(out, key=lambda b: -b["time"])
 
 
-def restore_backup_from(g: dict, backup_id: str) -> str:
-    """Put back one chosen backup. The saves you have now are backed up first, so this can be undone."""
-    if backup_id not in {b["id"] for b in list_backups(g)}:
+def save_status(g: dict, db=None) -> dict:
+    """What a game's page says about its saves: {"last": time of the newest backup, "known": does Ludusavi have this game
+    (None: can't be told), "empty": it has it, but found no saves}. Reads the backups themselves, so it's never a guess."""
+    m = lookup(g, db)
+    name = _extra(g).get("ludusavi_name") or (m["name"] if m else g["title"])
+    here, last = backed_up(), 0
+    # (its title only when Ludusavi has no other name for it: "Prey" there is another game than Steam's Prey)
+    for n in dict.fromkeys([name or g["title"], *((m or {}).get("was") or [])]):
+        for when in mapping_backups(here[n]).values() if n in here else []:
+            t = re.match(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d", when)
+            if t:
+                last = max(last, int(datetime.fromisoformat(t.group(0) + "+00:00").timestamp()))
+    return {"last": last, "known": bool(m["name"]) if m else None, "empty": bool(name) and _extra(g).get("saves_empty") == name}
+
+
+def restore_backup_from(g: dict, backup_id: str, game: str | None = None, db=None) -> str:
+    """Put back one chosen backup. The saves you have now are backed up first, so this can be undone.
+    `game`: the name it's under, when that isn't the game's name now."""
+    now = save_name(g, db)
+    name = game or now or g["title"]
+    if (backup_id, name if name != now else "") not in {(b["id"], b["game"]) for b in list_backups(g, db)}:
         raise RuntimeError("That backup isn't there any more")
-    try:
-        save_backup(g, extra_room=1)           # one more than usual, so the one you picked can't be the one that makes way
-    except RuntimeError as e:
-        raise RuntimeError(f"Your current saves couldn't be backed up first, so nothing was changed ({e})") from e
-    with other_pc_config(g) as conf:
-        r = subprocess.run([*ludusavi_cmd(), *conf, "restore", "--force", "--path", str(BACKUP_DIR), "--backup", backup_id, save_name(g)],
+    kept, why = False, None
+    for n in dict.fromkeys(n for n in (now, name) if n):
+        try:
+            save_backup(g, extra_room=1, game=n, db=db)       # one more than usual, so the one you picked can't be the one that makes way
+            kept = True
+        except UnknownGame as e:                       # (Ludusavi dropped the old name: it's backed up under the new one)
+            why = e
+        except RuntimeError as e:
+            kept, why = False, e
+            break
+    if not kept:
+        raise RuntimeError(f"Your current saves couldn't be backed up first, so nothing was changed ({why})") from why
+    with other_pc_config(g, name) as conf:
+        r = subprocess.run([*ludusavi_cmd(), *conf, "restore", "--force", "--path", str(BACKUP_DIR), "--backup", backup_id, "--", name],
                            capture_output=True, text=True, timeout=3600)       # (stopped halfway, half the saves would be old ones)
     if r.returncode != 0:
         raise RuntimeError((r.stdout + r.stderr).strip()[-300:] or "Ludusavi couldn't restore it")
     return "Saves put back. The ones you had just before are kept as a backup too."
 
 
-def redirects(g: dict) -> list[tuple[str, str]]:
+def redirects(g: dict, name: str | None = None) -> list[tuple[str, str]]:
     """Backups made on another PC name that PC's folders. [(folder there, folder here)] for the ones that differ:
     the game's Wine prefix and the home folder."""
-    name = save_name(g)
-    f = next((m for m in BACKUP_DIR.glob("*/mapping.yaml") if re.search(rf"""^name:\s*["']?{re.escape(name)}["']?\s*$""",
-                                                                     m.read_text(errors="replace"), re.M)), None)
+    f = backed_up().get(name or save_name(g) or g["title"])
     if not f:
         return []
     paths = re.findall(r"""^\s+["']?(/[^\n]+?)["']?:\s*$""", f.read_text(errors="replace"), re.M)
@@ -95,9 +291,9 @@ def redirects(g: dict) -> list[tuple[str, str]]:
 
 
 @contextmanager
-def other_pc_config(g: dict):
+def other_pc_config(g: dict, name: str | None = None):
     """Ludusavi options for restoring this game: its own settings, plus where another PC's folders are on this one."""
-    moved = redirects(g)
+    moved = redirects(g, name)
     if not moved:
         yield []
         return
@@ -121,28 +317,64 @@ def other_pc_config(g: dict):
         shutil.rmtree(tmp, ignore_errors=True)
 
 
-def save_backup(g: dict, restore=False, extra_room: int = 0) -> str:
-    cmd = ludusavi_cmd()
-    if not cmd:
+NO_SAVES = "Ludusavi found no saves for this game yet, so there was nothing to back up"
+
+
+def save_backup(g: dict, restore=False, extra_room: int = 0, game: str | None = None, db=None, wait: float = 130, again: bool = False) -> str:
+    """`game`: Ludusavi's name for it, if it's known already. `wait`: how long finding that name may take.
+    `again`: ask, even if Ludusavi didn't know the game the last time."""
+    if not ludusavi_cmd():
         raise RuntimeError("Save backups need Ludusavi - install it from ⚙ Settings → Saves.")
     BACKUP_DIR.mkdir(parents=True, exist_ok=True)
-    name = save_name(g)
-    args = cmd + (["restore"] if restore else ["backup"]) + ["--force", "--path", str(BACKUP_DIR)]
-    L = json.loads(g.get("launch") or "{}")
-    if not restore and (L.get("file", "").lower().endswith(".exe")):
+    m = _remembered(g)
+    name = game or save_name(g, db, wait, again and not (m and m["name"]))
+    if not name:
+        raise UnknownGame(f"Ludusavi doesn't know where '{g['title']}' keeps its saves.")
+    if restore:
+        r = subprocess.run([*ludusavi_cmd(), "restore", "--force", "--path", str(BACKUP_DIR), "--", name], capture_output=True, text=True, timeout=3600)
+        if r.returncode != 0:
+            raise RuntimeError((r.stdout + r.stderr).strip()[-300:] or "Ludusavi failed")
+        return "Saves restored"
+    try:
+        found = _back_up(g, name, extra_room)
+    except UnknownGame:
+        if game or not m or m["name"] != name:
+            raise
+        new = save_name(g, db, wait, again=True)           # Ludusavi's list changed since: it may go by another name now
+        if not new or new == name:
+            raise
+        name, found = new, _back_up(g, new, extra_room)
+    if _extra(g).get("saves_empty") != (None if found else name):
+        _keep(g, db, saves_empty=None if found else name)
+    if not found:
+        return NO_SAVES
+    cloud_after_backup()
+    return "Saves backed up"
+
+
+def _back_up(g: dict, name: str, extra_room: int) -> int:
+    """Back up what Ludusavi calls `name`. Returns 0 if it found no saves."""
+    args = ["backup", "--api", "--force", "--path", str(BACKUP_DIR)]
+    if (json.loads(g.get("launch") or "{}").get("file") or "").lower().endswith(".exe"):
         from gs_tuning import game_prefix  # noqa: PLC0415
         args += ["--wine-prefix", game_prefix(g)]
-    if not restore:
-        args += ["--full-limit", str(FULL + extra_room), "--differential-limit", str(DIFF)]
-    r = subprocess.run(args + [name], capture_output=True, text=True, timeout=3600 if restore else 90)
-    out = (r.stdout + r.stderr).strip()
+    args += ["--full-limit", str(FULL + extra_room), "--differential-limit", str(DIFF), "--", name]
+    r = subprocess.run([*ludusavi_cmd(), *args], capture_output=True, text=True, timeout=90)
+    try:
+        d = json.loads(r.stdout)
+    except ValueError:
+        d = {}
+    unknown = (d.get("errors") or {}).get("unknownGames")
+    if r.returncode != 0 and not d:            # it crashes on a name it only knows from older backups (seen in 0.31)
+        try:
+            unknown = not _find("--", name)
+        except (RuntimeError, OSError, subprocess.SubprocessError):
+            pass
+    if unknown:
+        raise UnknownGame(f"Ludusavi doesn't know where '{name}' keeps its saves.")
     if r.returncode != 0:
-        if re.search(r"no info|unknown game|not found|no games", out, re.I):
-            raise RuntimeError(f"Ludusavi doesn't know where '{name}' keeps its saves.")
-        raise RuntimeError(out[-300:] or "Ludusavi failed")
-    if not restore:
-        cloud_after_backup()
-    return "Saves restored" if restore else "Saves backed up"
+        raise RuntimeError((r.stderr if d else r.stdout + r.stderr).strip()[-300:] or "Ludusavi couldn't back up all of its saves")
+    return (d.get("overall") or {}).get("processedGames", 1)
 
 
 # ---------- cloud copies of save backups (rclone) ----------

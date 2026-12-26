@@ -175,6 +175,27 @@ class Browser(unittest.TestCase):
                   launches=[{"start": self.now, "code": 0, "seconds": 600}], last_exit={"code": 0, "seconds": 600, "time": self.now})
 
     # ---- the main page
+    def test_a_pc_games_page_tells_the_truth_about_its_saves(self):
+        said = {"last": 0, "known": False, "empty": False}
+        old = [{"id": "backup-1", "time": self.now - 60, "game": ""}, {"id": "backup-1", "time": self.now - 90000, "game": "Old <b>'Name'"}]
+        with mock.patch.object(gs_server, "ludusavi_cmd", return_value=["ludusavi"]), mock.patch.object(gs_server, "save_status", side_effect=lambda *a: dict(said)), \
+                mock.patch.object(gs_server, "list_backups", return_value=old), mock.patch.object(gs_server, "save_backup", return_value="Saves backed up"), \
+                mock.patch.object(gs_server, "restore_backup_from", return_value="Saves put back") as put_back:
+            self.open()
+            self.game(1)
+            self.pg.click('.gtabs [data-t="saves"]')
+            line = lambda: self.pg.text_content("#pcstat")   # noqa: E731
+            self.until(lambda: line() == "Not backed up: Ludusavi doesn't know this game", "it says there are no backups")
+            said.update(last=self.now, known=True)
+            self.js("void backup(false)")
+            self.until(lambda: line().startswith("Last backup: "), "a backup shows right away")
+            self.js("void pcSaves()")
+            self.pg.wait_for_selector("#pcsaves button")
+            self.assertIn("backed up as “Old <b>'Name'”", self.pg.text_content("#pcsaves"))
+            self.pg.locator("#pcsaves button").nth(1).click()
+            self.until(lambda: put_back.called, "the one you picked is put back")
+            self.assertEqual(put_back.call_args.args[1:3], ("backup-1", "Old <b>'Name'"))
+
     def test_welcome_then_home(self):
         self.seed()
         gs_util.CONFIG_FILE.unlink(missing_ok=True)

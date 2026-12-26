@@ -341,7 +341,7 @@ class Launcher:
         if cfg.get("backup_before_launch") and extra0.get("backup", True) and g["source"] != "rom" and L0.get("type") != "rom" \
                 and ludusavi_cmd():
             try:
-                save_backup(g)        # finish the backup before the game can touch its saves
+                log("save backup:", g["title"], "-", save_backup(g, db=self.db, wait=4))   # finished before the game can touch its saves
             except Exception as e:  # noqa: BLE001
                 report("backup skipped:", e)
         mark("save backup (Ludusavi)")

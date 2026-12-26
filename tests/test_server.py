@@ -326,6 +326,12 @@ class Server(unittest.TestCase):
         for r in self.get("/api/status")["running"]:
             self.assertIn("can_quit", r)
 
+    def test_what_a_pc_games_page_says_about_its_saves(self):
+        exe = _env.write(self.home / "Games/Saver/Saver.exe")
+        g = self.get("/api/game/add", body={"file": str(exe), "title": "Saver"})
+        self.assertEqual(self.get("/api/game/saves?id=" + urllib.parse.quote(g["id"])), {"last": 0, "known": None, "empty": False})      # (no Ludusavi here)
+        self.assertEqual(self.get("/api/game/saves?id=nope"), {})
+
     def test_save_vault_for_an_emulator_game(self):
         iso = _env.write(self.home / "Emulation/roms/ps2/Jak and Daxter - The Precursor Legacy (USA).iso")
         jak = self.get("/api/game/add", body={"file": str(iso), "platform": "ps2", "title": "Jak and Daxter"})

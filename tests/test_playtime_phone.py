@@ -222,7 +222,7 @@ class Year(unittest.TestCase):
 
 
 class PcSaves(unittest.TestCase):
-    G = {"id": "x", "title": "Celeste", "extra": "{}", "launch": "{}"}
+    G = {"id": "x", "title": "Celeste", "extra": '{"ludusavi_name": "Celeste"}', "launch": "{}"}
 
     def run_with(self, fn, backup_ok=True):
         import gs_saves
@@ -253,7 +253,7 @@ class PcSaves(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "nothing was changed"):
                 s.restore_backup_from(self.G, "backup-1")
         _, calls = self.run_with(go, backup_ok=False)
-        self.assertEqual([c[1] for c in calls], ["backups", "backup"])
+        self.assertEqual([c[1] for c in calls if c[1] != "find"], ["backups", "backup"])      # (find: does it still know the game?)
 
 
 class RecompUpdate(unittest.TestCase):
