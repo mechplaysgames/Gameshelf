@@ -112,6 +112,11 @@ def similar(a: str, b: str) -> float:
     return difflib.SequenceMatcher(None, na, nb).ratio()
 
 
+def names_file(path: str, cmdlines: str) -> bool:
+    """Is this very file in these command lines? Not "game-server" or "game2" for "game"."""
+    return path in cmdlines and bool(re.search(re.escape(path) + r"(?![\w.-])", cmdlines))
+
+
 def clean_rom_title(stem: str) -> str:
     """'Legend of Zelda, The - Breath of the Wild (World) (En,Ja) (Rev 3)' -> 'The Legend of Zelda - Breath of the Wild'"""
     t = re.sub(r"\s*[\(\[][^\)\]]*[\)\]]", "", stem).strip()

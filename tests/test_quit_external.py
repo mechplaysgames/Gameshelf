@@ -85,6 +85,39 @@ class ExternalQuit(unittest.TestCase):
         self.assertNotIn(unrelated.pid, pids)
         self.assertNotIn(os.getpid(), pids)
 
+    def test_a_lutris_game_is_seen_by_the_program_it_starts(self):
+        import gs_playtime
+        from gs_steam import running_cmdlines
+        d = H / "Games/Lutris Game"
+        pfx = H / "Games/lutris-pfx"
+        native, exe = _env.write(d / "game", b"x"), _env.write(pfx / "drive_c/Games/Hades/Hades.exe", b"MZ")
+        for gid, p in (("lutris:n:1", native), ("lutris:n:2", exe)):
+            self.db.insert({"id": gid, "source": "lutris", "store": "Lutris", "title": gid, "platform": "PC", "installed": 1,
+                            "path": str(p), "launch": "{}", "extra": "{}"})
+        w = gs_playtime.PlaytimeWatcher(self.db, self.l)
+
+        def seen(gid):
+            g = self.db.get(gid)
+            procs = " \n ".join(c + " " for c in running_cmdlines())
+            return any(m in procs for m in w.markers(g)) or w.runs_file(g, procs), bool(self.l.external_pids(g))
+
+        def look(args, gid, **env):
+            p = self.run_(args, **env)
+            time.sleep(0.3)
+            out = seen(gid)
+            os.killpg(p.pid, 9)
+            p.wait()
+            return out
+        yes, no = (True, True), (False, False)
+        self.assertEqual(look(cmd("run", str(native)), "lutris:n:1"), yes)
+        self.assertEqual(look(cmd("run", f"{native}-server"), "lutris:n:1"), no)          # other programs next to it
+        self.assertEqual(look(cmd("run", f"{native}2"), "lutris:n:1"), no)
+        z, c = "Z:" + str(exe).replace("/", "\\"), "C:\\Games\\Hades\\Hades.exe"
+        self.assertEqual(look(cmd("Hades.exe", z), "lutris:n:2"), yes)
+        self.assertEqual(look(cmd("Hades.exe", c), "lutris:n:2", WINEPREFIX=str(pfx)), yes)
+        self.assertEqual(look(cmd("Hades.exe", c), "lutris:n:2", WINEPREFIX=str(H / "other-pfx")), no)     # another prefix
+        self.assertEqual(seen("lutris:n:1"), no)
+
     def test_nothing_running(self):
         self.db.insert({"id": "steam:1", "source": "steam", "store": "Steam", "title": "X", "platform": "pc", "installed": 1,
                         "steam_appid": "999999", "launch": "{}", "extra": "{}"})

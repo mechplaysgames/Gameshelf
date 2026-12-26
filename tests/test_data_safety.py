@@ -294,7 +294,7 @@ class ProjectUpdates(Tmp):
 
 class SelfUpdate(Tmp):
     def test_a_second_check_doesnt_make_it_forget_the_checksum(self):
-        u = gs_launch.Updater(mock.Mock(running={}))
+        u = gs_launch.Updater(mock.Mock(running={}, watcher=None, last_launch=0))
         rel = lambda v: {"tag_name": v, "assets": [{"name": "gameshelf.zip", "browser_download_url": f"https://x/{v}.zip", "digest": "sha256:00"}]}  # noqa: E731
         with mock.patch("gs_launch.edition", return_value="desktop"):
             with mock.patch("gs_launch.github", return_value=rel("v98.0")):
@@ -306,12 +306,28 @@ class SelfUpdate(Tmp):
 
     def test_nothing_is_installed_under_a_running_game(self):
         p = mock.Mock()
-        p.poll.side_effect = [None, 0]
-        u = gs_launch.Updater(mock.Mock(running={"g": p}))
+        p.poll.side_effect = [None, 0, 0]
+        u = gs_launch.Updater(mock.Mock(running={"g": p}, watcher=None, last_launch=0))
         with mock.patch("gs_launch.time.sleep") as nap, mock.patch("gs_launch.http_get", side_effect=OSError("stop here")):
             with self.assertRaisesRegex(OSError, "stop here"):
                 u._install("v99", "https://x")
         nap.assert_called_once()
+
+    def test_updates_wait_for_a_stores_game_and_a_recording(self):
+        import time
+        from types import SimpleNamespace as NS
+        game = NS(running={}, watcher=NS(active={"steam:1": time.time()}), last_launch=0)
+        starting = NS(running={}, watcher=None, last_launch=time.time() - 30, last_launch_id="steam:1", last_launch_store=True)
+        idle = NS(running={}, watcher=NS(active={}), last_launch=0)
+        for l, rec in ((game, None), (starting, None), (idle, mock.Mock(busy=lambda: True))):
+            with mock.patch("gs_obs.CURRENT", rec), mock.patch("gs_launch.time.sleep", side_effect=InterruptedError):
+                with self.assertRaises(InterruptedError):
+                    gs_launch.Updater(l).wait_for_games()
+        gs_launch.Updater(idle).wait_for_games()
+        naps = []                                          # something that only looks like a game doesn't hold them back for ever
+        with mock.patch("gs_launch.time.monotonic", lambda: len(naps) * 3600.0), mock.patch("gs_launch.time.sleep", naps.append):
+            gs_launch.Updater(game).wait_for_games()
+        self.assertEqual(len(naps), 13)
 
     def test_an_incomplete_copy_never_replaces_the_app(self):
         app, copy = self.root / "app", self.root / "app.previous"

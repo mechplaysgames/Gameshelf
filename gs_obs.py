@@ -19,8 +19,9 @@ import threading
 import time
 from pathlib import Path
 
-from gs_util import HOME, flatpaks, log
+from gs_cleanup import _trash
 from gs_db import set_extra
+from gs_util import DATA_DIR, HOME, flatpaks, log, write_atomic
 
 OBS_FLATPAK = "com.obsproject.Studio"
 CURRENT: "Recorder | None" = None        # the running recorder, for the overlay's "● Recording"
@@ -238,9 +239,8 @@ def next_part(folder: Path, series: str) -> int:
     return n + 1
 
 
-def file_recording(src: str, folder: Path, series: str) -> Path:
-    """Move a finished recording to folder/'<series> - Part N.ext' once OBS has finished writing it."""
-    p = Path(src)
+def written(p: Path):
+    """Wait until OBS has finished writing this recording."""
     last, stable = -1, 0
     for _ in range(60):                   # wait until the file stops growing (OBS finishing the container)
         try:
@@ -252,6 +252,12 @@ def file_recording(src: str, folder: Path, series: str) -> Path:
             break
         last = size
         time.sleep(1)
+
+
+def file_recording(src: str, folder: Path, series: str) -> Path:
+    """Move a finished recording to folder/'<series> - Part N.ext' once OBS has finished writing it."""
+    p = Path(src)
+    written(p)
     folder.mkdir(parents=True, exist_ok=True)
     n = next_part(folder, series)
     dest = folder / f"{series} - Part {n}{p.suffix}"
@@ -286,11 +292,73 @@ def chapters(marks: list[float]) -> str:
 class Recorder:
     """Polls what's running; starts/stops OBS for games with recording switched on."""
 
-    def __init__(self, db, running_games, note=log, poll: float = 2.0):
-        self.db, self.running_games, self.note, self.poll = db, running_games, note, poll
+    def __init__(self, db, running_games, note=log, poll: float = 2.0, starting=lambda: None):
+        """running_games: what's really running. starting: the game that was just launched and hasn't been seen yet."""
+        self.db, self.running_games, self.note, self.poll, self.starting = db, running_games, note, poll, starting
         self.active: dict[str, dict] = {}     # game id -> {"obs": OBS, "series": ..., "folder": ...}
         self.status: dict = {}
         self.stop_ev = threading.Event()
+        self.saving: list[str] = []           # games whose recording is being filed
+        self.before = self._load()            # what an earlier Gameshelf was recording when it stopped
+        self.adopt_until = time.time() + 60
+
+    # ---- the recording that's running, kept on disk so a restart can carry on with it
+    FILE = DATA_DIR / "recording.json"
+
+    def _load(self) -> dict | None:
+        try:
+            d = json.loads(self.FILE.read_text())
+            return d if d["id"] and d["series"] and d["folder"] and d["since"] > 0 else None
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+
+    def _keep(self):
+        """Remember the recording Gameshelf started, or that there's none."""
+        gid, a = next(((i, x) for i, x in self.active.items() if x.get("started")), (None, None))
+        try:
+            if a:
+                write_atomic(self.FILE, json.dumps({"id": gid, **{k: a.get(k) for k in ("series", "folder", "since", "seen", "marks")}}))
+            else:
+                self.FILE.unlink(missing_ok=True)
+        except OSError as e:
+            log("recording:", repr(e))
+
+    def busy(self) -> bool:
+        """Is a recording of Gameshelf's running, or still being filed?"""
+        return bool(self.saving or self.before or any(a.get("started") for a in list(self.active.values())))
+
+    @staticmethod
+    def is_ours(st: dict, since: float) -> bool:
+        """Is what OBS records now the recording Gameshelf started then? It has to be exactly as old. One you paused, or
+        started yourself, isn't: when in doubt it's yours."""
+        age = time.time() - since
+        return bool(st.get("outputActive")) and abs((st.get("outputDuration") or 0) / 1000 - age) <= 5 + age * 0.001
+
+    def carry_on(self) -> bool:
+        """After a restart: take the recording back if it's still the same one. False: OBS didn't answer yet, look again."""
+        b = self.before
+        try:
+            with OBS() as obs:
+                st = obs.call("GetRecordStatus")
+        except ConnectionRefusedError:         # OBS is closed, so nothing is being recorded
+            st = {}
+        except (OSError, OBSError) as e:
+            if time.time() < self.adopt_until:
+                return False
+            log("recording: couldn't ask OBS about the one from before:", repr(e))
+            st = {}
+        self.before = None
+        if self.is_ours(st, b["since"]):
+            g = self.db.get(b["id"]) or {}
+            # (the game may take a moment to be noticed again: give it that before ending the recording)
+            self.active[b["id"]] = {**{k: b[k] for k in ("series", "folder", "since")}, "marks": b.get("marks") or [], "started": True,
+                                    "seen": b.get("seen"), "hold": time.time() + 30}
+            self.status = {"recording": b["id"], "title": g.get("title") or b["series"], "since": b["since"], "highlights": len(b.get("marks") or [])}
+            log("recording: carrying on with", b["series"])
+        elif st.get("outputActive"):
+            self.note("OBS is still recording, but Gameshelf can't tell if it's the recording it started. Stop it in OBS when you're done.")
+        self._keep()
+        return True
 
     def start(self):
         global CURRENT
@@ -310,15 +378,22 @@ class Recorder:
                 log("recording:", repr(e))
 
     def tick(self):
-        now = set(self.running_games())
+        if self.before and not self.carry_on():
+            return
+        seen = set(self.running_games())
+        now = seen | ({self.starting()} - {None})          # recording from the moment you press Play, however long Steam takes
+        for gid, a in list(self.active.items()):
+            if gid in seen and not a.get("seen"):
+                a["seen"] = True
+                self._keep()
+            if gid not in now and time.time() >= a.get("hold", 0):
+                self.end(gid)
         for gid in now - set(self.active):
             g = self.db.get(gid)
             if g and self.settings(g).get("on"):
-                self.begin(g)
-        for gid in set(self.active) - now:
-            self.end(gid)
+                self.begin(g, gid in seen)
 
-    def begin(self, g: dict):
+    def begin(self, g: dict, seen: bool = True):
         rs = self.settings(g)
         series = safe_name(rs.get("series") or g["title"])
         try:
@@ -331,14 +406,15 @@ class Recorder:
                 if rs["profile"] in cols.get("sceneCollections", []) and cols.get("currentSceneCollectionName") != rs["profile"]:
                     obs.call("SetCurrentSceneCollection", {"sceneCollectionName": rs["profile"]})
                     time.sleep(1)
-            started = False
+            started, since = False, time.time()
             if not obs.call("GetRecordStatus").get("outputActive"):
                 obs.call("StartRecord")
-                started = True
+                started, since = True, time.time()
             folder = Path(obs.call("GetRecordDirectory").get("recordDirectory") or (HOME / "Videos")) / safe_name(g["title"])
             obs.close()
-            self.active[g["id"]] = {"series": series, "folder": str(folder), "since": time.time(), "started": started}
-            self.status = {"recording": g["id"], "title": g["title"], "since": time.time()}
+            self.active[g["id"]] = {"series": series, "folder": str(folder), "since": since, "started": started, "seen": seen}
+            self._keep()
+            self.status = {"recording": g["id"], "title": g["title"], "since": since}
             self.note(f"Recording {g['title']} with OBS." if started else f"OBS was already recording; leaving it to you for {g['title']}.")
         except (OSError, OBSError) as e:
             self.active[g["id"]] = {"failed": True}
@@ -358,27 +434,54 @@ class Recorder:
         marks = a.setdefault("marks", [])
         if not marks or at - marks[-1] >= 2:         # not twice for one press
             marks.append(round(at, 1))
+            self._keep()
             log(f"highlight {len(marks)} in {a['series']} at {stamp(at)}")
         self.status = {**self.status, "highlights": len(marks)}
         return {"at": at, "count": len(marks)}
 
     def end(self, gid: str):
+        self.saving.append(gid)
+        try:
+            move = self._stop(gid)
+        except BaseException:
+            self.saving.remove(gid)
+            raise
+
+        def run():
+            try:
+                move()
+            finally:
+                self.saving.remove(gid)
+        threading.Thread(target=run, daemon=True).start()
+
+    def _stop(self, gid: str):
+        """Stop recording this game. Returns what's left to do with the video."""
+        nothing = lambda: None  # noqa: E731
         a = self.active.pop(gid, {})
         self.status = {}
         if a.get("failed") or not a.get("started"):
-            return          # nothing started, or you were already recording yourself: leave your recording alone
+            return nothing          # nothing started, or you were already recording yourself: leave your recording alone
+        self._keep()
         g = self.db.get(gid) or {"title": gid}
+        never = not a.get("seen", True) and not a.get("marks")         # the game didn't start: that's a video of the desktop
         try:
             with OBS() as obs:
+                if never and not self.is_ours(obs.call("GetRecordStatus"), a["since"]):
+                    self.note(f"{g['title']} didn't start. OBS is left as it is, because its recording isn't the one Gameshelf started.")
+                    return nothing
                 out = obs.call("StopRecord").get("outputPath")
         except (OSError, OBSError) as e:
             self.note(f"Couldn't stop the recording of {g['title']}: {e}")
-            return
+            return nothing
         if not out:
-            return
+            return nothing
 
         def move():
             try:
+                if never:
+                    written(Path(out))
+                    self.note(f"{g['title']} didn't start, so its recording " + ("is in the Trash." if _trash(Path(out)) else f"is still at {out}"))
+                    return
                 dest = file_recording(out, Path(a["folder"]), a["series"])
                 rec = {"file": str(dest), "time": int(time.time()), "minutes": int((time.time() - a["since"]) // 60)}
                 if a.get("marks"):
@@ -391,7 +494,7 @@ class Recorder:
                 self.note(f"Saved the recording as {dest.name}.")
             except OSError as e:
                 self.note(f"Recording saved, but couldn't move it into {a['folder']}: {e}")
-        threading.Thread(target=move, daemon=True).start()
+        return move
 
 
 def obs_state() -> dict:

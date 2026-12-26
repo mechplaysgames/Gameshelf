@@ -196,11 +196,26 @@ def public(g: dict, full=False) -> dict:
     return out
 
 
-def running_games(launcher: "Launcher") -> list[str]:
-    ids = [gid for gid, p in launcher.running.items() if p.poll() is None]
+STARTING = 120      # how long a game may take to appear after Play when Steam, Heroic or Lutris starts it
+
+
+def seen_games(launcher: "Launcher") -> list[str]:
+    """Games that are really running, not only just launched."""
+    ids = [gid for gid, p in list(launcher.running.items()) if p.poll() is None]
     w = getattr(launcher, "watcher", None)
     if w:
-        ids += [gid for gid, t in w.active.items() if time.time() - t < 60 and gid not in ids]
+        ids += [gid for gid, t in list(w.active.items()) if time.time() - t < 60 and gid not in ids]
+    return ids
+
+
+def starting_game(launcher: "Launcher") -> str | None:
+    """The game Play was pressed for that hasn't been seen running yet. After STARTING seconds it isn't coming."""
+    wait = STARTING if getattr(launcher, "last_launch_store", False) else 8
+    return getattr(launcher, "last_launch_id", None) if time.time() - getattr(launcher, "last_launch", 0) < wait else None
+
+
+def running_games(launcher: "Launcher") -> list[str]:
+    ids = seen_games(launcher)
     if time.time() - getattr(launcher, "last_launch", 0) < 8:      # just launched: game window may not be up yet
         ids.append(getattr(launcher, "last_launch_id", ""))
     return list(dict.fromkeys(i for i in ids if i))

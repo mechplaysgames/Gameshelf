@@ -28,6 +28,7 @@ from gs_util import (
     in_game_mode,
     load_config,
     log,
+    names_file,
     PLATFORMS,
     report,
     retroarch_core,
@@ -400,6 +401,7 @@ class Launcher:
         self.started[gid] = time.time()
         self.last_proc = p
         self.last_launch, self.last_launch_id = time.time(), gid
+        self.last_launch_store = L0.get("type") not in ("file", "rom", "command")       # Steam, Heroic... start it: that can take a while
         start, mono = int(time.time()), time.monotonic()      # (monotonic stops while the PC sleeps)
         if g.get("installed"):
             self.db.update(gid, last_played=start)
@@ -573,11 +575,11 @@ class Launcher:
             hit = False
             if appid and ("reaper" in cmd and f"AppId={appid} " in cmd + " "):
                 hit = True
-            if not hit and path and (path + "/" in norm or norm.startswith(path)):
+            if not hit and path and (path + "/" in norm or norm.startswith(path)) and not (single and not names_file(path, norm)):
                 hit = True
-            if not hit and single and path in norm and not re.search(r"gameshelf(\.py)? launch ", norm):
+            if not hit and single and names_file(path, norm) and not re.search(r"gameshelf(\.py)? launch ", norm):
                 hit = True              # an emulator with this ROM open
-            if not hit and win and win in norm:
+            if not hit and win and names_file(win, norm):
                 try:                    # the same C:\\ path can exist in another prefix
                     env = Path(f"/proc/{pid}/environ").read_bytes().split(b"\0")
                     hit = any(kv.startswith(b"WINEPREFIX=") and os.path.realpath(os.fsdecode(kv[11:])) == prefix for kv in env)
@@ -985,9 +987,24 @@ class Updater(threading.Thread):
                 shutil.copytree(p, app / p.name)
         shutil.rmtree(app / "__pycache__", ignore_errors=True)
 
+    WAIT_MAX = 12 * 3600       # a store's game that seems to run for longer than this doesn't hold updates back any more
+
     def wait_for_games(self):
-        """Wait until no game we're tracking playtime for is running."""
-        while any(p.poll() is None for p in list(self.launcher.running.values())):
+        """Wait until no game is running, starting or being recorded. Games Gameshelf started itself: however long it takes.
+        For the others it goes by what it sees running, and that can be wrong (a game that left something behind)."""
+        import gs_obs  # noqa: PLC0415
+        from gs_view import running_games, starting_game  # noqa: PLC0415
+        t0 = time.monotonic()
+        while True:
+            if any(p.poll() is None for p in list(self.launcher.running.values())):
+                t0 = time.monotonic()
+            else:
+                rec = gs_obs.CURRENT
+                if not (running_games(self.launcher) or starting_game(self.launcher) or (rec and rec.busy())):
+                    return
+                if time.monotonic() - t0 > self.WAIT_MAX:
+                    log("update: waited 12 hours for a game that isn't Gameshelf's own - going on")
+                    return
             time.sleep(30)
 
     def restart(self):
