@@ -86,6 +86,7 @@ class Browser(unittest.TestCase):
         offline.start()
         self.addCleanup(offline.stop)
         self.now = int(time.time())
+        gs_server.GAMES_CACHE.clear()          # by library version, and every test has a library of its own
         self.db = DB(self.dir / "library.db")
         self.launcher = Launcher(self.db)
         for i in range(60):

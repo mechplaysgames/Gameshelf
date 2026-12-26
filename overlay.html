@@ -2,30 +2,41 @@
 <html lang="en"><head><meta charset="utf-8"><title>Gameshelf Overlay</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
-:root{--bg:#0d0f14;--card:#171b24;--line:#2a3040;--txt:#e9ecf3;--mute:#9aa3b6;--accent:#7c9cff;--bad:#ff6b6b}
+/* the same colors, sizes and highlight as couch mode (couch.html) */
+:root{--bg:#07090d;--txt:#f2f4f8;--mute:#9ba4b6;--accent:#ff9a4d;--card:#121620;--bad:#ff6b6b;
+  --u:clamp(10px,0.95vh,22px);--ts:1;--t:calc(var(--u)*var(--ts))}
+[data-theme="oled"]{--bg:#000;--card:#0b0d12}[data-theme="contrast"]{--bg:#000;--card:#000;--txt:#fff;--mute:#e2e2e2;--accent:#ffd400}
+[data-theme="ocean"]{--bg:#07111a;--accent:#37b6ff}[data-theme="forest"]{--bg:#0a100c;--accent:#6fce7c}[data-theme="violet"]{--bg:#0e0a16;--accent:#b48cff}
 *{box-sizing:border-box}
-html,body{margin:0;height:100%;background:transparent;color:var(--txt);font:16px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow:hidden;user-select:none}
-#dim{position:fixed;inset:0;background:#05070bcc;backdrop-filter:blur(6px);animation:in .15s ease-out}
-#panel{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(520px,92vw);background:var(--card);border:1px solid var(--line);
-  border-radius:18px;box-shadow:0 30px 80px #000c;padding:22px;animation:pop .16s ease-out}
+html,body{margin:0;height:100%;background:transparent;color:var(--txt);font:calc(var(--t)*1.7)/1.35 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow:hidden;user-select:none}
+#dim{position:fixed;inset:0;background:color-mix(in srgb,var(--bg) 78%,transparent);backdrop-filter:blur(6px);animation:in .15s ease-out}
+#panel{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(calc(var(--u)*56),92vw);max-height:98vh;overflow:hidden;background:var(--card);
+  border:1px solid #ffffff1a;border-radius:calc(var(--u)*2);box-shadow:0 30px 80px #000c;padding:calc(var(--u)*2.4) calc(var(--u)*2.6) calc(var(--u)*1.6);animation:pop .16s ease-out}
 @keyframes in{from{opacity:0}}@keyframes pop{from{opacity:0;transform:translate(-50%,-46%)}}
-.head{display:flex;gap:14px;align-items:center;margin-bottom:16px}
-.head img{width:64px;height:86px;object-fit:cover;border-radius:8px;background:#0003}
-.head h1{font-size:20px;margin:0 0 4px}
-.meta{color:var(--mute);font-size:14px}
+.head{display:flex;gap:calc(var(--u)*1.6);align-items:center;margin:0 calc(var(--u)*.4) calc(var(--u)*1.4)}
+.head img{width:calc(var(--u)*5.6);aspect-ratio:2/3;object-fit:cover;border-radius:calc(var(--u)*.7);background:#0003}
+.head h1{font-size:calc(var(--t)*2.4);line-height:1.2;margin:0 0 .15em}
+.meta{color:var(--mute);font-size:calc(var(--t)*1.5)}
 .rec{color:#ff5d5d;font-weight:600}
-button{display:flex;width:100%;align-items:center;gap:12px;margin:8px 0;padding:14px 16px;border-radius:12px;border:2px solid var(--line);
-  background:#1f2431;color:var(--txt);font:600 17px system-ui,sans-serif;cursor:pointer;text-align:left}
-button .k{margin-left:auto;color:var(--mute);font-weight:500;font-size:13px}
-button.sel{border-color:var(--accent);background:#25304a}
-button.danger.sel{border-color:var(--bad);background:#3a1f25}
-button:disabled{opacity:.5}
-.set{display:flex;align-items:center;gap:8px;margin:8px 0;padding:8px 10px 8px 16px;border-radius:12px;border:2px solid var(--line);font-weight:600;font-size:17px}
-.set.sel{border-color:var(--accent);background:#25304a}
-.set b{margin-left:auto;min-width:88px;text-align:center;font-variant-numeric:tabular-nums}
-.set button{width:40px;height:38px;margin:0;padding:0;justify-content:center;border-radius:9px;flex:none}
-#msg{min-height:20px;color:var(--mute);font-size:14px;text-align:center;margin-top:6px}
-.none{text-align:center;color:var(--mute);padding:20px}
+#panel>button,.set{display:flex;width:100%;align-items:center;gap:calc(var(--u)*1);min-height:calc(var(--t)*4.6);margin:calc(var(--u)*.4) 0;padding:calc(var(--u)*.5) calc(var(--u)*1.8);border-radius:calc(var(--u)*1);
+  border:3px solid transparent;background:none;color:var(--txt);font:600 calc(var(--t)*1.9)/1.2 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;text-align:left}
+#panel>button{cursor:pointer}
+#panel>.sel{background:var(--txt);color:#0b0d12}
+#panel>button.danger.sel{background:var(--bad);color:#fff}
+#panel>button:disabled{opacity:.5}
+#panel>button.danger{position:relative;margin-top:calc(var(--u)*1.6)}
+#panel>button.danger::before{content:"";position:absolute;left:0;right:0;top:calc(var(--u)*-1 - 3px);height:1px;background:#ffffff1f}
+.set{padding-right:calc(var(--u)*.8)}
+.set b{margin-left:auto;min-width:calc(var(--t)*7);text-align:center;font-variant-numeric:tabular-nums}
+.set button{width:calc(var(--t)*3.6);height:calc(var(--t)*3.4);padding:0;display:grid;place-items:center;border:0;border-radius:calc(var(--u)*.8);flex:none;background:#ffffff14;color:var(--mute);font:600 calc(var(--t)*1.4) system-ui,sans-serif;cursor:pointer}
+.set.sel button{background:#0b0d121f;color:#0b0d12}
+#msg{min-height:1.5em;color:var(--mute);font-size:calc(var(--t)*1.5);text-align:center;margin-top:calc(var(--u)*.6)}
+#msg:empty{min-height:0}
+#keys{display:flex;justify-content:flex-end;gap:calc(var(--u)*2.4);margin-top:calc(var(--u)*1);padding-top:calc(var(--u)*1.2);border-top:1px solid #ffffff1f;color:var(--mute);font-size:calc(var(--t)*1.6);font-weight:600;white-space:nowrap}
+.g{display:inline-grid;place-items:center;width:calc(var(--t)*2.8);height:calc(var(--t)*2.8);border-radius:50%;background:#ffffff1f;color:var(--txt);font-weight:800;font-size:calc(var(--t)*1.4);margin-right:calc(var(--u)*.7)}
+.g.pill{width:auto;padding:0 calc(var(--u)*1);border-radius:calc(var(--u)*.8)}
+.xa{background:#4caf50;color:#fff}.xb{background:#e53935;color:#fff}
+.none{text-align:center;color:var(--mute);padding:calc(var(--u)*2)}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}}
 [data-motion="less"] *,[data-motion="less"] *::before,[data-motion="less"] *::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}
 </style></head>
@@ -45,7 +56,7 @@ async function api(path, body) {
   return j;
 }
 let game = null, sel = 0, armed = false, busy = false, note = "";
-const say = (t) => { note = t; if ($("#msg")) $("#msg").textContent = t; };       // stays when the buttons are drawn again
+const say = (t) => { note = t; if ($("#msg")) { $("#msg").textContent = t; textSize(); } };       // stays when the buttons are drawn again
 const fmt = (s) => { const m = Math.floor(s / 60); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`; };
 
 // The app stops any navigation here and hides the overlay (nothing is loaded), and the game gets focus back. Not window.close(): that destroys the
@@ -83,7 +94,7 @@ function settings() {
     } }]),
     ...(live.hud === undefined ? [] : [{ id: "hud", label: "MangoHud", value: live.hud ? "On" : "Off", step: (d) => change("hud", d > 0), press: () => change("hud", !live.hud) }]),
     ...(live.game_volume === undefined ? [] : [vol("game_volume", "Game volume")]),
-    ...(live.volume === undefined ? [] : [vol("volume", "Volume")]),
+    ...(live.volume === undefined ? [] : [vol("volume", "System volume")]),
   ];
 }
 const waiting = {};          // the newest value of each setting that's still to be sent (a held button is faster than the PC)
@@ -116,28 +127,48 @@ function side(d) { const b = buttons()[sel]; if (b && b.step) b.step(d); }
 
 function buttons() {
   return [
-    { label: "▶ Resume", key: "B", act: resume },
+    { label: "▶ Resume", act: resume },
     ...settings(),
-    { label: armed ? "⏹ Press again to quit" : "⏹ Quit game", key: armed ? "A" : "", act: quit, danger: true, off: !game || busy },
-    ...(game && game.recording ? [{ label: game.highlights ? `★ Mark a highlight (${game.highlights} so far)` : "★ Mark a highlight", key: "", act: highlight }] : []),
-    { label: "☰ Go to Gameshelf", key: "", act: library },
+    ...(game && game.recording ? [{ label: game.highlights ? `★ Mark a highlight (${game.highlights} so far)` : "★ Mark a highlight", act: highlight }] : []),
+    { label: "☰ Go to Gameshelf", act: library },
+    ...(game ? [{ label: armed ? "⏹ Press again to quit" : "⏹ Quit game", act: quit, danger: true, off: busy }] : []),      // last, away from the rest
   ];
 }
 function render() {
   if (!game) {
-    $("#panel").innerHTML = `<div class="none">No game is running.</div>${btnHtml()}`;
+    $("#panel").innerHTML = `<div class="none">No game is running.</div>${btnHtml()}<div id="keys"></div>`;
+    keys();
     return;
   }
   $("#panel").innerHTML = `<div class="head"><img src="/img?id=${encodeURIComponent(game.id)}&k=cover" onerror="this.style.display='none'">
     <div><h1>${esc(game.title)}</h1><div class="meta">${game.since ? "Playing for " + fmt(Date.now() / 1000 - game.since) : "Playing"}
-    ${game.recording ? ' · <span class="rec">● Recording</span>' : ""}</div></div></div>${btnHtml()}<div id="msg">${esc(note)}</div>`;
+    ${game.recording ? ' · <span class="rec">● Recording</span>' : ""}</div></div></div>${btnHtml()}<div id="msg">${esc(note)}</div><div id="keys"></div>`;
+  keys();
+  textSize();
 }
 function btnHtml() {
   return buttons().map((b, i) => b.step ? `<div class="set ${i === sel ? "sel" : ""}" data-set="${b.id}" onmouseenter="sel=${i};mark()">${b.label}<b>${b.value}</b>
     <button aria-label="${b.label} down" onclick="sel=${i};side(-1)">◀</button><button aria-label="${b.label} up" onclick="sel=${i};side(1)">▶</button></div>` : `<button class="${i === sel ? "sel" : ""} ${b.danger ? "danger" : ""}" ${b.off ? "disabled" : ""}
-    onmouseenter="sel=${i};mark()" onclick="sel=${i};press()">${b.label}<span class="k">${b.key}</span></button>`).join("");
+    onmouseenter="sel=${i};mark()" onclick="sel=${i};press()">${b.label}</button>`).join("");
 }
-function mark() { document.querySelectorAll("#panel > button, #panel > .set").forEach((b, i) => b.classList.toggle("sel", i === sel)); }
+function mark() { document.querySelectorAll("#panel > button, #panel > .set").forEach((b, i) => b.classList.toggle("sel", i === sel)); keys(); }
+/* what the buttons do on this line, with your controller's symbols, like couch mode */
+let padKind = "xbox";
+const glyph = (b) => (padKind === "ps" ? `<span class="g">${{ a: "✕", b: "○" }[b]}</span>` : `<span class="g x${b}">${b.toUpperCase()}</span>`);
+function keys() {
+  const b = buttons()[sel] || {};
+  $("#keys").innerHTML = [...(b.step ? [`<span class="g pill">◀ ▶</span>Change`] : []), ...(!b.step || b.press ? [glyph("a") + "Select"] : []), glyph("b") + "Resume"].map((x) => `<span>${x}</span>`).join("");
+}
+/* the text size you picked in couch mode; Automatic is bigger on a TV */
+function textSize() {
+  let v = "";
+  try { v = localStorage.getItem("couch_text"); } catch {}
+  let ts = { normal: 1, large: 1.25, xl: 1.5 }[v] || (window.innerHeight >= 1000 ? 1.25 : 1);
+  const set = () => document.documentElement.style.setProperty("--ts", ts), p = $("#panel");
+  for (set(); ts > 0.8 && p.scrollHeight > p.clientHeight; set()) ts -= 0.05;        // smaller when it wouldn't all fit: Quit is at the bottom
+}
+textSize();
+window.addEventListener("resize", textSize);
 function move(d) { const n = buttons().length; sel = (sel + d + n) % n; if (armed && !buttons()[sel].danger) { armed = false; render(); } mark(); }
 function press() { const b = buttons()[sel]; if (!b || b.off) return; if (b.act) b.act(); else if (b.press) b.press(); }
 
@@ -162,6 +193,8 @@ function padLoop() {
   for (const p of navigator.getGamepads ? navigator.getGamepads() : []) {
     const q = p && (window.GSPad ? GSPad.read(p) : p.mapping === "standard" ? { buttons: p.buttons.map((x) => x.pressed), axes: p.axes } : null);
     if (!q) continue;                     // (also controllers the browser doesn't recognise, via padmap.js)
+    const kind = /28de/i.test(p.id) ? padKind : /054c|playstation|dualsense|dualshock|wireless controller \(/i.test(p.id) ? "ps" : "xbox";
+    if (kind !== padKind) { padKind = kind; if ($("#keys")) keys(); }
     const b = (i) => !!q.buttons[i];
     if (Math.abs(q.axes[1] || 0) < 0.3) centered[p.index] = true;      // ignore a stick until it has rested in the middle
     const ay = centered[p.index] ? q.axes[1] || 0 : 0;

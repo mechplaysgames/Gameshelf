@@ -15,6 +15,7 @@ img{display:block}
 #bd{position:fixed;inset:0;z-index:0}
 #bd div{position:absolute;inset:0;background:center/cover no-repeat;opacity:0;transition:opacity .6s ease}
 #bd div.on{opacity:1}
+[data-top] #bd div{inset:-6%;filter:blur(calc(var(--u)*2.5)) brightness(.6)}      /* the big tile shows the same art: only its colors behind it */
 #bd::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,color-mix(in srgb,var(--bg) 95%,transparent) 0%,color-mix(in srgb,var(--bg) 80%,transparent) 38%,color-mix(in srgb,var(--bg) 33%,transparent) 70%,color-mix(in srgb,var(--bg) 60%,transparent) 100%),
   linear-gradient(0deg,var(--bg) 0%,color-mix(in srgb,var(--bg) 0%,transparent) 45%)}
 /* top bar */
@@ -45,10 +46,25 @@ img{display:block}
 [data-info="library"] #info h1{font-size:calc(var(--u)*3.4)}
 [data-info="library"] #info .meta{margin:0;flex:0 0 auto}
 /* hero */
-.hero{height:calc(var(--u)*44);padding:calc(var(--u)*4) calc(var(--u)*5) 0;display:flex;flex-direction:column;justify-content:flex-end}
+.hero{height:calc(var(--u)*44);padding:calc(var(--u)*4) calc(var(--u)*5) 0;display:flex;align-items:flex-end;justify-content:space-between;gap:calc(var(--u)*4)}
+.hero .txt{min-width:0;flex:1}
+.hero .tile{flex:0 0 auto;width:min(calc(var(--u)*68),44vw);border-radius:calc(var(--u)*1.6);box-shadow:0 20px 60px #000c}
+/* wide art: the last game on Home, and the recomps shelf */
+.wide{aspect-ratio:16/9;overflow:hidden;position:relative;background:var(--card) center/cover no-repeat}
+.wide .fill{position:absolute;inset:-8%;background:center/cover no-repeat;filter:blur(calc(var(--u)*1.6)) brightness(.55)}
+.wide .art{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.wide .art.box{object-fit:contain;padding:6% 0}
+.card.wide{width:calc(var(--u)*36);aspect-ratio:16/9}
+.card.wide.f.foc{transform:scale(1.035)}
+.card.wide .art.box{width:42%;left:4%;right:auto}
+.card.wide .name{position:absolute;inset:auto 0 0 0;padding:calc(var(--u)*5) calc(var(--u)*1.6) calc(var(--u)*1.3);background:linear-gradient(0deg,#000d,#0000);display:flex}
+.card.wide .box~.name{inset:0 0 0 44%;padding:calc(var(--u)*1.6);background:none;align-items:center}
+.card.wide .name img{width:auto;height:auto;max-width:70%;max-height:calc(var(--u)*6);object-fit:contain;object-position:left bottom;filter:drop-shadow(0 3px 10px #000)}
+.card.wide .box~.name img{max-width:100%}
+.card.wide .name span{font-size:calc(var(--u)*2.3);font-weight:800;line-height:1.15;color:#fff;text-shadow:0 2px 10px #000;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .kicker{color:var(--accent);font-weight:700;letter-spacing:.08em;text-transform:uppercase;font-size:calc(var(--t)*1.5);margin-bottom:calc(var(--u)*1)}
-.hero .logo{max-width:min(46vw,calc(var(--u)*70));max-height:calc(var(--u)*16);object-fit:contain;object-position:left bottom;filter:drop-shadow(0 6px 20px #000c)}
-.hero h1{font-size:calc(var(--u)*6);margin:0;line-height:1.05;max-width:60vw;text-shadow:0 4px 30px #000}
+.hero .logo{max-width:min(100%,calc(var(--u)*70));max-height:calc(var(--u)*16);object-fit:contain;object-position:left bottom;filter:drop-shadow(0 6px 20px #000c)}
+.hero h1{font-size:calc(var(--u)*6);margin:0;line-height:1.05;text-shadow:0 4px 30px #000}
 .meta{color:#cfd5e2;margin:calc(var(--u)*1.4) 0 calc(var(--u)*2);font-size:calc(var(--t)*1.8)}
 .meta b{color:var(--txt)}
 .btns{display:flex;gap:calc(var(--u)*1.4)}
@@ -100,7 +116,7 @@ img{display:block}
 .gp .btns{flex-wrap:wrap}
 /* the cover never gets taller than the page: --r is its shape, width over height */
 .gp .side img{width:min(calc(var(--u)*46),calc((100vh - var(--u)*24)*var(--r,.667)));border-radius:calc(var(--u)*1.2);box-shadow:0 20px 60px #000c}
-.gp .desc{color:#c3cad8;max-width:60ch;display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden;margin:calc(var(--u)*1.6) 0 0;font-size:calc(var(--t)*1.7)}
+.gp .desc{color:#c3cad8;max-width:60ch;display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden;margin:calc(var(--u)*2.4) 0 0;font-size:calc(var(--t)*1.7)}
 .stats{display:flex;gap:calc(var(--u)*4);margin:calc(var(--u)*2.4) 0 0}
 .stat .v{font-size:calc(var(--t)*2.6);font-weight:800}
 .stat .k{color:var(--mute);font-size:calc(var(--t)*1.4);text-transform:uppercase;letter-spacing:.06em}
@@ -216,6 +232,26 @@ function cardHTML(g, i) {
   const kb = g.controller === "none" ? '<span class="kb" title="Keyboard and mouse">⌨</span>' : g.controller === "partial" ? '<span class="kb" title="Partial controller support">◐</span>' : "";
   return `<div class="card f" data-id="${esc(g.id)}" style="--c1:${c1};--c2:${c2}">${art || tcardHTML(g)}${run ? '<span class="run">PLAYING</span>' : ""}${S.recording === g.id ? '<span class="rec"></span>' : ""}${kb}</div>`;
 }
+/* Wide art, for the last game on Home and the recomps shelf: the game's banner, or its cover on a blurred copy of itself. */
+function wideArt(g) {
+  const box = g.cover ? `<div class="fill" style="background-image:url(&quot;${esc(thumb(g.cover, 1))}&quot;)"></div><img class="art box" decoding="async" src="${esc(thumb(g.cover, 2))}" onerror="this.remove()">` : "";
+  return g.hero ? `<img class="art" decoding="async" src="${esc(g.hero)}" data-id="${esc(g.id)}" onerror="wideFail(this)">` : box;
+}
+function wideFail(img) {                       // no banner after all: its cover
+  const g = byId(img.dataset.id);
+  img.outerHTML = g ? wideArt({ ...g, hero: null }) : "";
+}
+const plainTitle = (t) => t.replace(/\s*\((?:PC Port|Recomp)\)$/i, "");
+function wideCardHTML(g) {
+  if (!g.hero && !g.cover) return cardHTML(g).replace('class="card f"', 'class="card wide f"');
+  const run = S.running.some((r) => r.id === g.id), name = esc(plainTitle(g.title));
+  return `<div class="card wide f" data-id="${esc(g.id)}">${wideArt(g)}<div class="name">${g.logo ? `<img src="${esc(g.logo)}" alt="${name}" onerror="nameFail(this)">` : `<span>${name}</span>`}</div>${run ? '<span class="run">PLAYING</span>' : ""}${S.recording === g.id ? '<span class="rec"></span>' : ""}</div>`;
+}
+function nameFail(img) {
+  const s = document.createElement("span");
+  s.textContent = img.alt;
+  img.replaceWith(s);
+}
 const tcardHTML = (g) => `<div class="tcard"><span class="p">${esc(g.platform || "")}</span><span class="t">${esc(g.title)}</span></div>`;
 function tcard(card) {
   const g = byId(card.dataset.id);
@@ -277,26 +313,32 @@ function setTab(t) {
 function show(view, opts = {}) {
   S.view = view;
   showInfo(null, "");
+  document.body.removeAttribute("data-top");
   $("#letter").style.display = view === "library" ? "block" : "none";
   ({ home: renderHome, library: renderLibrary, search: renderSearch, game: renderGame })[view](opts);
   hints();
   if (!opts.keepFocus) focusFirst();
 }
-function rows() {
+const CONTINUE = 6;
+const PORTS = "Recomps & ports";
+function rows(top) {                           // top: the game in the big tile, which isn't repeated right below it
   const L = lib();
   const out = [];
-  const played = L.filter((g) => g.last_played).sort((a, b) => b.last_played - a.last_played);
-  if (played.length) out.push(["Continue playing", played.slice(0, 15)]);
+  const played = L.filter((g) => g.last_played && g !== top).sort((a, b) => b.last_played - a.last_played);
+  if (played.length) out.push(["Continue playing", played.slice(0, CONTINUE)]);
   const series = L.filter((g) => g.parts || g.record_on).sort((a, b) => (b.last_recorded || 0) - (a.last_recorded || 0));
   if (series.length) out.push(["Your series", series]);
   const fav = L.filter((g) => g.favorite);
   if (fav.length) out.push(["Favorites", fav]);
+  const ports = L.filter((g) => g.port).sort((a, b) => (b.last_played || 0) - (a.last_played || 0) || byName(a, b));
+  if (ports.length) out.push([PORTS, ports]);
   const added = [...L].filter((g) => g.added_at).sort((a, b) => b.added_at - a.added_at).slice(0, 15);
   if (added.length) out.push(["Recently added", added]);
-  const plats = [...new Set(L.map((g) => g.platform))].sort((a, b) => (a === "PC") - (b === "PC") || a.localeCompare(b));
+  const rest = L.filter((g) => !g.port);        // recomps have their own shelf
+  const plats = [...new Set(rest.map((g) => g.platform))].sort((a, b) => (a === "PC") - (b === "PC") || a.localeCompare(b));
   for (const p of plats) {
     const pad = (g) => (g.controller === "none" ? 2 : g.controller === "partial" ? 1 : 0);      // controller-friendly games first
-    const list = L.filter((g) => g.platform === p).sort((a, b) => pad(a) - pad(b) || (b.last_played || 0) - (a.last_played || 0) || a.title.localeCompare(b.title));
+    const list = rest.filter((g) => g.platform === p).sort((a, b) => pad(a) - pad(b) || (b.last_played || 0) - (a.last_played || 0) || a.title.localeCompare(b.title));
     out.push([p, list.slice(0, 40)]);
   }
   return out;
@@ -305,7 +347,7 @@ function heroGame() {
   const run = S.running[0] && byId(S.running[0].id);
   if (run) return [run, "Playing now"];
   const last = lib().filter((g) => g.last_played).sort((a, b) => b.last_played - a.last_played)[0];
-  return last ? [last, "Continue playing"] : [lib()[0], "Your library"];
+  return last ? [last, "Jump back in"] : [lib()[0], "Your library"];
 }
 function details(g) {
   const run = S.running.find((r) => r.id === g.id);
@@ -350,15 +392,15 @@ function heroHTML(g, kicker) {
   if (!g) return `<div class="hero"><h1>Welcome</h1><div class="meta">Add games in the full Gameshelf (Start → Exit to desktop).</div></div>`;
   const run = S.running.find((r) => r.id === g.id);
   const title = g.logo ? `<img class="logo" src="${esc(g.logo)}" alt="${esc(g.title)}" onerror="logoFail(this)">` : `<h1>${esc(g.title)}</h1>`;
-  return `<div class="hero"><div class="kicker">${esc(kicker)}</div>${title}<div class="meta">${details(g)}</div>
+  return `<div class="hero"><div class="txt"><div class="kicker">${esc(kicker)}</div>${title}<div class="meta">${details(g)}</div>
     <div class="btns">${run ? `<div class="btn danger f" data-act="quit" data-id="${esc(g.id)}">⏹ Quit game</div>` :
       `<div class="btn primary f" data-act="play" data-id="${esc(g.id)}">▶ ${g.last_played ? "Resume" : "Play"}</div>`}
-    <div class="btn f" data-act="open" data-id="${esc(g.id)}">Details</div></div></div>`;
+    <div class="btn f" data-act="open" data-id="${esc(g.id)}">Details</div></div></div>${g.hero || g.cover ? `<div class="wide tile">${wideArt(g)}</div>` : ""}</div>`;
 }
 function renderHome() {
   const [hg, kick] = heroGame();
-  $("#scroll").innerHTML = heroHTML(hg, kick) + rows().map(([name, list]) =>
-    `<section class="row" data-row="${esc(name)}"><h2>${esc(name)}</h2><div class="strip">${list.map(cardHTML).join("")}</div></section>`).join("") + '<div style="height:20vh"></div>';
+  $("#scroll").innerHTML = heroHTML(hg, kick) + rows(hg).map(([name, list]) =>
+    `<section class="row" data-row="${esc(name)}"><h2>${esc(name)}</h2><div class="strip">${list.map(name === PORTS ? wideCardHTML : cardHTML).join("")}</div></section>`).join("") + '<div style="height:20vh"></div>';
   backdrop(hg);
 }
 function renderLibrary() {
@@ -399,12 +441,12 @@ async function renderGame(opts) {
       ${g.last_played ? `<div class="stat"><div class="v">${ago(g.last_played)}</div><div class="k">Last played</div></div>` : ""}
       ${last ? `<div class="stat"><div class="v">${last}</div><div class="k">Last session</div></div>` : ""}
       ${g.parts ? `<div class="stat"><div class="v">${g.parts}</div><div class="k">Parts recorded</div></div>` : ""}
+      ${g.record && g.record.on ? `<div class="stat"><div class="v">● On</div><div class="k">OBS recording</div></div>` : ""}
       ${g.controller ? `<div class="stat"><div class="v">${{ full: "🎮 Full", partial: "◐ Partial", none: "⌨ None" }[g.controller]}</div><div class="k">Controller support</div></div>` : ""}</div>
-    ${g.description ? `<p class="desc">${esc(g.description.replace(/<[^>]+>/g, " "))}</p>` : ""}
     <div class="btns" style="margin-top:calc(var(--u)*3)">${run ? `<div class="btn danger f" data-act="quit" data-id="${esc(g.id)}">⏹ Quit game</div>` : `<div class="btn primary f" data-act="play" data-id="${esc(g.id)}">▶ Play</div>`}
       <div class="btn f" data-act="fav" data-id="${esc(g.id)}">${g.favorite ? "★ Favorite" : "☆ Favorite"}</div>
-      <div class="btn f" data-act="rec" data-id="${esc(g.id)}">${g.record && g.record.on ? "● Recording on" : "○ Record with OBS"}</div>
       <div class="btn f" data-act="more" data-id="${esc(g.id)}">More…</div></div>
+    ${g.description ? `<p class="desc">${esc(g.description.replace(/<[^>]+>/g, " "))}</p>` : ""}
     ${recs ? `<div class="parts">Recent parts:<br>${recs}</div>` : ""}</div>
     <div class="side">${g.cover ? `<img decoding="async" src="${esc(thumb(g.cover, 2))}" onload="this.style.setProperty('--r', this.naturalWidth / this.naturalHeight)" onerror="this.remove()">` : ""}</div></div>`;
   backdrop(g);
@@ -440,6 +482,7 @@ function setFocus(el, quiet) {
   const g = el.classList.contains("card") ? byId(el.dataset.id) : null;
   const where = g && (S.view === "home" || S.view === "library") ? S.view : "";
   showInfo(g, where);
+  document.body.toggleAttribute("data-top", S.view === "home" && !where && !!$(".hero .tile"));
   if (S.view === "search") $(".sinfo").innerHTML = g ? `<h1>${esc(g.title)}</h1><div class="meta">${details(g)}</div>` : "";
   if (main.contains(el)) {
     const results = el.closest(".results");            // in Search only the results move: the keyboard stays
@@ -515,13 +558,6 @@ async function press() {
       await renderGame({ id, keepFocus: true });
       return refocus(`[data-act="fav"]`);
     }
-    case "rec": {
-      const on = !(S.cur.record && S.cur.record.on);
-      await api("/api/game/record", { id, on, profile: (S.cur.record || {}).profile || "", series: (S.cur.record || {}).series || "" });
-      toast(on ? "OBS will record every time you play this" : "Recording off");
-      await renderGame({ id, keepFocus: true });
-      return refocus(`[data-act="rec"]`);
-    }
     case "more": return moreMenu(id);
     case "sort": return sheet("Sort by", Object.entries(SORTS).map(([k, v]) => ({ k: "sort:" + k, label: v[0], right: k === S.sort ? "✓" : "" })));
     case "only": return sheet("Show", Object.entries(ONLY).map(([k, v]) => ({ k: "only:" + k, label: v[0], right: k === S.only ? "✓" : String(lib().filter(v[1]).length) })));
@@ -536,7 +572,9 @@ function place() {
 function cardAt(p) {
   if (!p) return null;
   const all = $$(`#scroll .card[data-id="${CSS.escape(p.id)}"]`);
-  return all.find((c) => c.closest(".row") && c.closest(".row").dataset.row === p.row) || all[0];
+  const same = all.find((c) => c.closest(".row") && c.closest(".row").dataset.row === p.row);
+  // you just played it, so it moved from its row to the big tile
+  return same || (S.view === "home" && (heroGame()[0] || {}).id === p.id && $(".hero .f")) || all[0];
 }
 function openGame(id) {
   S.back.push({ view: S.view, at: place() });
@@ -653,8 +691,10 @@ function powerMenu() {
 }
 function moreMenu(id) {
   const run = S.running.find((r) => r.id === id);
+  const rec = !!(S.cur && S.cur.record && S.cur.record.on);
   sheet((byId(id) || S.cur || {}).title || "More", [
     ...(run ? [{ k: "quit:" + id, label: "⏹ Quit game", danger: true }] : []),
+    { k: "record:" + id, label: rec ? "● Stop recording it with OBS" : "○ Record it with OBS", right: rec ? "On" : "Off" },
     { k: "full:" + id, label: "Open in full Gameshelf", right: "settings, logs, versions" },
     { k: "close", label: "Close" },
   ]);
@@ -733,6 +773,14 @@ async function menuAction(k, el) {
   }
   if (k === "desktop") return (location.href = "/?desktop=1");
   if (k.startsWith("full:")) return (location.href = "/?desktop=1&game=" + encodeURIComponent(k.slice(5)));
+  if (k.startsWith("record:")) {
+    const id = k.slice(7), r = (S.cur && S.cur.record) || {};
+    closeSheet();
+    await api("/api/game/record", { id, on: !r.on, profile: r.profile || "", series: r.series || "" });
+    toast(r.on ? "Recording off" : "OBS will record every time you play this");
+    await renderGame({ id, keepFocus: true });
+    return refocus('[data-act="more"]');
+  }
   if (k.startsWith("quit:")) { closeSheet(); const b = $(`#scroll [data-act="quit"]`); if (b) { armed = k.slice(5); return quitGame(k.slice(5), b); } return; }
   if (["sleep", "restart", "shutdown"].includes(k)) {
     if (k !== "sleep" && powerArmed !== k) {

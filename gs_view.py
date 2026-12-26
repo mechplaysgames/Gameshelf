@@ -150,6 +150,7 @@ def public(g: dict, full=False) -> dict:
     out["features_manual"] = _ex.get("features_manual") or {}
     out["mature"] = is_mature(g, _ex)
     out["auto_hidden"] = bool(_ex.get("auto_hidden"))
+    out["port"] = is_port(g)                                    # couch mode: the recomps shelf
     out["kids_ok"], out["kids_hidden"] = bool(_ex.get("kids_ok")), bool(_ex.get("kids_hidden"))
     out["ps2_widescreen"] = _ex.get("ps2_widescreen") or "default"
     out["share_hide"] = bool(_ex.get("share_hide"))

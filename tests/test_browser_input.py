@@ -214,7 +214,55 @@ class Input(tb.Browser):
         self.pg.wait_for_timeout(3300)
         self.assertNotIn("again", self.js("$('[data-menu=restart]').textContent"))
 
+    def test_couch_home_repeats_fewer_games(self):
+        self.db.update("manual:3", last_played=self.now, favorite=1)
+        self.couch(1920, 1080)
+        row = lambda n: self.js(f"$$('.row').filter((r) => r.dataset.row === '{n}').flatMap((r) => [...r.querySelectorAll('.card')].map((c) => c.dataset.id))")     # noqa: E731
+        self.assertEqual(self.js("$('.hero .btn').dataset.id"), "manual:3")
+        self.assertTrue(self.js("!!$('.hero .tile img')"))                    # the last game has the big tile...
+        self.assertEqual(row("Continue playing"), [f"manual:{i}" for i in (59, 58, 57, 56, 55, 54)])     # ...and isn't repeated below it
+        self.assertIn("manual:3", row("Favorites"))
+        ports = row("Recomps & ports")
+        self.assertEqual(ports[0], "manual:3")
+        self.assertEqual(len(ports), 30)                                      # the recomps have their own shelf, not also the PC one
+        self.assertEqual(row("PC"), [])
+        self.assertEqual(len(row("PlayStation 2")), 30)
+        self.assertTrue(self.js("$$('.card.wide').every((c) => c.querySelector('.name').textContent && !/PC Port/.test(c.textContent))"))
+        self.playing("manual:59")                                             # start a game from its row
+        self.js("setFocus($('.row[data-row=\"Continue playing\"] .card'), true)")
+        self.until(lambda: self.js("$('.hero .btn').dataset.act === 'quit' && foc === $('.hero .btn')"), "you follow it to the big tile")
+
+    def test_couch_record_is_under_more(self):
+        self.couch(1280, 800)
+        self.js("void openGame('manual:3')")
+        self.until(lambda: self.js("!!$('.gp') && foc.dataset.act === 'play'"), "its page")
+        self.assertEqual(self.js("$$('.gp .btn').map((b) => b.dataset.act)"), ["play", "fav", "more"])
+        for on in (True, False):
+            self.js("setFocus($('[data-act=more]'), true); void press()")
+            self.js("void menuAction('record:manual:3')")
+            self.until(lambda: bool((self.extra(3).get("record") or {}).get("on")) == on, f"recording {on}")
+            self.until(lambda: self.js("$('.gp').innerText.toUpperCase().includes('OBS RECORDING')") == on, "its page says so")
+            self.until(lambda: self.js("!!foc && foc.dataset.act === 'more'"), "back on More")
+
     # ---- the overlay
+    def test_overlay_quit_is_last_and_always_fits(self):
+        for w, h, text in ((1920, 1080, "auto"), (1280, 720, "xl")):
+            o = self.pg = self.page(self.cx)
+            o.set_viewport_size({"width": w, "height": h})
+            o.add_init_script(PAD.replace("045e", "054c") + f"localStorage.setItem('couch_text', '{text}');")
+            o.route("**/api/status", lambda r: r.fulfill(content_type="application/json", body=json.dumps(
+                {"running": [{"id": "manual:3", "title": "X", "can_quit": True, "since": 1}], "recording": {"recording": "manual:3"}})))
+            o.route("**/api/live**", lambda r: r.fulfill(content_type="application/json", body=json.dumps(
+                {"fps": 60, "fps_steps": [30, 60, 0], "hud": False, "volume": 50, "game_volume": 100})))
+            o.goto(self.url + "/overlay")
+            o.wait_for_selector("[data-set=volume]")
+            self.assertIn("System volume", o.inner_text("[data-set=volume]"))
+            o.keyboard.press("ArrowUp")                                       # up from the first line: the last one
+            self.assertIn("Quit game", o.inner_text("#panel .sel"))
+            self.js("say('Something to say')")
+            self.assertLessEqual(self.js("$('#panel').scrollHeight - $('#panel').clientHeight"), 0)
+            self.until(lambda: "✕" in o.inner_text("#keys"), "PlayStation symbols for a PlayStation controller")
+
     def test_overlay_says_why_a_game_wont_quit(self):
         o = self.pg = self.page(self.cx)
         o.route("**/api/status", lambda r: r.fulfill(content_type="application/json", body=json.dumps({"running": [{"id": "manual:3", "title": "X", "can_quit": True, "since": 1}]})))
