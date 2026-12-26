@@ -5,7 +5,7 @@ from unittest import mock
 
 import _env
 from gs_db import DB
-from gs_sources import Library, find_launch_candidates, import_roms, lutris_game_file
+from gs_sources import Library, find_launch_candidates, folder_state, import_roms, lutris_game_file
 from gs_util import update_config
 
 
@@ -31,6 +31,14 @@ class Scan(unittest.TestCase):
         self.assertEqual(self.games["Hollow Knight"]["source"], "folder")
         self.assertEqual(self.games["Super Metroid"]["source"], "rom")
         self.assertEqual(self.games["Super Metroid"]["platform"], "Super Nintendo")
+
+    def test_each_folder_says_if_its_there_and_how_many_games(self):
+        ps2, snes, gone = str(_env.HOME / "Emulation/roms/ps2"), str(_env.HOME / "Emulation/roms/snes"), str(_env.HOME / "not-mounted")
+        count = {p: sum(g["source"] == "rom" and g["path"].startswith(p + "/") for g in self.games.values()) for p in (ps2, snes)}
+        self.assertGreater(count[ps2], 0)
+        got = folder_state(self.db, [{"path": ps2, "type": "roms", "platform": "ps2"}, {"path": snes + "/", "type": "roms", "platform": "snes"},
+                                     {"path": snes, "type": "roms", "platform": "ps2"}, {"path": gone, "type": "games"}, {"path": ""}])
+        self.assertEqual([(f["found"], f["games"]) for f in got], [(True, count[ps2]), (True, count[snes]), (True, 0), (False, 0), (False, 0)])
 
     def test_bios_files_are_not_games(self):
         self.assertFalse(any("scph" in t.lower() for t in self.games))

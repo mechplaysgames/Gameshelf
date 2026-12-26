@@ -2,7 +2,10 @@
 import json
 import time
 
+import _env
+import gs_util
 import test_browser as tb
+from gs_sources import G
 from gs_view import running_games as really_running
 from test_browser import PAD
 from unittest import mock
@@ -141,6 +144,189 @@ class Input(tb.Browser):
         ms = self.js("(() => { const t = performance.now(); for (let i = 0; i < 4; i++) padMove('down'); return (performance.now() - t) / 4; })()")
         self.assertLess(ms, 250)                  # it took about a second for each press
         self.assertTrue(self.js("!!document.activeElement.closest('.card')"))
+
+    # ---- the controller on a game's page
+    def spy(self):
+        """Note every Play the page asks for, and start nothing."""
+        self.plays = []
+        self.pg.route("**/api/launch", lambda r: (self.plays.append(json.loads(r.request.post_data)["id"]), r.fulfill(content_type="application/json", body='{"result": "started"}')))
+
+    def on(self):
+        return self.js("(document.activeElement.closest('#detail,#modal') || {}).id + ' ' + document.activeElement.textContent.trim()")
+
+    def by_pad(self):
+        """Open a game from the library with the controller."""
+        self.desk()
+        self.connect()
+        self.spy()
+        self.tap(13)
+        gid = self.js("document.activeElement.dataset.id")
+        self.tap(0)
+        self.until(lambda: self.on() == "detail ▶ Play", "Play is highlighted")
+        return gid
+
+    def test_a_plays_only_when_play_is_highlighted(self):
+        gid = self.by_pad()
+        self.tap(1)
+        self.until(lambda: self.js("document.activeElement.dataset.id") == gid, "B goes back to the game in the list")
+        self.tap(0)
+        self.until(lambda: self.on() == "detail ▶ Play", "open again")
+        self.tap(8)                                                         # Select: Settings, over the game's page
+        self.pg.wait_for_selector("#setsaved")
+        self.pg.wait_for_timeout(100)
+        self.tap(3)                                                         # Y: not the game behind it
+        self.js("padFocus([...document.querySelectorAll('#sheet .tab')].find((t) => t.textContent === 'Look'))")
+        self.tap(0)
+        self.assertEqual(self.js("$('#sheet .tab.on').textContent"), "Look")
+        self.js("document.activeElement.blur()")
+        self.tap(0)                                                         # nothing highlighted: that comes first
+        self.assertTrue(self.js("!!document.activeElement.closest('#modal')"))
+        self.tap(1)
+        self.until(lambda: not self.js("$('#modal').classList.contains('show')"), "B closes it")
+        self.assertEqual(self.plays, [])
+        self.assertFalse(self.db.get(gid)["favorite"])
+        self.js("padFocus($('#detail .play'))")
+        self.tap(0)
+        self.until(lambda: self.plays == [gid], "Play plays")
+
+    def test_the_highlight_stays_after_a_change(self):
+        gid = self.by_pad()
+        self.tap(15)
+        self.tap(0)
+        self.until(lambda: self.on() == "detail ★ Favorited", "still on it")
+        self.assertTrue(self.js("document.activeElement.classList.contains('padfocus')"))
+        self.tap(0)
+        self.until(lambda: self.on() == "detail ☆ Favorite", "and off again")
+        self.js("padFocus($('#detail .sec select'))")
+        for want in ("playing", "backlog", "beaten"):
+            self.tap(0)
+            self.until(lambda want=want: self.db.get(gid)["status"] == want and self.js("S.cur.status") == want, want)
+            self.until(lambda: self.js("document.activeElement.matches('#detail .sec select')"), "still on the status")
+        self.js("padFocus(document.querySelectorAll('.stars b')[2])")
+        self.tap(0)
+        self.until(lambda: self.js("document.activeElement === document.querySelectorAll('.stars b')[2]"), "still on the star")
+        self.tap(3)
+        self.until(lambda: self.db.get(gid)["favorite"], "Y")
+        self.pg.wait_for_timeout(300)
+        self.js("padFocus($('#morebtn'))")
+        self.tap(0)
+        self.js("padFocus([...document.querySelectorAll('.moremenu button')].find((b) => /Add to plan/.test(b.textContent)))")
+        self.tap(0)
+        self.until(lambda: self.js("document.activeElement.id") == "morebtn", "the menu closed: its button")
+        self.assertEqual(self.plays, [])
+
+    def test_two_collections_by_keyboard(self):
+        self.open()
+        self.spy()
+        self.game(5)
+        self.pg.click("#detail input[list=colls]")
+        self.pg.keyboard.type("RPG")
+        self.pg.keyboard.press("Enter")
+        self.pg.keyboard.type("Co-op")
+        self.pg.keyboard.press("Enter")
+        self.until(lambda: self.js("S.cur.collections.join()") == "Co-op,RPG", "both")
+        self.pg.keyboard.type("Thi")
+        self.js("void reopenGame()")
+        self.pg.wait_for_timeout(500)
+        self.pg.keyboard.type("rd")                                         # the page was drawn again while you typed
+        self.pg.keyboard.press("Enter")
+        self.until(lambda: self.js("S.cur.collections.join()") == "Co-op,RPG,Third", "and a third")
+        self.assertEqual(self.plays, [])
+
+    def test_a_window_goes_back_to_its_button_after_a_redraw(self):
+        self.open()
+        self.game(5)
+        self.pg.click('#detail button:has-text("Edit")')
+        self.pg.wait_for_selector("#e_title")
+        self.pg.wait_for_timeout(100)
+        self.js("reopenGame()")
+        self.assertEqual(self.js("document.activeElement.id"), "e_title")
+        self.pg.keyboard.press("Escape")
+        self.assertEqual(self.js("document.activeElement.textContent"), "✎ Edit")
+
+    # ---- game folders in Settings
+    def test_game_folders_say_whats_there_and_come_back(self):
+        roms = self.dir / "drive"
+        for n in ("A", "B"):
+            _env.write(roms / f"{n}.iso")
+            f = str(roms / f"{n}.iso")
+            g = G("rom", f"ps1:{f}", n, store="Emulated", platform="PlayStation", path=f, launch={"type": "rom", "platform": "ps1", "file": f})
+            g["installed"] = 1
+            self.db.insert(g)
+        first = {"path": str(self.dir / "gone"), "type": "games"}
+        gs_util.update_config(folders=[first, {"path": str(roms), "type": "roms", "platform": "ps1"}])
+        self.open()
+        self.settings()
+        self.pg.click('#sheet .tab:has-text("Game folders")')
+        notes = lambda: self.js("[...document.querySelectorAll('.fnote')].map((x) => x.textContent)")     # noqa: E731
+        self.until(lambda: notes() == ["Not found (is the drive mounted?)", "2 games"], "what's there")
+        self.pg.fill("#flist .frow:nth-child(2) input", str(roms) + "x")
+        self.pg.keyboard.press("Tab")
+        self.until(lambda: "no folder at" in self.js("$('#setsaved').textContent"), "it says so")
+        self.assertEqual(self.cfg()["folders"][1]["path"], str(roms) + "x")                  # still saved
+        self.assertTrue(notes()[1].startswith("Not found"))
+        self.pg.fill("#flist .frow:nth-child(2) input", str(roms))
+        self.pg.keyboard.press("Tab")
+        self.until(lambda: notes()[1] == "2 games" and "Saved" in self.js("$('#setsaved').textContent"), "back")
+        for shut in (False, True):                       # Undo with the window open, and after closing it
+            self.pg.click("#flist .frow:nth-child(2) button")
+            self.until(lambda: len(self.cfg()["folders"]) == 1, "removed")
+            if shut:
+                self.pg.click('#sheet footer button:has-text("Done")')
+            self.pg.click("#toast button")
+            self.until(lambda: self.cfg()["folders"] == [first, {"path": str(roms), "type": "roms", "platform": "ps1"}], "path, type and console")
+            if not shut:
+                self.until(lambda: self.js("document.querySelectorAll('#flist .frow').length") == 2, "back in the list")
+
+    # ---- why a game didn't start, in couch mode
+    def test_couch_says_why_a_game_didnt_start(self):
+        self.db.update("manual:3", launch=json.dumps({"type": "command", "command": "sh -c 'echo EasyAntiCheat launcher error; exit 1'"}))
+        self.launcher.note("Something from before")
+        c = self.couch(1920, 1080)
+        self.js("void openGame('manual:3')")
+        self.until(lambda: self.js("foc && S.view + foc.dataset.act + foc.dataset.id") == "gameplaymanual:3", "its page")
+        self.tap(0)
+        t = time.time()
+        c.wait_for_selector("#sheet.show", timeout=9000)
+        self.assertLess(time.time() - t, 9)
+        said = self.js("$('#sheet').innerText")
+        self.assertIn("didn't start", said)
+        self.assertIn("anti-cheat", said)
+        self.assertIn("areweanticheatyet", said)
+        self.assertFalse(self.js("launchOn() || padBlocked"))
+        self.assertNotIn("before", self.js("$('#toast').textContent"))
+        self.assertLessEqual(self.js("$('.panel').scrollHeight - $('.panel').clientHeight"), 0)
+        self.tap(0)                                                          # Launch again
+        self.until(lambda: self.js("launchOn()"), "again")
+        c.wait_for_selector("#sheet.show")
+        self.assertEqual(len(self.extra(3)["launches"]), 2)
+        self.tap(13)
+        self.tap(13)
+        self.assertEqual(self.js("foc.textContent"), "Close")
+        self.tap(0)
+        self.until(lambda: not self.js("$('#sheet').classList.contains('show')"), "Close")
+        c.wait_for_timeout(3500)
+        self.assertFalse(self.js("$('#sheet').classList.contains('show')"))          # said once
+        c.reload()
+        c.wait_for_function("typeof S !== 'undefined' && S._evT > 0")
+        c.wait_for_timeout(3500)
+        self.assertEqual(self.js("$('#toast').textContent"), "")                   # and not again
+        self.launcher.note("Jak II closed right away on GE-Proton. Next launch will try UMU-Proton.")
+        self.until(lambda: "Next launch" in self.js("$('#toast').textContent"), "the other notes")
+
+    def test_couch_leaves_the_controller_to_a_steam_game_thats_still_starting(self):
+        self.playing(None)
+        self.couch(1920, 1080)
+        self.spy()
+        self.js("void play('manual:3', true)")
+        self.playing("manual:3")
+        self.until(lambda: self.js("S.running.length") == 1, "just launched")
+        self.playing(None)                                                    # not seen by the watcher yet
+        self.until(lambda: self.js("S.running.length") == 0, "a gap")
+        self.pg.wait_for_timeout(300)
+        self.assertTrue(self.js("padBlocked"))
+        self.js("padLaunchAt = Date.now() - 21000; void status()")
+        self.until(lambda: not self.js("padBlocked"), "nothing ever showed up")
 
     # ---- couch mode
     def test_couch_comes_back_after_gameshelf_restarts(self):

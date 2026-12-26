@@ -125,6 +125,7 @@ img{display:block}
 #sheet{position:fixed;inset:0;z-index:20;display:none;background:#000a;backdrop-filter:blur(10px)}
 #sheet.show{display:grid;place-items:center}
 .panel{max-height:96vh;overflow:hidden;width:min(calc(var(--u)*56),90vw);background:#121620ee;border:1px solid #ffffff1a;border-radius:calc(var(--u)*2);padding:calc(var(--u)*3)}
+.panel .why{margin:0 0 calc(var(--u)*2);font-size:calc(var(--t)*1.8)}.panel .why p{margin:0 0 calc(var(--u)*.8);color:var(--mute)}.panel .why p:first-child{color:var(--txt);font-weight:600}
 .panel h3{margin:0 0 calc(var(--u)*2);font-size:calc(var(--t)*2.4)}
 .mi{display:flex;align-items:center;gap:calc(var(--u)*1.4);padding:calc(var(--u)*1.4) calc(var(--u)*1.8);border-radius:calc(var(--u)*1);font-weight:600;font-size:calc(var(--t)*1.9);border:3px solid transparent;margin:4px 0}
 .mi .r{margin-left:auto;color:var(--mute);font-weight:500}
@@ -599,7 +600,7 @@ function back() {
 const launching = { id: "", at: 0, seen: false };
 const launchOn = () => $("#launch").classList.contains("show");
 function showLaunch(g) {
-  Object.assign(launching, { id: g.id, at: Date.now(), seen: false });
+  Object.assign(launching, { id: g.id, at: Date.now(), seen: false, note: "" });
   const art = g.hero || g.cover;
   $("#launch .art").style.backgroundImage = art ? `url("${art}")` : "none";
   $("#launch .in").innerHTML = `<h1>${esc(g.title)}</h1><p>Starting…</p><div class="bar"></div>`;
@@ -622,7 +623,7 @@ function checkLaunch() {                       // with every status
     $("#launch p").textContent = `Downloading ${run.waiting_for.replace(/-x86_64$/, "")}. This happens once and takes a few minutes, then the game starts by itself.`;
     return;
   }
-  $("#launch p").textContent = "Starting…";
+  $("#launch p").textContent = launching.note || "Starting…";
   if (run ? t > 30000 : launching.seen || t > PAD_STARTING_MS) hideLaunch();
 }
 window.addEventListener("blur", () => setTimeout(() => { if (!document.hasFocus()) hideLaunch(); }, 1200));      // the game is in front
@@ -638,11 +639,47 @@ async function play(id, sure) {
   showLaunch(g || { id, title: "the game" });
   padBlocked = true;          // the controller belongs to the game now (see padAllowed)
   padLaunchAt = Date.now();
+  const mine = (S.playing = { id, at: Date.now(), up: 0, tries: 0 });       // to hear how it ends (see launchEnd)
   try {
     const r = await api("/api/launch", { id });
-    if (r.result === "already running") { hideLaunch(); padBlocked = false; toast("It's already running"); }
-  } catch (e) { hideLaunch(); toast(e.message); padBlocked = false; }       // it didn't start: keep the controller here
+    mine.up = Date.now();
+    if (r.result === "already running") { S.playing = null; hideLaunch(); padBlocked = false; toast("It's already running"); }
+  } catch (e) { S.playing = null; hideLaunch(); toast(e.message); padBlocked = false; }       // it didn't start: keep the controller here
   setTimeout(status, 1500);
+}
+/* How the game you started here ended. Gameshelf only says so for games it runs itself; Steam's and Heroic's drop out of the
+   running list while they're still starting, so that alone never gives the controller back. */
+const exitsSeen = {};
+async function launchEnd() {
+  const p = S.playing, t = p && Date.now() - p.up;
+  if (!p || !p.up) return "";
+  const on = S.running.some((r) => r.id === p.id);
+  if (on && t > 40000) return "";                 // it's running: ask again when it's gone
+  const g = await api("/api/game?id=" + encodeURIComponent(p.id)).catch(() => null);
+  if (!g || S.playing !== p) return "";
+  const x = g.last_exit, key = x && x.time + " " + x.seconds;
+  if (!x || x.time < Math.floor(p.at / 1000) || exitsSeen[p.id] === key) {
+    if (!on && t > 40000 && ++p.tries > 5) S.playing = null;
+    return "";
+  }
+  exitsSeen[p.id] = key;
+  S.playing = null;
+  if (!S.running.some((r) => r.id !== p.id)) padBlocked = false;
+  if (launching.id === p.id) hideLaunch();
+  if (!x.why || launchOn() || $("#sheet").classList.contains("show")) return "";
+  if ($("#saver").classList.contains("show")) hideSaver();
+  S.pendingPlay = p.id;
+  sheet(`${g.title} didn't start`, [
+    { k: "playanyway", label: "↻ Launch again" },
+    { k: "full:" + p.id, label: "Open in full Gameshelf", right: "settings, logs, versions" },
+    { k: "close", label: "Close" },
+  ], `<div class="why"><p>${esc(x.why.why)}</p><p>${esc(x.why.fix)}</p></div>`);
+  return `${g.title} didn't start: ${x.why.why}`;
+}
+/* What Gameshelf says about launches, like "Next launch will try…", one after the other. */
+function tell(notes) {
+  if (launchOn()) launching.note = notes.pop() || launching.note;       // behind the launch screen nobody would see it
+  notes.forEach((m, i) => setTimeout(() => toast(m), i * 4200));
 }
 let armed = null;
 async function quitGame(id, el) {
@@ -663,8 +700,8 @@ async function quitGame(id, el) {
 }
 
 /* ---------- sheets: power and more ---------- */
-function sheet(title, items) {
-  $("#sheet").innerHTML = `<div class="panel"><h3>${esc(title)}</h3>${items.map((i) => `<div class="mi f ${i.danger ? "danger" : ""}" data-menu="${esc(i.k)}">${i.label}${i.right ? `<span class="r">${esc(i.right)}</span>` : ""}</div>`).join("")}</div>`;
+function sheet(title, items, text) {
+  $("#sheet").innerHTML = `<div class="panel"><h3>${esc(title)}</h3>${text || ""}${items.map((i) => `<div class="mi f ${i.danger ? "danger" : ""}" data-menu="${esc(i.k)}">${i.label}${i.right ? `<span class="r">${esc(i.right)}</span>` : ""}</div>`).join("")}</div>`;
   if (!$("#sheet").classList.contains("show")) S.sheetFocus = foc;      // (a sheet opened from a sheet goes back to the page)
   $("#sheet").classList.add("show");
   setFocus($("#sheet .f"), true);
@@ -1062,7 +1099,9 @@ function clock() {
 }
 async function status() {
   try {
-    const st = await api("/api/status");
+    const st = await api("/api/status"), evs = st.events || [];
+    const notes = S._evT === undefined ? [] : evs.filter((e) => e.t > S._evT && !/^Force quit /.test(e.msg)).map((e) => e.msg);     // not what was said before this page opened
+    S._evT = Math.max(S._evT || 0, ...evs.map((e) => e.t));
     const was = JSON.stringify(S.running.map((r) => r.id));
     const hadGame = S.running.length > 0;
     S.running = st.running || [];
@@ -1074,6 +1113,8 @@ async function status() {
     if (hadGame && !S.running.length) active();       // you were playing, not away: no screensaver straight after a game
     if (!S.running.length && Date.now() - padLaunchAt > PAD_STARTING_MS) padBlocked = false;   // all games closed
     const wait = S.running.find((r) => r.waiting_for);
+    const shown = await launchEnd();
+    tell(notes.filter((m) => m !== shown));
     checkLaunch();
     if (wait && S._waitTold !== wait.id && !launchOn()) {        // the same for a game you started somewhere else
       S._waitTold = wait.id;

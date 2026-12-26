@@ -547,6 +547,21 @@ def root_of(path: str | Path, roots: list[Path]) -> Path | None:
     return None
 
 
+def folder_state(db: "DB", folder_cfgs) -> list[dict]:
+    """Each of your game folders: is it there right now, and how many installed games are listed from it."""
+    roots, count = folder_roots(folder_cfgs), {}
+    for g in db.all("installed=1 AND source IN ('rom', 'folder')"):
+        r = root_of(g.get("path") or "", roots)
+        plat = json.loads(g.get("launch") or "{}").get("platform") if g["source"] == "rom" else None
+        count[str(r), plat] = count.get((str(r), plat), 0) + 1
+    out = []
+    for f in folder_cfgs or []:
+        p = Path(os.path.expanduser(f.get("path") or ""))
+        plat = f.get("platform") if f.get("type") == "roms" else None
+        out.append({**f, "found": bool(f.get("path")) and p.is_dir(), "games": count.get((str(p), plat), 0)})
+    return out
+
+
 def offline(path: str | Path, roots: list[Path]) -> bool:
     """A game's file can't be checked right now (as opposed to being deleted): its library folder isn't there,
     or it's a shortcut (symlink) to a drive that isn't mounted yet, e.g. right after login."""

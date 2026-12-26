@@ -12,7 +12,7 @@ const frows = () =>
   S.settings.folders
     .map(
       (f, i) =>
-        `<div class="frow"><input class="in" value="${esc(f.path)}" onchange="fset(${i},'path',this.value)">${ftype(f, i)}${fplat(f, i)}<button class="btn sm" onclick="fdel(${i})">✕</button></div>`,
+        `<div class="frow"><input class="in" value="${esc(f.path)}" onchange="fset(${i},'path',this.value)">${ftype(f, i)}${fplat(f, i)}<button class="btn sm" onclick="fdel(${i})" aria-label="Remove this folder">✕</button><small class="fnote"></small></div>`,
     )
     .join("");
 async function openSettings() {
@@ -120,6 +120,7 @@ async function openSettings() {
  </div><footer><span id="setsaved" role="status">Changes are saved as you make them</span><button class="btn primary" onclick="closeModal()">Done</button></footer>`);
   S._setWas = settingsBody();
   $("#sheet .body").addEventListener("change", queueSettings);
+  folderNotes();
 }
 /* ---------- settings save themselves: only what changed is sent, a moment after each change and when you close ---------- */
 function queueSettings() {
@@ -140,7 +141,9 @@ async function saveSettings() {
     await api("/api/settings", diff);
     note("✓ Saved");
     if (diff.sources || diff.folders) {
-      note("✓ Saved, looking for games…");
+      const old = was.folders.map((f) => f.path), info = diff.folders ? await folderNotes(2) : [];
+      const gone = info.find((f) => !f.found && !old.includes(f.path));       // still saved: its drive may just not be mounted
+      note(gone ? `Saved, but there's no folder at ${gone.path || "an empty path"} right now` : "✓ Saved, looking for games…");
       setTimeout(load, 2500);
     }
   } catch (e) {
@@ -261,9 +264,44 @@ function fset(i, k, v) {
   queueSettings();
 }
 function fdel(i) {
-  S.settings.folders.splice(i, 1);
+  const [f] = S.settings.folders.splice(i, 1), was = { ...f };
   redrawFolders();
   queueSettings();
+  toast(`Removed ${was.path || "that folder"} from Gameshelf. Its files aren't touched`, 0, async () => {
+    clearTimeout(S._setT);
+    const l = S.settings.folders.map((x) => ({ ...x }));
+    l.splice(Math.min(i, l.length), 0, was);
+    await api("/api/settings", { folders: l });
+    S.settings.folders = l;
+    if (!$("#flist")) return;
+    if (S._setWas) S._setWas.folders = l.map((x) => ({ ...x }));
+    redrawFolders();
+    queueSettings();          // (other changes made just before)
+    $("#setsaved").textContent = "✓ Saved, looking for games…";
+    folderNotes(2);
+  });
+}
+/* under each folder: whether it's there, and how many games came from it */
+async function folderNotes(more = 0) {
+  clearTimeout(S._foldT);
+  if (!$("#flist")) return [];
+  const r = await api("/api/folders").catch(() => null);
+  if (!r || !$("#flist")) return [];
+  S._folders = r;
+  drawFolderNotes();
+  if (r.scanning || more) {
+    clearTimeout(S._foldT);
+    S._foldT = setTimeout(() => folderNotes(Math.max(0, more - 1)), 1200);
+  }
+  return r.folders;
+}
+function drawFolderNotes() {
+  const r = S._folders || { folders: [] };
+  document.querySelectorAll("#flist .fnote").forEach((el, i) => {
+    const f = S.settings.folders[i], x = r.folders.find((y) => y.path === f.path && y.type === f.type && (y.type !== "roms" || y.platform === f.platform));
+    el.classList.toggle("bad", !!x && !x.found);
+    el.textContent = !x ? "" : !x.found ? "Not found (is the drive mounted?)" : x.games ? `${x.games} game${x.games === 1 ? "" : "s"}` : r.scanning ? "Looking for games…" : "No games found here";
+  });
 }
 async function fadd() {
   const r = await api("/api/pick", { kind: "dir" });
@@ -282,6 +320,7 @@ async function fdetect() {
 }
 function redrawFolders() {
   $("#flist").innerHTML = frows();
+  drawFolderNotes();
 }
 function settingsBody() {
   const s = S.settings;

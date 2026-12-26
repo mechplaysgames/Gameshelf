@@ -88,7 +88,7 @@ async function rate(n) {
   const g = S.cur;
   await api("/api/game/meta", { id: g.id, rating: n });
   g.rating = n;
-  if (S.cur === g) document.querySelector(".stars").outerHTML = stars(g);
+  if (S.cur === g) keepFocus(() => (document.querySelector(".stars").outerHTML = stars(g)));
   const x = S.games.find((y) => y.id === g.id);
   if (x) x.rating = n;
 }

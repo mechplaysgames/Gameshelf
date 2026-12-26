@@ -293,7 +293,7 @@ function padMove(dir) {
     const first =
       padRoot() === document.body
         ? document.querySelector(".card") || all.find((e) => e.closest("#grid")) || all[0]
-        : padRoot().querySelector(".btn.primary:not([disabled])") || all[0];
+        : all.find((e) => e.matches(".btn.primary")) || all[0];
     return padFocus(first);
   }
   const c = cur.getBoundingClientRect(),
@@ -339,7 +339,7 @@ function padMove(dir) {
 }
 function padPress() {
   const el = document.activeElement;
-  if (!el || el === document.body) return padMove("down");
+  if (!el || el === document.body || !padRoot().contains(el)) return padMove("down");      // nothing highlighted here yet: highlight something first
   if (el.classList.contains("card")) return S.sel ? pickCard(el) : openGame(el.dataset.id);
   if (el.tagName === "SELECT") {
     el.selectedIndex = (el.selectedIndex + 1) % el.options.length;
@@ -465,10 +465,11 @@ function padTick() {
           })[d]();
         } else padMove(d);
       }
-    if (hit("a")) det && !document.activeElement.closest("#detail") && S.cur ? play(S.cur.id) : padPress();
+    if (Object.keys(st).some((k) => k !== "ry" && hit(k))) S.byPad = true;
+    if (hit("a")) padPress();
     if (hit("b")) padBack();
     if (hit("y")) {
-      if (det && S.cur) flag("favorite", S.cur.favorite ? 0 : 1);
+      if (det && S.cur && !mod) flag("favorite", S.cur.favorite ? 0 : 1);
       else if (!mod) {
         $("#q").focus();
         toast(S.deck ? "Search — STEAM + X opens the keyboard" : "Search");
@@ -504,6 +505,7 @@ document.addEventListener("keydown", (e) => {
     padPress();
   }
 });
+for (const k of ["mousedown", "keydown"]) document.addEventListener(k, () => (S.byPad = false), true);
 document.addEventListener("mousedown", () =>
   document.querySelectorAll(".padfocus").forEach((x) => x.classList.remove("padfocus")),
 );
@@ -599,6 +601,6 @@ api("/api/settings").then((x) => {
   loadProfiles();
   if (document.body.classList.contains("couch")) setTimeout(() => focusCard(0), 300);
   const want = new URLSearchParams(location.search).get("game");      // "Open in full Gameshelf" from couch mode
-  if (want) openGame(want);
+  if (want) openGame(want).then((ok) => ok && focusPlay());
 });
 setInterval(poll, 3000);

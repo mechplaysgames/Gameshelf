@@ -1,5 +1,41 @@
 /* Gameshelf: a game's page: its tabs, settings, saves, patches, launch history, disc check, achievements and screenshots. */
 /* ---------- detail ---------- */
+/* Drawing a game's page again keeps the button or field you were on, and what you were typing in it. */
+const ZONES = ".actions,.stars,.gtabs,.facts,.sec";
+const zoneKey = (z) => (z.matches(".sec") ? (z.closest(".gpanel")?.dataset.p || "") + ":" + (z.id || (z.querySelector("h5") || {}).textContent) : z.className);
+function focusSpot(el) {
+  const d = $("#detail");
+  if (!el || el === d || !d.contains(el)) return null;
+  const z = el.closest(ZONES), text = /^(INPUT|TEXTAREA)$/.test(el.tagName) && !/checkbox|radio|range/.test(el.type);
+  return { id: el.id, zone: z && zoneKey(z), tag: el.tagName, i: [...(z || d).querySelectorAll(el.tagName)].indexOf(el), pad: el.classList.contains("padfocus"),
+    text: text && el.value !== el.defaultValue ? el.value : null, sel: text ? [el.selectionStart, el.selectionEnd] : null };
+}
+function findSpot(s) {
+  const d = $("#detail"), z = s.zone ? [...d.querySelectorAll(ZONES)].find((x) => zoneKey(x) === s.zone) : d;
+  const l = z ? [...z.querySelectorAll(s.tag)] : [];
+  const el = (s.id && document.getElementById(s.id)) || l[Math.min(s.i, l.length - 1)];
+  // it's gone (or in the ⋯ More menu, which has closed): somewhere close by that doesn't start anything
+  return el && el.offsetParent !== null && !el.disabled ? el : s.zone === "actions" ? $("#morebtn") : d.querySelector('.gtabs [aria-selected="true"]');
+}
+function keepFocus(draw) {
+  const at = focusSpot(document.activeElement), from = focusSpot(S._modalFrom);
+  draw();
+  if (from) S._modalFrom = findSpot(from);          // where closing the window on top goes back to
+  const el = at && findSpot(at);
+  if (!el) return;
+  if (el.tagName === at.tag && at.text !== null && el.value !== at.text) {
+    el.value = at.text;
+    if (el.id === "notes") typeNotes();
+  }
+  if (at.pad) el.classList.add("padfocus");
+  if (at.pad && !el.matches("button,a,input,select,textarea")) el.tabIndex = -1;
+  el.focus({ preventScroll: true });
+  if (at.sel && el.setSelectionRange && el.tagName === at.tag) el.setSelectionRange(...at.sel);
+}
+/* opened with a controller: Play is highlighted, so A plays */
+function focusPlay() {
+  if (!$("#modal").classList.contains("show") && !padDialog()) padFocus($("#detail .actions .play") || $("#detail .actions button"));
+}
 async function openGame(id) {
   const turn = (S._turn = (S._turn || 0) + 1);
   await saveNotes(true);          // before the page (and what you typed on it) is drawn again
@@ -15,6 +51,9 @@ async function openGame(id) {
   S.cur = g;
   const hero = g.hero || g.header || g.cover || "";
   colorPage(g, d);
+  const from = document.activeElement;
+  if (!d.classList.contains("show")) S._cardFrom = from && from.closest(".card") ? { id: from.closest(".card").dataset.id, k: from.closest(".strip")?.dataset.k } : null;
+  const draw = () => {
   d.innerHTML = `<div class="hero" style="background-image:url(&quot;${esc(hero)}&quot;)">
    <button class="btn back" onclick="closeDetail()">← Back</button>
    <div class="hcontent"><div class="hcover">${poster(g, "", 300)}</div><div style="flex:1;min-width:0">
@@ -76,6 +115,9 @@ async function openGame(id) {
   d.classList.add("show");
   gameTab(S.gtab);
   d.scrollTop = same ? was : 0;
+  };
+  same ? keepFocus(draw) : draw();
+  if (!same && S.byPad) focusPlay();
   if (!same) history.pushState({ g: id }, "");
   loadShots(id);
   loadAch(id);
@@ -95,6 +137,9 @@ function toggleMore(e) {
 function closeMore() {
   const m = $(".moremenu.show");
   if (!m) return;
+  const at = document.activeElement, b = $("#morebtn");
+  if (m.contains(S._modalFrom)) S._modalFrom = b;         // it opened a window: closing that comes back here
+  if (m.contains(at)) at.classList.contains("padfocus") ? padFocus(b) : b.focus({ preventScroll: true });
   m.classList.remove("show");
   $("#morebtn").setAttribute("aria-expanded", "false");
 }
@@ -102,8 +147,10 @@ document.addEventListener("click", (e) => e.target.closest(".more") || closeMore
 function closeDetail() {
   S._turn = (S._turn || 0) + 1;
   saveNotes();
-  $("#detail").classList.remove("show");
+  const d = $("#detail"), c = S._cardFrom, back = S.byPad && c && d.contains(document.activeElement);
+  d.classList.remove("show");
   S.cur = null;
+  if (back) padFocus([...document.querySelectorAll("#grid .card")].find((x) => x.dataset.id === c.id && x.closest(".strip")?.dataset.k === c.k));      // the controller goes on from the game it opened
 }
 window.onpopstate = () => {
   if ($("#modal").classList.contains("show")) closeModal();
@@ -301,6 +348,7 @@ const verOption = (x) => `${x.title} — ${x.platform && x.platform !== "PC" ? x
 async function linkVersion(label) {
   const x = S.games.find((y) => verOption(y) === label), g = S.cur;
   if (!x || !g) return;
+  $("#verpick").value = "";
   try {
     await api("/api/game/link", { id: g.id, other: x.id });
     toast(`Linked: ${x.title} is now a version of ${g.title}`);
@@ -331,7 +379,7 @@ function detailExtras(g) {
     <datalist id="verlist"></datalist></div></div>`;
   const st = `<div class="sec"><h5>Status & collections</h5><div class="row" style="flex-wrap:wrap"><select class="btn sm" onchange="setMeta({status:this.value})"><option value="">No status</option>${STATUSES.map(([k, l]) => `<option value="${k}" ${g.status === k ? "selected" : ""}>${l}</option>`).join("")}</select>
     <div class="chips">${(g.collections || []).map((c, i) => `<span class="chipx">${esc(c)}<button aria-label="Remove from ${esc(c)}" onclick="dropColl(${i})">✕</button></span>`).join("")}
-    <input class="in" style="width:170px;padding:5px 9px" list="colls" placeholder="+ Add to collection" onkeydown="if(event.key==='Enter'&&this.value.trim()){setMeta({collections:[...(S.cur.collections||[]),this.value.trim()]})}"></div></div>
+    <input class="in" style="width:170px;padding:5px 9px" list="colls" placeholder="+ Add to collection" onkeydown="if(event.key==='Enter'&&this.value.trim())addColl(this)"></div></div>
     <datalist id="colls">${[...new Set(S.games.flatMap((x) => x.collections || []))].map((c) => `<option value="${esc(c)}">`).join("")}</datalist></div>`;
   const upd = g.gh_repo
     ? `<div class="sec"><h5>Updates · ${esc(g.gh_repo)}</h5><div class="row"><span style="flex:1">${g.gh_latest ? (g.gh_latest !== g.gh_tag ? `<b style="color:var(--ok)">${esc(g.gh_latest)} is available</b>${g.gh_tag ? ` (you have ${esc(g.gh_tag)})` : ""}` : `Up to date (${esc(g.gh_tag)})`) : "Not checked yet"}</span>
@@ -464,6 +512,15 @@ async function mainColor(url) {
   if (sat[top] < 70) return null;                                // hardly any colour: keep the theme's
   const h = top * 15 + 7;
   return [`hsl(${h} 82% ${h > 215 && h < 295 ? 74 : 66}%)`, `hsl(${h} 90% 82%)`];              // bright enough for the dark text on buttons
+}
+/* one after the other: you can type the next name while the last one is being saved */
+function addColl(box) {
+  const id = S.cur.id, name = box.value.trim();
+  box.value = "";
+  S._adding = (S._adding || Promise.resolve()).then(async () => {
+    await quick([id], { collection: name }, `Added to ${name}`);
+    if (S.cur && S.cur.id === id) await reopenGame();
+  }).catch((e) => toast(e.message, 1));
 }
 function dropColl(i) {
   const c = [...(S.cur.collections || [])];

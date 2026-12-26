@@ -44,7 +44,7 @@ from gs_util import (
 )
 from gs_db import (merge_extra, set_extra)
 from gs_steam import (steam_roots, steam_running, sync_steam)
-from gs_sources import (_jload, G, heroic_roots)
+from gs_sources import (_jload, G, folder_state, heroic_roots)
 from gs_online import (cover_choices, game_extras, game_news, is_mature)
 from gs_tuning import (FIXES, fixes_state, install_runtimes, installed_protons, perf_tools, troubleshoot)
 from gs_emulators import (
@@ -422,6 +422,8 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
                 return self.send(200, [{**w, "owned": str(w.get("steam_appid")) in owned} for w in db.wish_all()])
             if u.path == "/api/protons":
                 return self.send(200, [{"name": n, "value": p} for n, p in installed_protons()])
+            if u.path == "/api/folders":      # Settings: is each game folder there, and how many games came from it
+                return self.send(200, {"scanning": bool(lib.status.get("scanning")), "folders": folder_state(db, load_config().get("folders"))})
             if u.path == "/api/settings":
                 cfg = load_config()
                 return self.send(200, {**cfg, "platforms": {k: v[0] for k, v in PLATFORMS.items()},

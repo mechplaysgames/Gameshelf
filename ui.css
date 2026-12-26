@@ -646,6 +646,17 @@ textarea.in {
   gap: 8px;
   margin-bottom: 8px;
 }
+.flist .fnote {
+  grid-column: 1 / -1;
+  margin: -4px 0 2px 2px;
+  color: var(--mute);
+}
+.flist .fnote.bad {
+  color: #ffb4b4;
+}
+.flist .fnote:empty {
+  display: none;
+}
 .toast {
   position: fixed;
   bottom: 22px;
