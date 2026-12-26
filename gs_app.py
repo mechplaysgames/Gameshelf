@@ -32,6 +32,7 @@ from gs_util import (
     load_config,
     log,
     LOG_FILE,
+    notify,
     on_battery,
     on_deck_hardware,
     PORT,
@@ -40,6 +41,7 @@ from gs_util import (
     VERSION,
 )
 from gs_db import (DB, set_extra)
+from gs_recover import (damage, open_library)
 from gs_steam import (fill_steam_store_cache, owned_steam_appids, sync_steam)
 from gs_sources import (Library, wait_for_drives)
 from gs_watch import FolderWatcher
@@ -128,6 +130,8 @@ def rollback_after_crash(e: BaseException) -> bool:
     from gs_launch import PREVIOUS, previous_version, roll_back  # noqa: PLC0415
     if isinstance(e, OSError) and e.errno == errno.EADDRINUSE:
         return False                  # another Gameshelf is already running - not this version's fault
+    if damage(e):
+        return False                  # the library file is damaged: every version has that problem
     try:
         note = json.loads((DATA_DIR / "update.json").read_text())
     except (OSError, ValueError):
@@ -278,7 +282,7 @@ def serve():
             (HERE / retired).unlink(missing_ok=True)
         except OSError:
             pass
-    db = DB()
+    db, recovered = open_library(server_up)
     lib = Library(db)
     meta = Metadata(db)
     launcher = Launcher(db)
@@ -347,6 +351,10 @@ def serve():
     def first_scan():
         wait_for_drives(db, load_config().get("folders"))
         lib.scan()
+        if recovered:
+            apply_pending(db)         # what the backup knows about the games that were just found
+            launcher.note(recovered)
+            notify("Gameshelf recovered your library", recovered)
         meta.start()
         def ge_proton():               # each new GE-Proton, before a game has to wait ~2 minutes to download it
             import gs_ge  # noqa: PLC0415
@@ -572,12 +580,15 @@ def main(argv=None):
     if cmd == "selftest":
         return selftest()
     if cmd == "scan":
-        lib = Library(DB()); lib.scan()
+        lib = Library(open_library(server_up)[0]); lib.scan(); apply_pending(lib.db)
         print(json.dumps(lib.status, indent=2))
         return 0
     if cmd == "launch" and len(argv) > 1:
         # used by Steam shortcuts: start the game and stay alive until it exits (so Steam/Game Mode tracks it)
-        db = DB(); L = Launcher(db)
+        db, recovered = open_library(server_up); L = Launcher(db)
+        if recovered:                 # its games are found again first
+            Library(db).scan(); apply_pending(db)
+            notify("Gameshelf recovered your library", recovered)
         try:
             L.launch(argv[1])
         except Exception as e:  # noqa: BLE001
@@ -610,7 +621,7 @@ def main(argv=None):
             print("Gameshelf isn't running:", e)
         return 1
     if cmd == "sync-steam":
-        print(json.dumps(sync_steam(DB()), indent=2))
+        print(json.dumps(sync_steam(open_library(server_up)[0]), indent=2))
         return 0
     if cmd in ("open", "--open"):
         couch = "--couch" in argv

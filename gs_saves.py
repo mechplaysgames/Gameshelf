@@ -7,10 +7,12 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 import threading
 import time
 from contextlib import contextmanager
 from datetime import datetime
+from pathlib import Path
 
 from gs_util import (CONFIG_LOCK, DATA_DIR, flatpaks, HOME, http_get, load_config, log, update_config, write_atomic)
 
@@ -174,6 +176,7 @@ CLOUD_FOLDER = "Gameshelf Save Backups"
 CLOUD_LOCK = threading.Lock()              # one upload or download at a time
 REPLACED_DIR = DATA_DIR / "replaced-backups"       # this PC's backups of a game, when the cloud's took their place
 STAGING = ".from-cloud"
+OWN_FILE = DATA_DIR / "cloud-own-backups.json"      # {game folder: backups in the cloud that were made on this PC}
 
 
 def cloud_info() -> dict:
@@ -254,6 +257,50 @@ def cloud_after_backup():
         cloud_upload(delay=90)
 
 
+def _rclone(*args, timeout=3600, missing_ok=False):
+    r = subprocess.run([rclone_bin(), *map(str, args), "--transfers", "4"], capture_output=True, text=True, timeout=timeout)
+    if r.returncode != 0 and not (missing_ok and r.returncode == 3):         # 3: that folder doesn't exist
+        raise RuntimeError(r.stderr.strip()[-300:] or "rclone failed")
+
+
+def _upload() -> list[str]:
+    """Copy the backups, then the lists of them. Another PC may use this cloud too, so a game's list there is never
+    just replaced: it gets this PC's backups added. Returns the games where that couldn't be done."""
+    cloud = f"{CLOUD_REMOTE}:{CLOUD_FOLDER}"
+    lists = "/*/mapping.yaml"
+    apart, own = [], _own_backups()
+    with tempfile.TemporaryDirectory(prefix="gameshelf-cloud-") as t:
+        here, there, new = (Path(t) / n for n in ("here", "there", "new"))
+        for d in (here, there, new):
+            d.mkdir()
+        for f in BACKUP_DIR.glob("*/mapping.yaml"):          # as they are now, so they name nothing that isn't copied next
+            if not f.parent.name.startswith("."):
+                (here / f.parent.name).mkdir()
+                shutil.copyfile(f, here / f.parent.name / f.name)
+        _rclone("copy", BACKUP_DIR, cloud, "--exclude", f"/{STAGING}*/**", "--exclude", lists)
+        _rclone("copy", cloud, there, "--include", lists, missing_ok=True)
+        for f in sorted(here.glob("*/mapping.yaml")):
+            game = f.parent.name
+            mine, theirs = f.read_bytes(), there / game / "mapping.yaml"
+            text, names = mine, set(mapping_backups(f))
+            # (what came from the cloud before stays another PC's)
+            made_here = set(own.get(game, {}).get("own", [])) | (names - set(own.get(game, {}).get("got", [])))
+            if theirs.exists() and theirs.read_bytes() != mine:
+                merged, there_too = merge_lists(theirs.read_bytes(), mine, made_here), set(mapping_backups(theirs))
+                if merged is None and (not there_too or there_too - names - made_here):
+                    apart.append(game)
+                    continue
+                text = merged or mine
+            if not theirs.exists() or theirs.read_bytes() != text:
+                (new / game).mkdir()
+                (new / game / "mapping.yaml").write_bytes(text)
+            own[game] = {"own": sorted(b for b in made_here if b.encode() in text), "got": sorted(names - made_here)}
+        if any(new.iterdir()):
+            _rclone("copy", new, cloud, "--ignore-times")
+    write_atomic(OWN_FILE, json.dumps(own))
+    return apart
+
+
 def cloud_upload(wait=False, delay=0):
     """Copy ~/Games/Save Backups to the cloud (only new/changed files move)."""
     if (load_config().get("cloud") or {}).get("pending") or not BACKUP_DIR.exists() or not cloud_info()["connected"]:
@@ -263,17 +310,17 @@ def cloud_upload(wait=False, delay=0):
         with CLOUD_LOCK:
             CLOUD_STATE.update(state="uploading", msg="Uploading save backups…", t=time.time())
             try:
-                r = subprocess.run([rclone_bin(), "copy", str(BACKUP_DIR), f"{CLOUD_REMOTE}:{CLOUD_FOLDER}", "--transfers", "4",
-                                    "--exclude", f"/{STAGING}*/**"], capture_output=True, text=True, timeout=3600)
-                code, err = r.returncode, r.stderr[-300:]
-            except (OSError, subprocess.TimeoutExpired) as e:
-                code, err = 1, str(e)
-            if code == 0:
-                _cloud_set(last=int(time.time()))
-                CLOUD_STATE.update(state="done", msg="Save backups are in the cloud", t=time.time())
-            else:
-                CLOUD_STATE.update(state="failed", msg=err, t=time.time())
-                log("cloud upload failed:", err)
+                apart = _upload()
+            except Exception as e:  # noqa: BLE001
+                CLOUD_STATE.update(state="failed", msg=str(e)[-300:], t=time.time())
+                log("cloud upload failed:", repr(e))
+                return
+            _cloud_set(last=int(time.time()))
+            msg = "Save backups are in the cloud"
+            if apart:
+                msg += f". The cloud's list of backups for {', '.join(apart)} couldn't be combined with this PC's, so it was left as it is."
+                log("cloud:", msg)
+            CLOUD_STATE.update(state="done", msg=msg, t=time.time())
     if delay:
         if _CLOUD_TIMER[0]:
             _CLOUD_TIMER[0].cancel()
@@ -297,6 +344,127 @@ def mapping_backups(f) -> dict[str, str]:
     return dict(re.findall(r"""^\s*-\s*name:\s*["']?(.+?)["']?\s*\n\s*when:\s*["']?([^"'\n]+)""", t, re.M))
 
 
+def parse_list(data: bytes) -> dict | None:
+    """Ludusavi's mapping.yaml, split up just enough to put two of them together: its text is kept word for word.
+    None when it isn't laid out the way Ludusavi writes it."""
+    try:
+        lines = data.decode().split("\n")
+    except UnicodeDecodeError:
+        return None
+
+    def key(line):
+        m = re.match(r"""( *)([\w-]+):(?: (.*))?$""", line)
+        return (len(m[1]), m[2], (m[3] or "").strip().strip("\"'")) if m else None
+
+    def items(lines, start):
+        """The "- " entries from this line on: ([[line, …], …] moved to the left edge, the first line after them)."""
+        m = re.match(r" *(?=- )", lines[start]) if start < len(lines) else None
+        if not m:
+            return None
+        pad, out, i = len(m[0]), [], start
+        while i < len(lines):
+            line = lines[i]
+            if line.startswith(" " * pad + "- "):
+                out.append([" " * (pad + 2) + line[pad + 2:]])
+            elif not line.strip() or line.startswith(" " * (pad + 2)):
+                out[-1].append(line)
+            else:
+                break
+            i += 1
+        return [[x[pad + 2:] for x in it] for it in out], i
+
+    def field(entry, name):
+        return next((k[2] for k in map(key, entry) if k and k[0] == 0 and k[1] == name), "")
+    at = next((i for i, x in enumerate(lines) if re.match(r"backups:\s*(\[\])?$", x)), None)
+    if at is None:
+        return None
+    if lines[at].endswith("[]"):
+        entries, end = [], at + 1
+    else:
+        got = items(lines, at + 1)
+        if not got:
+            return None
+        entries, end = got
+    if any(x.strip() for x in lines[end:]):              # something newer than this knows about
+        return None
+    head, drives = lines[:at], {}
+    d = next((i for i, x in enumerate(head) if x.startswith("drives:")), None)
+    if d is not None:
+        for x in head[d + 1:]:
+            m = re.match(r"""\s+(.+?): (.*)$""", x)
+            if not m:
+                break
+            drives[m[1]] = m[2]
+        head = head[:d] + head[d + 1 + len(drives):]
+    fulls = []
+    for e in entries:
+        c = next((i for i, x in enumerate(e) if re.match(r"children:", x)), None)
+        kids = []
+        if c is not None:
+            if not e[c].rstrip().endswith("[]"):
+                got = items(e, c + 1)
+                if not got or any(x.strip() for x in e[got[1]:]):
+                    return None
+                kids = got[0]
+            e = e[:c]
+        kids = [{"name": field(k, "name"), "when": field(k, "when"), "text": k} for k in kids]
+        full = {"name": field(e, "name"), "when": field(e, "when"), "text": e, "children": kids}
+        full["names"] = [full["name"], *(k["name"] for k in kids)]
+        if not all(full["names"]):
+            return None
+        fulls.append(full)
+    return {"head": head, "drives": drives, "backups": fulls}
+
+
+def merge_lists(cloud: bytes, local: bytes, own: set[str] | None = None) -> bytes | None:
+    """One list with the backups of both, oldest first, or None when they can't be put together. This PC's entry counts
+    where both have the same one. `own` (for the cloud's list) are the backups made on this PC: of those it has deleted
+    since, only enough stay to make up the usual number, so the list doesn't grow forever."""
+    a, b = parse_list(cloud), parse_list(local)
+    if not a or not b or a["head"] != b["head"]:
+        return None
+    drives = {**a["drives"], **b["drives"]}
+    if any(a["drives"].get(k, v) != v for k, v in b["drives"].items()):          # the same folder, for two different drives
+        return None
+    here = {f["name"] for f in b["backups"]}
+    fulls = {f["name"]: f for f in a["backups"]}
+    for f in b["backups"]:
+        old = fulls.get(f["name"])
+        if own is None and old and old["when"] != f["when"]:          # one place that holds something else on each side
+            return None
+        kids = {k["name"]: k for k in (old["children"] if old and old["when"] == f["when"] else [])}
+        kids.update((k["name"], k) for k in f["children"])
+        fulls[f["name"]] = {**f, "children": sorted(kids.values(), key=lambda k: k["when"])}
+    # Ludusavi goes on from the last one, so that has to be the one with the newest saves
+    out = sorted(fulls.values(), key=lambda f: max([f["when"], *(k["when"] for k in f["children"])]))
+    if own is not None:
+        mine = [f for f in out if {f["name"], *(k["name"] for k in f["children"])} <= own]
+        gone = {f["name"] for f in mine[:-FULL] if f["name"] not in here}
+        out = [f for f in out if f["name"] not in gone]
+
+    def entry(lines, pad):
+        return [(" " * pad + ("- " if i == 0 else "  ") + x) if x.strip() else "" for i, x in enumerate(lines)]
+    text = [*a["head"], *(["drives:", *(f"  {k}: {v}" for k, v in sorted(drives.items()))] if drives else ["drives: {}"]),
+            "backups:" if out else "backups: []"]
+    for f in out:
+        text += entry([*f["text"], "children:" if f["children"] else "children: []"], 2)
+        for k in f["children"]:
+            text += entry(k["text"], 6)
+    merged = ("\n".join(text) + "\n").encode()
+    check = parse_list(merged)
+    if not check or [f["names"] for f in check["backups"]] != [[f["name"], *(k["name"] for k in f["children"])] for f in out]:
+        return None
+    return merged
+
+
+def _own_backups() -> dict:
+    try:
+        d = json.loads(OWN_FILE.read_text())
+        return {k: v for k, v in d.items() if isinstance(v, dict)} if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
 def take_cloud(cloud: dict[str, str], local: dict[str, str], new_pc: bool) -> bool:
     """Both have different backups of a game: is it the cloud's that should be here? On a PC that has never uploaded,
     yes if it has any this PC doesn't; otherwise only if another PC made the newest one."""
@@ -306,9 +474,10 @@ def take_cloud(cloud: dict[str, str], local: dict[str, str], new_pc: bool) -> bo
 
 
 def merge_from_cloud(staging, new_pc: bool) -> dict:
-    """Move what was downloaded in among this PC's backups. Nothing of this PC's is deleted: backups that make way
-    for the cloud's go to REPLACED_DIR."""
-    got, replaced = set(), []
+    """Move what was downloaded in among this PC's backups. Nothing of this PC's is deleted: a game that has
+    backups in both places gets one list of them all, and if that can't be done, backups that make way for the cloud's
+    go to REPLACED_DIR."""
+    got, replaced, own = set(), [], _own_backups()
     stamp = time.strftime("%Y-%m-%d_%H%M%S")
 
     def move_new(src, dst) -> bool:
@@ -330,8 +499,21 @@ def merge_from_cloud(staging, new_pc: bool) -> dict:
                     got.add(f"{g.parent.name}/{g.name}")
             continue
         cloud, local = mapping_backups(d / "mapping.yaml"), mapping_backups(here / "mapping.yaml")
+        mine = own.setdefault(d.name, {"own": sorted(local), "got": []})
+        mine["got"] = sorted({*mine["got"], *(set(cloud) - set(mine["own"]) - set(local))})
+        for x in d.glob("backup-*"):                         # files of old backups that aren't in the list any more
+            if (cloud or local) and x.name not in (cloud or local):
+                shutil.rmtree(x) if x.is_dir() else x.unlink()
         if (d / "mapping.yaml").exists() and (here / "mapping.yaml").exists() \
                 and (d / "mapping.yaml").read_bytes() != (here / "mapping.yaml").read_bytes():
+            both = merge_lists((d / "mapping.yaml").read_bytes(), (here / "mapping.yaml").read_bytes())
+            if both:
+                if set(cloud) - set(local):
+                    (d / "mapping.yaml").unlink()
+                    move_new(d, here)
+                    write_atomic(here / "mapping.yaml", both)
+                    got.add(d.name)
+                continue
             if not take_cloud(cloud, local, new_pc):
                 continue
             aside = REPLACED_DIR / stamp / d.name
@@ -343,6 +525,7 @@ def merge_from_cloud(staging, new_pc: bool) -> dict:
             got.add(d.name)
         elif move_new(d, here):
             got.add(d.name)
+    write_atomic(OWN_FILE, json.dumps(own))
     return {"games": len(got), "replaced": replaced}
 
 

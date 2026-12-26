@@ -598,7 +598,7 @@ async function cloudGet() {
   }
 }
 async function cloudOnlyUpload() {
-  if (!confirm("Upload this PC's backups without getting the ones in the cloud?\n\nFor PC games that are in both, this PC's list of backups replaces the one in the cloud, so the older ones there can't be restored any more.")) return;
+  if (!confirm("Upload this PC's backups without getting the ones in the cloud?\n\nThe ones in the cloud stay there. To use them on this PC later, press Get backups from the cloud.")) return;
   try {
     await api("/api/cloud/upload", { start: true });
     toast("Uploading…");

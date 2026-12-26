@@ -292,6 +292,17 @@ def keep_existing_games_in_shared_prefix(db) -> int:
     return n
 
 
+def keep_used_prefix(db, gid: str):
+    """After recovering the library: a Windows game that was played but has no prefix of its own was in the shared one
+    (older backups don't say so). A new, empty prefix would look like its saves are gone."""
+    g = db.get(gid)
+    ex = json.loads(g.get("extra") or "{}")
+    if game_exe(g) and (g.get("playtime") or g.get("last_played")) and game_prefix(g) == own_prefix_path(g) \
+            and not Path(own_prefix_path(g)).is_dir() and Path(shared_prefix()).is_dir():
+        ex["prefix_shared"] = True
+        db.update(gid, extra=json.dumps(ex))
+
+
 def move_to_own_prefix(db, g: dict) -> str:
     """Give a game that uses the shared prefix its own, starting as a copy of the shared one (saves and settings come
     along; on Btrfs the copy takes no extra space until something changes)."""
