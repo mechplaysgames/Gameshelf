@@ -24,6 +24,8 @@ PENDING = DATA_DIR / "restore_pending.json"
 # your own settings and choices kept in a game's extra info
 PERSONAL_EXTRA = ("rating", "notes", "plan_hours", "fixes", "perf", "proton", "args", "kids_ok", "kids_hidden",
                   "ps2_widescreen", "dup_ok", "share_hide", "auto_hidden", "features_manual", "gh_repo", "link_group", "version_split", "record", "recordings", "controller_mode", "pt_offset")
+# ...and what only means something on this PC: used when its own library has to be recovered, never on another PC
+LOCAL_EXTRA = ("prefix", "prefix_shared", "ludusavi_name", "backup", "gh_tag", "vault_items")
 LOCKABLE = ("title", "description", "developer", "publisher", "release", "genres", "steam_appid")
 ART = ("cover", "hero", "logo")
 ROW_TABLES = ("play_log", "play_log_profile", "profile_data")
@@ -53,11 +55,12 @@ def _personal(g: dict) -> dict | None:
     except ValueError:
         return None
     mine = {k: ex[k] for k in PERSONAL_EXTRA if k in ex}
+    here = {k: ex[k] for k in LOCAL_EXTRA if ex.get(k) is not None}
     out = {"favorite": g.get("favorite") or 0, "hidden": g.get("hidden") or 0, "status": g.get("status") or "",
            "collections": cols, "playtime": g.get("playtime") or 0, "last_played": g.get("last_played") or 0,
-           "locked": {k: g.get(k) for k in locked if k in LOCKABLE}, "extra": mine}
+           "locked": {k: g.get(k) for k in locked if k in LOCKABLE}, "extra": mine, "here": here}
     art = [k for k in ART if k in locked and g.get(k)]
-    if not (out["favorite"] or out["hidden"] or out["status"] or cols or out["playtime"] or out["locked"] or mine or art):
+    if not (out["favorite"] or out["hidden"] or out["status"] or cols or out["playtime"] or out["locked"] or mine or here or art):
         return None
     out["art"] = art
     return out
@@ -139,6 +142,10 @@ def _apply_game(db: "DB", gid: str, b: dict, z: zipfile.ZipFile | None):
     db.update(gid, count_play=False, **upd)
     if b.get("extra"):
         set_extra(db, gid, **{k: v for k, v in b["extra"].items() if k in PERSONAL_EXTRA})
+    if b.get("same_pc"):
+        from gs_tuning import keep_used_prefix  # noqa: PLC0415
+        set_extra(db, gid, **{k: v for k, v in (b.get("here") or {}).items() if k in LOCAL_EXTRA})
+        keep_used_prefix(db, gid)
 
 
 def _apply_rows(db: "DB", b: dict, ids: dict[str, str]):
@@ -166,8 +173,9 @@ def _apply_rows(db: "DB", b: dict, ids: dict[str, str]):
         db.c.commit()
 
 
-def restore_backup(db: "DB", data: bytes) -> dict:
-    """Restore a .gsbackup file. Returns what was done."""
+def restore_backup(db: "DB", data: bytes, same_pc: bool = False) -> dict:
+    """Restore a .gsbackup file. Returns what was done. same_pc: this PC's own backup, because its library got damaged.
+    Then what only means something on this PC comes back too, and the settings (another file) stay as they are."""
     try:
         z = zipfile.ZipFile(io.BytesIO(data))
         b = json.loads(z.read("backup.json"))
@@ -178,6 +186,7 @@ def restore_backup(db: "DB", data: bytes) -> dict:
     idx = _index(db)
     ids, matched, pending = {}, 0, []
     for g in b.get("games") or []:
+        g = {**g, "same_pc": same_pc}
         gid = next((idx[k] for k in g.get("keys") or [] if k in idx), None)
         if gid:
             _apply_game(db, gid, g, z)
@@ -185,7 +194,6 @@ def restore_backup(db: "DB", data: bytes) -> dict:
             matched += 1
         else:
             # keep the picked art with the pending entry so it can be applied later
-            g = dict(g)
             arts = {}
             for k, name in (g.get("art") or {}).items():
                 if name in z.namelist():
@@ -197,6 +205,15 @@ def restore_backup(db: "DB", data: bytes) -> dict:
             # its play history and what other profiles set on it wait with it
             g["rows"] = {t: [r for r in b.get(t) or [] if r.get("game_id") == g["id"]] for t in ROW_TABLES}
             pending.append(g)
+    # games that only another profile set something on
+    known = {g["id"] for g in b.get("games") or []}
+    for old in dict.fromkeys(r.get("game_id") for t in ROW_TABLES for r in b.get(t) or []):
+        if old and old not in known:
+            if f"id:{old}" in idx:
+                ids[old] = old
+            else:
+                pending.append({"id": old, "keys": [f"id:{old}"], "rows_only": True,
+                                "rows": {t: [r for r in b.get(t) or [] if r.get("game_id") == old] for t in ROW_TABLES}})
     _apply_rows(db, b, ids)
     have = {(w.get("steam_appid") or "", norm(w.get("title") or "")) for w in db.wish_all()}
     wish = 0
@@ -205,7 +222,7 @@ def restore_backup(db: "DB", data: bytes) -> dict:
             db.wish_add(w)
             wish += 1
     settings = {k: v for k, v in (b.get("settings") or {}).items() if k not in DEVICE_SETTINGS}
-    if settings:
+    if settings and not same_pc:
         update_config(**settings)
     if pending:
         old = _load_pending()
@@ -237,7 +254,8 @@ def apply_pending(db: "DB") -> int:
             left.append(g)
             continue
         art = {k: v for k, v in (g.get("art_files") or {}).items() if Path(v).is_file()}
-        _apply_game(db, gid, {**g, "art": {}}, None)
+        if not g.get("rows_only"):
+            _apply_game(db, gid, {**g, "art": {}}, None)
         _apply_rows(db, g.get("rows") or {}, {g["id"]: gid})
         if art:
             cur = db.get(gid)
