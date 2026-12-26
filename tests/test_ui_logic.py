@@ -57,5 +57,22 @@ class HoldA(unittest.TestCase):
         self.assertEqual(self.press(900, card=False), ["a"])
 
 
+@unittest.skipUnless(NODE, "needs Node.js")
+class SavesLine(unittest.TestCase):
+    """What a PC game's page says about its save backups."""
+    def says(self, last=0, known: "bool | None" = True, empty=False, auto=True) -> str:
+        s = json.dumps({"last": last, "known": known, "empty": empty})
+        return run(f"""const ago=()=>"Today"; {func(UI, "pcStatus")} console.log(JSON.stringify(pcStatus({s},{json.dumps(auto)})))""")
+
+    def test_it_only_claims_a_backup_there_is(self):
+        self.assertTrue(self.says(last=5).startswith("Last backup: today"))
+        self.assertIn("Last backup: today. Ludusavi doesn't know this game", self.says(last=5, known=False))
+        self.assertEqual(self.says(known=False), "Not backed up: Ludusavi doesn't know this game")
+        self.assertIn("found no saves", self.says(empty=True))
+        self.assertIn("No backup yet", self.says())
+        self.assertIn("Couldn't ask Ludusavi", self.says(known=None))
+        self.assertIn("backups off", self.says(auto=False))
+
+
 if __name__ == "__main__":
     unittest.main()

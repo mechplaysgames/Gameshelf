@@ -1,4 +1,5 @@
 """Leftover cleanup: only ever removes what it showed you, and only leftovers."""
+import json
 import shutil
 from pathlib import Path
 import unittest
@@ -57,6 +58,62 @@ class Leftovers(unittest.TestCase):
         self.assertEqual(r["failed"], 1)
         self.assertTrue((STEAMAPPS / "compatdata/999999").exists())
 
+
+
+class HeroicPrefixes(unittest.TestCase):
+    """A prefix an installed Heroic game uses is never called a leftover."""
+    ROOTS = {"native": _env.HOME / ".config/heroic", "flatpak": _env.HOME / ".var/app/com.heroicgameslauncher.hgl/config/heroic"}
+    TITLES = ["Baldur's Gate 3", "Ratchet & Clank: Rift Apart", "Hades", "Control Ultimate Edition"]
+
+    def setUp(self):
+        self.db = DB(_env.HOME / f"cleanup-{self._testMethodName}.db")
+        self.prefixes = _env.HOME / "Games/Heroic/Prefixes/default"
+        for p in (*self.ROOTS.values(), _env.HOME / "Games/Heroic"):
+            self.addCleanup(shutil.rmtree, p, ignore_errors=True)
+
+    def heroic(self, root="flatpak"):
+        r = self.ROOTS[root]
+        _env.write(r / "store_cache/gog_library.json", json.dumps({"games": [{"app_name": str(i), "title": t} for i, t in enumerate(self.TITLES)]}))
+        _env.write(r / "gog_store/installed.json", json.dumps({"installed": [{"appName": str(i)} for i in range(len(self.TITLES))]
+                                                               + [{"appName": "gog-redist"}, {"appName": "77", "is_dlc": True}]}))
+        return r
+
+    def prefix(self, *names):
+        for n in names:
+            _env.write(self.prefixes / n / "drive_c/save.dat", "x" * 100)
+
+    def listed(self):
+        return sorted(x["title"] for x in find_leftovers(self.db) if x["store"] == "Heroic")
+
+    def test_heroics_own_folder_names_are_recognised(self):
+        self.heroic()                 # (no per-game settings: only the titles to go by)
+        self.prefix("Baldurs Gate 3", "Ratchet  Clank Rift Apart", "Hades", "Old Game", "default", "shared", "pfx")
+        self.assertEqual(self.listed(), ["Old Game"])
+
+    def test_the_prefix_in_a_games_settings_is_kept(self):
+        for root in self.ROOTS:
+            with self.subTest(root):
+                r = self.heroic(root)
+                self.prefix("my mods", "Old Game", "Another")
+                _env.write(r / "GamesConfig/2.json", json.dumps({"2": {"winePrefix": str(self.prefixes / "my mods")}, "version": "v0"}))
+                _env.write(r / "GamesConfig/9.json", json.dumps({"9": {"winePrefix": str(self.prefixes / "Old Game")}}))      # uninstalled
+                _env.write(r / "config.json", json.dumps({"defaultSettings": {"winePrefix": str(self.prefixes / "Another")}}))
+                self.assertEqual(self.listed(), ["Old Game"])
+                shutil.rmtree(r)
+
+    def test_nothing_is_listed_when_heroics_files_cant_be_read(self):
+        self.prefix("Hades", "Old Game")
+        self.assertEqual(self.listed(), [])                                         # no Heroic settings at all
+        for f in ("gog_store/installed.json", "GamesConfig/2.json", "config.json"):
+            with self.subTest(f):
+                r = self.heroic()
+                self.assertEqual(self.listed(), ["Old Game"])
+                _env.write(r / f, '{"half')
+                self.assertEqual(self.listed(), [])
+                shutil.rmtree(r)
+        r = self.heroic()
+        (r / "store_cache/gog_library.json").unlink()                               # installed, but which game is it?
+        self.assertEqual(self.listed(), [])
 
 
 class OldGeProton(unittest.TestCase):

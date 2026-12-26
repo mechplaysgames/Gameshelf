@@ -56,7 +56,7 @@ from gs_emulators import (
     set_ps2_game_widescreen,
     setup_all_emulators,
 )
-from gs_saves import (BACKUP_DIR, cloud_after_backup, cloud_connect, cloud_download, cloud_info, cloud_start_uploading, cloud_upload, list_backups, ludusavi_cmd, restore_backup_from, save_backup)
+from gs_saves import (BACKUP_DIR, cloud_after_backup, cloud_connect, cloud_download, cloud_info, cloud_start_uploading, cloud_upload, list_backups, ludusavi_cmd, restore_backup_from, save_backup, save_status)
 from gs_launch import (previous_version, vtuple)
 from gs_emu import (game_settings, save_game_settings)
 import gs_discs
@@ -350,7 +350,10 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
                 return self.send(200, year_review(db, int(q["y"]) if (q.get("y") or "").isdigit() else None))
             if u.path == "/api/game/backups":      # a PC game's save backups (Ludusavi)
                 g = db.get(q.get("id", ""))
-                return self.send(200, list_backups(g) if g else [])
+                return self.send(200, list_backups(g, db) if g else [])
+            if u.path == "/api/game/saves":        # ...and what its page says about them
+                g = db.get(q.get("id", ""))
+                return self.send(200, save_status(g, db) if g else {})
             if u.path == "/api/discs":
                 return self.send(200, discs.report())
             if u.path == "/api/screens":
@@ -863,8 +866,8 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
                 if b.get("backup"):
                     if running_games(launcher):
                         raise RuntimeError("Close the game that's running first")
-                    return {"message": restore_backup_from(db.get(b["id"]), str(b["backup"]))}
-                return {"message": save_backup(db.get(b["id"]), restore=bool(b.get("restore")))}
+                    return {"message": restore_backup_from(db.get(b["id"]), str(b["backup"]), b.get("game") or None, db)}
+                return {"message": save_backup(db.get(b["id"]), restore=bool(b.get("restore")), db=db, again=True)}
             if path == "/api/ludusavi/install":
                 if not shutil.which("flatpak"):
                     raise RuntimeError("Flatpak isn't available on this system")
