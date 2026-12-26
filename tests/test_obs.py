@@ -7,11 +7,14 @@ import socket
 import struct
 import threading
 import time
+import types
 import unittest
+from unittest import mock
 
 import _env
 from gs_db import DB
 import gs_obs as O
+import gs_view
 
 H = _env.HOME
 PASSWORD = "hunter2-obs"
@@ -28,6 +31,7 @@ class FakeOBS(threading.Thread):
         self.srv.listen(5)
         self.port = self.srv.getsockname()[1]
         self.recdir, self.recording, self.profile, self.calls = recdir, None, "Untitled", []
+        self.began = 0.0
 
     def run(self):
         while True:
@@ -77,9 +81,10 @@ class FakeOBS(threading.Thread):
                 t, data, out = r["requestType"], r.get("requestData") or {}, {}
                 self.calls.append(t)
                 if t == "GetRecordStatus":
-                    out = {"outputActive": self.recording is not None}
+                    out = {"outputActive": self.recording is not None, "outputDuration": (time.time() - self.began) * 1000 if self.recording else 0}
                 elif t == "StartRecord":
                     self.recording = os.path.join(self.recdir, f"2026-12-10 20-00-{len(self.calls):02d}.mkv")
+                    self.began = time.time()
                     open(self.recording, "wb").write(b"video" * 100)
                 elif t == "StopRecord":
                     out, self.recording = {"outputPath": self.recording}, None
@@ -151,6 +156,149 @@ class Recording(unittest.TestCase):
     def test_profiles_are_read_from_obs_settings_folder(self):
         _env.write(H / ".config/obs-studio/basic/profiles/No_Commentary/basic.ini", "[General]\nName=No Commentary\n")
         self.assertIn("No Commentary", O.profiles())
+
+
+class StoreGames(unittest.TestCase):
+    """Games Steam, Heroic or Lutris start: they can take a while to appear, or never do."""
+    ID = "steam:504230"
+
+    def setUp(self):
+        self.videos = H / f"Videos-{self._testMethodName}"
+        self.videos.mkdir()
+        self.fake = FakeOBS(str(self.videos))
+        self.fake.start()
+        self.addCleanup(self.fake.srv.close)
+        _env.write(H / ".config/obs-studio/plugin_config/obs-websocket/config.json",
+                   json.dumps({"server_enabled": True, "server_port": self.fake.port, "auth_required": True, "server_password": PASSWORD}))
+        self.db = DB(H / f"{self._testMethodName}.db")
+        for gid, title in ((self.ID, "Celeste"), ("steam:620", "Portal 2")):
+            self.db.insert({"id": gid, "source": "steam", "store": "Steam", "title": title, "platform": "PC", "installed": 1,
+                            "launch": json.dumps({"type": "url", "url": "steam://x"}), "extra": json.dumps({"record": {"on": True}})})
+        self.l = types.SimpleNamespace(running={}, watcher=types.SimpleNamespace(active={}), last_launch=0, last_launch_id=None, last_launch_store=True)
+        self.notes = []
+        self.addCleanup(O.Recorder.FILE.unlink, missing_ok=True)
+        self.rec = self.recorder()
+
+    def recorder(self):
+        return O.Recorder(self.db, lambda: gs_view.seen_games(self.l), self.notes.append, starting=lambda: gs_view.starting_game(self.l))
+
+    def play(self, ago=0.0, gid=ID):
+        self.l.last_launch, self.l.last_launch_id = time.time() - ago, gid
+
+    def files(self, n):
+        end = time.time() + 15
+        while time.time() < end and (self.rec.busy() or len(list(self.videos.glob("*/*"))) < n):
+            time.sleep(0.05)
+        return sorted(p.name for p in self.videos.glob("*/*"))
+
+    def test_a_game_that_takes_long_to_appear_is_one_recording(self):
+        self.play()
+        self.rec.tick()
+        for ago in (9, 60, 110):                       # Steam is still busy starting it
+            self.play(ago)
+            self.rec.tick()
+            self.assertIsNotNone(self.fake.recording)
+        self.assertEqual(gs_view.running_games(self.l), [])              # nothing says "Playing" all that time
+        self.l.watcher.active[self.ID], self.l.last_launch = time.time(), 0
+        self.rec.tick()
+        self.l.watcher.active.clear()
+        self.rec.tick()
+        self.assertEqual(self.files(1), ["Celeste - Part 1.mkv"])
+        self.assertEqual(self.fake.calls.count("StartRecord"), 1)
+
+    def test_the_watcher_seeing_it_ends_the_wait(self):
+        import gs_playtime
+        self.play(20)
+        self.l.running = {}
+        w = gs_playtime.PlaytimeWatcher(self.db, self.l)
+        self.db.update(self.ID, steam_appid="504230")
+        n = []
+
+        def nap(_s):
+            n.append(1)
+            if len(n) > 1:
+                raise SystemExit
+        with mock.patch.object(gs_playtime.time, "sleep", nap), \
+                mock.patch.object(gs_playtime, "running_cmdlines", lambda: ["reaper steamlaunch appid=504230 -- game"]), self.assertRaises(SystemExit):
+            w.run()
+        self.assertIn(self.ID, w.active)
+        self.assertIsNone(gs_view.starting_game(self.l))
+
+    def test_a_game_that_never_starts_leaves_no_part(self):
+        self.play()
+        self.rec.tick()
+        clip = self.fake.recording
+        self.play(121)
+        with mock.patch.object(O, "_trash", side_effect=lambda p: p.unlink() or True) as trash:
+            self.rec.tick()
+            self.assertEqual(self.files(0), [])
+        trash.assert_called_once_with(O.Path(clip))
+        self.assertIsNone(self.fake.recording)
+        self.assertIn("Trash", self.notes[-1])
+        self.assertEqual(self.rec.status, {})
+
+    def test_a_recording_you_started_meanwhile_isnt_thrown_away(self):
+        self.play()
+        self.rec.tick()
+        self.rec.active[self.ID]["since"] -= 121           # what's being recorded now is much newer
+        self.play(121)
+        with mock.patch.object(O, "_trash") as trash:
+            self.rec.tick()
+        trash.assert_not_called()
+        self.assertIsNotNone(self.fake.recording)
+        self.assertNotIn("StopRecord", self.fake.calls)
+
+    def test_another_game_started_instead_gets_its_own_recording(self):
+        self.play()
+        self.rec.tick()
+        self.play(gid="steam:620")
+        with mock.patch.object(O, "_trash", return_value=True):
+            self.rec.tick()
+        self.assertEqual(self.fake.calls.count("StartRecord"), 2)
+        self.assertTrue(self.rec.active["steam:620"]["started"])
+
+    def restart_while_recording(self):
+        self.play()
+        self.rec.tick()
+        self.l.watcher.active[self.ID], self.l.last_launch = time.time(), 0
+        self.rec.tick()
+        with mock.patch.object(O, "CURRENT", self.rec):
+            self.rec.highlight()
+        self.l.watcher.active.clear()                      # the new Gameshelf hasn't looked yet
+        self.rec = self.recorder()
+
+    def test_a_restart_carries_on_with_the_same_recording(self):
+        self.restart_while_recording()
+        self.assertTrue(self.rec.busy())
+        self.rec.tick()
+        self.assertEqual(self.rec.status["recording"], self.ID)
+        self.assertIsNotNone(self.fake.recording)
+        self.l.watcher.active[self.ID] = time.time()
+        self.rec.tick()
+        self.l.watcher.active.clear()
+        self.rec.active[self.ID]["hold"] = 0
+        self.rec.tick()
+        self.assertEqual(self.files(2), ["Celeste - Part 1 - chapters.txt", "Celeste - Part 1.mkv"])
+        self.assertEqual(self.fake.calls.count("StartRecord"), 1)
+        self.assertFalse(O.Recorder.FILE.exists())
+
+    def test_after_a_restart_your_own_recording_is_left_alone(self):
+        self.restart_while_recording()
+        self.fake.began -= 600                             # not as old as Gameshelf's was
+        self.rec.tick()
+        self.l.watcher.active[self.ID] = time.time()
+        self.rec.tick()
+        self.l.watcher.active.clear()
+        self.rec.tick()
+        self.assertIsNotNone(self.fake.recording)
+        self.assertNotIn("StopRecord", self.fake.calls)
+        self.assertFalse(self.rec.busy())
+
+    def test_after_a_restart_with_obs_closed_nothing_is_left_over(self):
+        self.restart_while_recording()
+        with mock.patch.object(O, "OBS", side_effect=ConnectionRefusedError):
+            self.rec.tick()
+        self.assertEqual((self.rec.active, self.rec.busy(), O.Recorder.FILE.exists()), ({}, False, False))
 
 
 if __name__ == "__main__":

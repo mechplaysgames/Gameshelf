@@ -28,7 +28,6 @@ from gs_util import (
     PLATFORMS,
     pretty_folder,
     report,
-    sequel_numbers,
     similar,
     update_config,
 )
@@ -424,9 +423,24 @@ def cue_tracks(cue: Path) -> list[Path]:
         return []
 
 
+# what follows a game's title in the name of its update, DLC, patched copy, bonus disc... and of nothing else
+SAME_GAME = re.compile(r"(?:upd|updates?|dlcs?|patch|patched|hotfix|fixed|undub|undubbed|uncensored|demo|beta|proto|prototype|trial version|"
+                       r"add ?ons?|expansions?|season pass|bonus (?:dis[ck]|dvd|cd|content)|v[01]|v\d+ \d+|v\d{3,}|ver(?:sion)? ?\d+|rev(?:ision)?(?: ?\d+| [a-z])|"
+                       r"(?:\w+ )?(?:translation|translated)|(?:english|eng|fan) patch(?:ed)?)\b")
+# "Okami USA" next to "Okami": the same game when nothing but these words is added
+REGIONS = re.compile(r"(?:(?:usa|uk|europe|eur|japan|jpn|pal|ntsc|english|japanese|german|french|spanish|italian)(?: |$))+")
+
+
+def _title_words(t: str) -> str:
+    """A title for comparing files in one folder. norm() isn't used: it calls "Tomb Raider" and "Tomb Raider Anniversary" one title."""
+    t = re.sub(r"[^\w]+|_", " ", t.lower().replace("'", "").replace("’", "").replace("&", " and "))
+    return " ".join(re.sub(r"\b(the|a|an)\b", " ", t).split())
+
+
 def split_games(files: list[Path], pid: str) -> list[list[Path]]:
-    """The games in one sub-folder of a ROM folder: usually one (its discs, updates and DLC), but a folder like "RPG" or
-    "USA" holds several. When it isn't clear, it's one game."""
+    """The games in one sub-folder of a ROM folder: usually one (its discs, regions, updates and DLC), but a folder like
+    "RPG" or "USA" holds several. A longer title is another game ("Golden Sun", "Golden Sun - The Lost Age") unless what
+    it adds says it isn't ("Zelda", "Zelda DLC")."""
     if len(files) < 2 or any(f.suffix.lower() in (".pkg", ".cia") for f in files):     # packages: a game with its updates
         return [files]
     groups: dict = {}
@@ -437,14 +451,17 @@ def split_games(files: list[Path], pid: str) -> list[list[Path]]:
                 return [files]
             groups.setdefault(int(m.group(1), 16) >> 13, []).append(f)
         return list(groups.values())
-    for f in sorted(files, key=lambda f: len(f.stem)):
-        t = re.sub(r"\b(?:dis[ck]|cd)[\s_]*(?:\d+|one|two|three|four|[a-d]\b).*", "", clean_rom_title(re.sub(
-            r"[(\[]\s*(?:dis[ck]|cd)\b[^)\]]*[)\]]", "", f.stem)), flags=re.I)
-        n = norm(t)
+    named = []
+    for f in files:
+        n = _title_words(re.sub(r"\b(?:dis[ck]|cd)[\s_]*(?:\d+|one|two|three|four|[a-d]\b).*", "", clean_rom_title(re.sub(
+            r"[(\[]\s*(?:dis[ck]|cd)\b[^)\]]*[)\]]", "", f.stem)), flags=re.I))
         if not n:                              # "Disc 1.cue": only the folder says which game it is
             return [files]
-        same = next((k for k in groups if (n + " ").startswith(k[0] + " ") and sequel_numbers(t) == k[1]), None)     # "Zelda", "Zelda DLC"
-        groups.setdefault(same or (n, frozenset(sequel_numbers(t))), []).append(f)
+        named.append((n, f))
+    for n, f in sorted(named, key=lambda x: len(x[0])):
+        same = next((k for k in groups if n == k or n.startswith(k + " ")
+                     and (SAME_GAME.match(n[len(k) + 1:]) or REGIONS.fullmatch(n[len(k) + 1:]))), n)
+        groups.setdefault(same, []).append(f)
     return list(groups.values())
 
 
@@ -517,6 +534,7 @@ def import_roms(folder_cfgs) -> list[dict]:
                                launch=launch, path=str(best),
                                extra=json.dumps({"rom_name": disc_re.sub("", best.stem) if discs else best.stem, "pid": pid,
                                                  "discs": len(discs) or None})))
+                games[-1]["_files"] = [f"rom:{pid}:{f}" for f in part]        # (for merge: an entry stays with its files)
     listings.save()
     return games
 
@@ -693,7 +711,13 @@ class Library:
         for source, games in found.items():
             existing = {g["id"]: g for g in self.db.all("source=?", (source,))}
             seen = set()
+            ids = {g["id"] for g in games}
+            part_of = {}
             for g in games:
+                mine = g.pop("_files", None) or []
+                if g["id"] not in existing:         # it had an entry through another of its files: keep that one (play time, art...)
+                    g["id"] = next((i for i in mine if i in existing and i not in ids and i not in seen), g["id"])
+                part_of.update(dict.fromkeys(mine, g["id"]))
                 seen.add(g["id"])
                 old = existing.get(g["id"])
                 if not old:
@@ -757,12 +781,12 @@ class Library:
                     really_gone = not op.exists() and (op.parent.is_dir() if root is None else root.is_dir())
                     # or the file is still there but the game is now found through another one (a .bin next to
                     # its .cue, say): the old entry is the same game
-                    if not really_gone and op.exists() and source == "rom" and fresh.get(ident(old)) not in (None, gid):
+                    if not really_gone and op.exists() and source == "rom" and (part_of.get(gid) or fresh.get(ident(old))) not in (None, gid):
                         really_gone = True
                 else:
                     really_gone = False
                 if really_gone:
-                    succ = fresh.get(ident(old))
+                    succ = part_of.get(gid) or fresh.get(ident(old))      # (now one of another entry's files, or the same title)
                     succ = succ if succ != gid and self.db.get(succ or "") else None
                     if succ:      # the file was renamed or moved: carry play time, favorite, status etc. over
                         new = self.db.get(succ)

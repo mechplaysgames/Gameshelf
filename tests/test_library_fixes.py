@@ -89,6 +89,68 @@ class Subfolders(unittest.TestCase):
                          ["Crash", "Final Fantasy VII", "Lunar CD1", "Suikoden", "disc1"])
         self.assertEqual(self.titles("ps2", "Okami/Okami (USA).iso", "Okami/Okami (Europe).iso"), ["Okami"])
 
+    def test_a_longer_title_is_another_game(self):
+        self.assertEqual(self.titles("gba", "RPG/Golden Sun (USA).gba", "RPG/Golden Sun - The Lost Age (USA).gba"),
+                         ["Golden Sun", "Golden Sun - The Lost Age"])
+        self.assertEqual(self.titles("ps2", *(f"USA/{n} (USA).iso" for n in (
+            "Grand Theft Auto", "Grand Theft Auto - San Andreas", "Tomb Raider", "Tomb Raider - Anniversary", "Custom Robo", "Custom Robo V2"))),
+            ["Custom Robo", "Custom Robo V2", "Grand Theft Auto", "Grand Theft Auto - San Andreas", "Tomb Raider", "Tomb Raider - Anniversary"])
+
+    def test_updates_dlc_patches_and_regions_arent(self):
+        self.assertEqual(self.titles("3ds", *(f"RPGs/Okami{x}.3ds" for x in (
+            "", " (USA) (Rev 1)", " Europe", " DLC 2", " Update 3", " v1.1", " - English Patch", " [T-En by X]")), "RPGs/Persona.3ds"), ["Okami", "Persona"])
+        self.assertEqual(self.titles("ps1", "RPGs/Lunar (USA) (Disc 1).chd", "RPGs/Lunar (USA) (Disc 2).chd", "RPGs/Lunar - Bonus Disc.chd",
+                                     "RPGs/Lunar 2.chd"), ["Lunar", "Lunar 2"])
+
+    def split(self, name, old_title, start, *files):
+        """A library from 1.34, where one entry (starting `start`) stood for all these files. The library after a rescan."""
+        root = H / f"sub-{name}"
+        for i, f in enumerate(files):
+            _env.write(root / f, "x" * (i + 1))
+        cfg, db = [{"path": str(root), "type": "roms", "platform": "gba"}], DB(H / f"sub-{name}.db")
+        p = root / start
+        gid = f"rom:gba:{p}"
+        db.insert({"id": gid, "source": "rom", "title": old_title, "platform": "Game Boy Advance", "installed": 1, "path": str(p), "playtime": 90,
+                   "last_played": 5, "favorite": 1, "status": "playing", "cover": "/art.png", "hero": "/hero.png", "collections": '["Favs"]', "added_at": 7,
+                   "extra": '{"notes": "hi", "rating": 4, "pid": "gba"}', "launch": json.dumps({"type": "rom", "platform": "gba", "file": str(p)})})
+        for _ in range(2):                    # and it stays that way
+            Library(db).merge({"rom": import_roms(cfg)}, cfg)
+        return gid, db
+
+    def check_kept(self, g):
+        self.assertEqual([g[k] for k in ("playtime", "last_played", "favorite", "status", "cover", "hero", "collections", "added_at", "installed")],
+                         [90, 5, 1, "playing", "/art.png", "/hero.png", '["Favs"]', 7, 1])
+        ex = json.loads(g["extra"])
+        self.assertEqual((ex["notes"], ex["rating"]), ("hi", 4))
+
+    def test_two_golden_suns_that_were_one_entry_called_rpg(self):
+        gid, db = self.split("rpg", "RPG", "RPG/Golden Sun - The Lost Age (USA).gba", "RPG/Golden Sun (USA).gba", "RPG/Golden Sun - The Lost Age (USA).gba")
+        rows = {g["title"]: g for g in db.all()}
+        self.assertEqual(sorted(rows), ["Golden Sun", "Golden Sun - The Lost Age"])
+        self.assertEqual(rows["Golden Sun - The Lost Age"]["id"], gid)            # the one it started
+        self.check_kept(rows["Golden Sun - The Lost Age"])
+        self.assertFalse(rows["Golden Sun"]["playtime"] or rows["Golden Sun"]["favorite"])
+
+    def test_the_entry_stays_with_its_file_when_another_file_starts_now(self):
+        gid, db = self.split("keep-id", "Golden Sun", "RPG/Golden Sun (USA).gba", "RPG/Golden Sun (USA).gba", "RPG/Golden Sun - The Lost Age (USA).gba",
+                             "RPG/Zelda.gba", "RPG/Golden Sun (Europe).gba")          # the biggest is the European one
+        g = next(x for x in db.all() if x["title"] == "Golden Sun")
+        self.assertEqual(g["id"], gid)
+        self.check_kept(g)
+        self.assertEqual(len(db.all()), 3)
+
+    def test_an_update_that_was_an_entry_joins_its_game(self):
+        gid, db = self.split("join", "Okami DLC 2", "RPG/Okami DLC 2.gba", "RPG/Okami DLC 2.gba", "RPG/Zelda.gba")
+        root = H / "sub-join"
+        base = _env.write(root / "RPG/Okami.gba", "x" * 50)
+        cfg = [{"path": str(root), "type": "roms", "platform": "gba"}]
+        db.insert({"id": f"rom:gba:{base}", "source": "rom", "title": "Okami", "platform": "Game Boy Advance", "installed": 1, "path": str(base),
+                   "extra": '{"pid": "gba"}', "launch": "{}"})
+        Library(db).merge({"rom": import_roms(cfg)}, cfg)
+        rows = {g["title"]: g for g in db.all()}
+        self.assertEqual(sorted(rows), ["Okami", "Zelda"])                      # no "not installed" leftover
+        self.assertEqual((rows["Okami"]["playtime"], rows["Okami"]["favorite"]), (90, 1))
+
     def test_switch_updates_and_dlc_stay_with_their_game(self):
         self.assertEqual(self.titles("switch", "Zelda/Zelda [0100F2C0115B6000][v0].nsp", "Zelda/Zelda Upd [0100F2C0115B6800][v65536].nsp",
                                      "Zelda/Zelda DLC [0100F2C0115B7001][v0].nsp"), ["Zelda"])

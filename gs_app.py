@@ -48,7 +48,7 @@ from gs_watch import FolderWatcher
 import gs_obs
 from gs_obs import Recorder
 from gs_pad import PadArrival, PadWatcher
-from gs_view import running_games as _running_games
+from gs_view import running_games as _running_games, seen_games, starting_game
 from gs_online import (DB_REF, game_extras, game_news, protondb_eligible, protondb_tier, steam_features)
 from gs_metadata import (heal_missing_art, Metadata)
 from gs_migrate import migrate
@@ -408,7 +408,8 @@ def serve():
             log(f"per-game Wine prefixes: {kept} Windows games you've already played keep the shared one")
     except Exception as e:  # noqa: BLE001
         log("per-game prefixes:", repr(e))
-    Recorder(db, lambda: _running_games(launcher), launcher.note).start()   # OBS recording for games you switched it on for
+    # OBS recording for games you switched it on for
+    Recorder(db, lambda: seen_games(launcher), launcher.note, starting=lambda: starting_game(launcher)).start()
     ocfg = load_config()
     arrival = None
     if not in_game_mode():           # Game Mode is already a couch view

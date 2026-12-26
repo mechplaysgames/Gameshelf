@@ -12,7 +12,7 @@ from datetime import timedelta as _td
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from gs_util import (ACTIVE_PROFILE, HOME, load_config, notify, report, update_config)
+from gs_util import (ACTIVE_PROFILE, HOME, load_config, names_file, notify, report, update_config)
 from gs_db import (set_extra)
 from gs_steam import (running_cmdlines)
 from gs_view import (grouped, public)
@@ -41,6 +41,8 @@ class PlaytimeWatcher(threading.Thread):
         if g["source"] == "steam" and g.get("steam_appid"):
             out.append(f"appid={g['steam_appid']} ")
         p = g.get("path")
+        if g["source"] == "lutris" and p and os.path.isfile(p):       # Lutris says which file it starts, not the folder
+            return []                          # (see runs_file)
         if p and len(p) > 12 and g["source"] != "steam":
             out.append(p.lower() if g["source"] in ("rom", "manual") and Path(p).suffix else p.lower().rstrip("/") + "/")
         if g["source"] == "steam" and p and len(p) > 12:
@@ -49,6 +51,17 @@ class PlaytimeWatcher(threading.Thread):
             win = "c:\\" + p.lower().split("/drive_c/", 1)[1].rstrip("/").replace("/", "\\")
             out.append(win if Path(p).suffix else win + "\\")
         return out
+
+    def runs_file(self, g: dict, procs: str) -> bool:
+        """Is the program or disc image a Lutris game starts open now? Its whole name has to be there: "game" isn't "game2"."""
+        p = (g.get("path") or "").lower()
+        if g["source"] != "lutris" or len(p) <= 12:
+            return False
+        if any(names_file(x, procs) for x in (p, "z:" + p.replace("/", "\\"))) and os.path.isfile(g["path"]):
+            return True
+        win = "c:\\" + p.split("/drive_c/", 1)[1].replace("/", "\\") if "/drive_c/" in p else ""
+        # the same C:\\ path can be another game's, in another prefix: external_pids looks at that too
+        return bool(win) and names_file(win, procs) and bool(self.launcher.external_pids(g))
 
     @staticmethod
     def counted_elsewhere(g: dict, procs: str) -> bool:
@@ -84,7 +97,7 @@ class PlaytimeWatcher(threading.Thread):
                     if self.counted_elsewhere(g, procs):
                         self.active[g["id"]], self.ticked[g["id"]] = now, mono
                         continue
-                    on = any(m in procs for m in self.markers(g) if m not in shared)
+                    on = any(m in procs for m in self.markers(g) if m not in shared) or self.runs_file(g, procs)
                     if on:
                         last = self.ticked.get(g["id"]) if g["id"] in self.active else None
                         if last is not None:
@@ -99,6 +112,8 @@ class PlaytimeWatcher(threading.Thread):
                             self.db.update(g["id"], last_played=int(now))
                         self.active[g["id"]] = now
                         self.ticked[g["id"]] = mono
+                        if getattr(self.launcher, "last_launch_id", None) == g["id"]:
+                            self.launcher.last_launch = 0      # it's up: from here on only what's really running counts
                     else:
                         self.active.pop(g["id"], None)
             except Exception as e:  # noqa: BLE001
