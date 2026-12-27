@@ -66,9 +66,9 @@ function toast(m, err, undo) {
   clearTimeout(t._t);
   t._t = setTimeout(() => (t.className = "toast"), Math.max(left, err ? 5000 : 2600));
 }
-/* ---------- undo: puts back status, collections, favorite and hidden as they were ---------- */
+/* ---------- undo: puts back status, collections, favorite, hidden and removed as they were ---------- */
 const undoable = (ids) => {
-  const was = S.games.filter((g) => ids.includes(g.id)).map((g) => ({ id: g.id, status: g.status || "", collections: g.collections || [], favorite: g.favorite ? 1 : 0, hidden: g.hidden ? 1 : 0 }));
+  const was = S.games.filter((g) => ids.includes(g.id)).map((g) => ({ id: g.id, status: g.status || "", collections: g.collections || [], favorite: g.favorite ? 1 : 0, hidden: g.hidden ? 1 : 0, removed: g.removed ? 1 : 0 }));
   return was.length ? () => api("/api/games/restore", { items: was }) : null;
 };
 async function doUndo() {
@@ -127,8 +127,9 @@ const STATUSES = [
 ];
 function inView(g) {
   const v = S.view;
-  if (g.hidden && v.kind !== "hidden") return false;
-  if (v.kind === "hidden") return !!g.hidden;
+  if (v.kind === "removed") return !!g.removed;
+  if (v.kind === "hidden") return !!g.hidden && !g.removed;
+  if (g.hidden) return false;
   if (v.kind === "smart") return !!S._smart && S._smart.has(g.id);
   if (!g.primary && !["store", "platform", "uninstalled"].includes(v.kind)) return false;
   const day = 86400,

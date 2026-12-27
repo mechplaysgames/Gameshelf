@@ -43,7 +43,7 @@ from gs_steam import (
 )
 
 import gs_archive
-from gs_db import set_extra
+from gs_db import removed_info, set_extra, set_removed
 
 if TYPE_CHECKING:
     from gs_db import DB
@@ -761,7 +761,11 @@ class Library:
                     upd["extra"] = json.dumps(ex)
                     if ex == before:
                         del upd["extra"]
+                was = removed_info(old, _oex)
+                back = was and not was.get("installed") and not old.get("installed") and upd.get("installed")
                 with self.db.lock:
+                    if back:                   # it was gone when you removed it, and now you've installed it again
+                        set_removed(self.db, g["id"], False)
                     if "extra" in upd:         # onto what's there now: a game may have ended, or you saved a note, since the scan read it
                         del upd["extra"]
                         set_extra(self.db, g["id"], **new_ex)
@@ -796,10 +800,15 @@ class Library:
                 if really_gone:
                     succ = part_of.get(gid) or fresh.get(ident(old))      # (now one of another entry's files, or the same title)
                     succ = succ if succ != gid and self.db.get(succ or "") else None
+                    was = removed_info(old)
+                    if was and succ in existing and part_of.get(gid) != succ:
+                        succ = None      # another copy you had all along: the removed one keeps its own play time
                     if succ:      # the file was renamed or moved: carry play time, favorite, status etc. over
                         new = self.db.get(succ)
                         upd = {k: old[k] for k in ("favorite", "status", "collections", "last_played", "hidden")
                                if old.get(k) not in (None, "", 0, "[]") and new.get(k) in (None, "", 0, "[]")}
+                        if was and not was.get("installed"):
+                            upd.pop("hidden", None)          # you removed it after deleting it, and here it is again
                         both = succ in existing and part_of.get(gid) == succ       # two entries you could see until now, one game from here on
                         if both:
                             upd.pop("hidden", None)          # hiding one of them didn't hide the other
@@ -816,6 +825,8 @@ class Library:
                                   "proton", "plan_hours", "ps2_widescreen", "dup_ok", "share_hide", "link_group", "version_split", "record", "recordings", "controller_mode", "pt_offset"):
                             if oex.get(k) and not nex.get(k):
                                 nex[k] = oex[k]
+                        if was and upd.get("hidden"):
+                            nex["removed"] = was
                         if both and oex.get("notes") and oex["notes"] not in nex["notes"]:
                             nex["notes"] += "\n\n" + oex["notes"]
                         upd["extra"] = json.dumps(nex)

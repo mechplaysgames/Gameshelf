@@ -66,7 +66,7 @@ async function openGame(id) {
       .map((f) => `<span class="pill">${FEAT[f]}</span>`)
       .join(
         "",
-      )}${g.auto_hidden && g.hidden ? '<span class="pill" title="Gameshelf hid this because it looks like a launcher or tool">Hidden automatically · not a game</span>' : ""}${g.project && g.project !== g.title ? `<span class="pill">Project: ${esc(g.project)}</span>` : ""}${g.original && g.original.title ? `<span class="pill">Plays: ${esc(g.original.title)}${g.original.multi ? " + more" : ""}${g.original.system ? " (" + esc(g.original.system.replace(/^[^-]+- /, "")) + ")" : ""}</span>` : ""}${
+      )}${g.removed ? `<span class="pill" title="Not in your library any more. Its play time and status still count in your stats">Removed ${new Date(g.removed * 1000).toLocaleDateString()} · stats kept</span>` : ""}${g.auto_hidden && g.hidden && !g.removed ? '<span class="pill" title="Gameshelf hid this because it looks like a launcher or tool">Hidden automatically · not a game</span>' : ""}${g.project && g.project !== g.title ? `<span class="pill">Project: ${esc(g.project)}</span>` : ""}${g.original && g.original.title ? `<span class="pill">Plays: ${esc(g.original.title)}${g.original.multi ? " + more" : ""}${g.original.system ? " (" + esc(g.original.system.replace(/^[^-]+- /, "")) + ")" : ""}</span>` : ""}${
       g.genres
         ? g.genres
             .split(",")
@@ -86,7 +86,9 @@ async function openGame(id) {
      <button role="menuitem" class="kidshide" onclick="fixPlaytime({ id: ${jsq(g.id)} })">⏱ Correct play time</button>
      <button role="menuitem" onclick="refreshMeta()">↻ Refresh info</button>
      ${g.installed ? `<button role="menuitem" onclick="troubleshoot()">🩺 Troubleshoot</button>` : ""}
-     <button role="menuitem" class="kidshide" onclick="${g.source === "manual" ? "removeGame()" : `flag('hidden',${g.hidden ? 0 : 1})`}">${g.source === "manual" ? "🗑 Remove from Gameshelf" : g.hidden ? "👁 Unhide" : "🚫 Hide"}</button>
+     <button role="menuitem" class="kidshide" onclick="${g.removed ? "removeGame(0)" : `flag('hidden',${g.hidden ? 0 : 1})`}">${g.removed ? "↩ Put back in library" : g.hidden ? "👁 Unhide" : "🚫 Hide"}</button>
+     ${g.removed ? "" : `<button role="menuitem" class="kidshide" onclick="removeGame(1)">${REMOVE_LABEL}</button>`}
+     ${g.can_erase ? `<button role="menuitem" class="kidshide" onclick="eraseGame()">🗑 Erase its stats too…</button>` : ""}
      ${g.installed && !["manual", "wine"].includes(g.source) ? `<button role="menuitem" class="kidshide" onclick="uninstallGame(${jsq(g.id)})">🗑 Uninstall…</button>` : ""}</div></span></div>
    </div></div></div>
    <div class="dbody"><div>${detailTabs(g)}</div>
@@ -324,11 +326,20 @@ async function uninstallGame(id) {
     toast(e.message, 1);
   }
 }
-async function removeGame() {
-  if (!confirm("Remove this game from Gameshelf? (Your files aren't touched.)")) return;
-  await api("/api/game/delete", { id: S.cur.id });
-  closeDetail();
-  load();
+async function removeGame(on) {
+  await quick([S.cur.id], { removed: on }, on ? REMOVED_MSG : "Back in your library");
+  on ? closeDetail() : reopenGame();
+}
+async function eraseGame() {
+  if (!confirm(`Erase ${S.cur.title} from Gameshelf for good?\n\nIts play time, status, notes and history go too, for every profile, and no longer count in your stats. Your files aren't touched.\n\nThis can't be undone.`)) return;
+  try {
+    await api("/api/game/delete", { id: S.cur.id });
+    closeDetail();
+    await load();
+    toast("Erased");
+  } catch (e) {
+    toast(e.message, 1);
+  }
 }
 function pollCur(n = 0) {
   const id = S.cur && S.cur.id;

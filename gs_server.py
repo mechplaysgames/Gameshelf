@@ -42,7 +42,7 @@ from gs_util import (
     warn,
     which_any,
 )
-from gs_db import (merge_extra, set_extra)
+from gs_db import (can_erase, erase_game, merge_extra, removed_info, set_extra, set_removed)
 from gs_steam import (steam_roots, steam_running, sync_steam)
 from gs_sources import (_jload, G, folder_state, heroic_roots)
 from gs_online import (cover_choices, game_extras, game_news, is_mature)
@@ -556,8 +556,8 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
                     profile_write(db, b["id"], favorite=int(bool(b["favorite"])))
                     b = {k: v for k, v in b.items() if k != "favorite"}
                 db.update(b["id"], **{k: int(bool(v)) for k, v in b.items() if k in ("favorite", "hidden")})
-                if b.get("hidden") is not None and not b.get("hidden"):
-                    set_extra(db, b["id"], auto_hidden=False)
+                if b.get("hidden") is not None:       # hidden or shown by you: either way it's back among your games
+                    set_removed(db, b["id"], False, hidden=bool(b["hidden"]))
                 return {"ok": True}
             if path == "/api/game/update":
                 g = db.get(b["id"])
@@ -636,6 +636,8 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
                         self.route("/api/game/meta", {"id": gid, "collections": [*now, str(b["collection"])]})
                     if "favorite" in b or "hidden" in b:
                         self.route("/api/game/flag", {"id": gid, **{k: b[k] for k in ("favorite", "hidden") if k in b}})
+                    if "removed" in b:                # out of the library with its stats kept, or back in it
+                        set_removed(db, gid, bool(b["removed"]))
                     if b.get("refresh"):
                         self.route("/api/game/refresh", {"id": gid})
                     n += 1
@@ -647,7 +649,11 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
                         continue
                     self.route("/api/game/meta", {"id": x["id"], "status": str(x.get("status") or ""),
                                                   "collections": [str(c) for c in x.get("collections") or []]})
-                    self.route("/api/game/flag", {"id": x["id"], "favorite": x.get("favorite"), "hidden": x.get("hidden")})
+                    if x.get("removed"):
+                        self.route("/api/game/flag", {"id": x["id"], "favorite": x.get("favorite")})
+                        set_removed(db, x["id"], True)
+                    else:
+                        self.route("/api/game/flag", {"id": x["id"], "favorite": x.get("favorite"), "hidden": x.get("hidden")})
                     n += 1
                 return {"changed": n}
             if path == "/api/discs/check":
@@ -727,10 +733,13 @@ def make_handler(db: DB, lib: Library, meta: Metadata, launcher: Launcher, updat
                 return public(db.get(g["id"]), True)
             if path == "/api/game/delete":
                 g = db.get(b["id"])
-                if g and g["source"] == "manual":
-                    db.delete(b["id"])
-                elif g:
-                    db.update(b["id"], hidden=1)
+                if active_profile().get("kids"):
+                    raise RuntimeError("Leave the kids profile first")
+                if g and not can_erase(g):
+                    raise RuntimeError("Remove the game from your library first" if not removed_info(g) else
+                                       "This game is still on this PC or in your store account, so a rescan would add it again")
+                if g:
+                    erase_game(db, g["id"])
                 return {"ok": True}
             if path == "/api/game/uninstall":
                 g = db.get(b.get("id", ""))
