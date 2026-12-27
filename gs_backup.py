@@ -13,6 +13,7 @@ import zipfile
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from gs_db import removed_info
 from gs_util import ART_DIR, DATA_DIR, VERSION, load_config, log, norm, update_config, write_atomic
 
 if TYPE_CHECKING:
@@ -23,7 +24,7 @@ BACKUP_DIR = DATA_DIR / "backups"
 PENDING = DATA_DIR / "restore_pending.json"
 # your own settings and choices kept in a game's extra info
 PERSONAL_EXTRA = ("rating", "notes", "plan_hours", "fixes", "perf", "proton", "args", "kids_ok", "kids_hidden",
-                  "ps2_widescreen", "dup_ok", "share_hide", "auto_hidden", "features_manual", "gh_repo", "link_group", "version_split", "record", "recordings", "controller_mode", "pt_offset")
+                  "ps2_widescreen", "dup_ok", "share_hide", "auto_hidden", "features_manual", "gh_repo", "link_group", "version_split", "record", "recordings", "controller_mode", "pt_offset", "removed")
 # ...and what only means something on this PC: used when its own library has to be recovered, never on another PC
 LOCAL_EXTRA = ("prefix", "prefix_shared", "ludusavi_name", "backup", "gh_tag", "vault_items")
 LOCKABLE = ("title", "description", "developer", "publisher", "release", "genres", "steam_appid")
@@ -40,6 +41,8 @@ DEVICE_SETTINGS = {"folders", "emulators", "meta_version", "deck_init", "deck_sh
 def _game_key(g: dict) -> list[str]:
     """Ways to recognise the same game on another machine, best first."""
     keys = [f"id:{g['id']}"]
+    if removed_info(g):         # a removed copy only ever is itself: another copy you still have is a game of its own
+        return keys
     if g.get("steam_appid"):
         keys.append(f"steam:{g['steam_appid']}")
     keys.append(f"name:{g.get('source')}:{(g.get('platform') or '').lower()}:{norm(g.get('title') or '')}")
@@ -82,7 +85,7 @@ def make_backup(db: "DB") -> bytes:
                     name = f"art/{hashlib.sha1((g['id'] + k).encode()).hexdigest()[:16]}{f.suffix.lower()}"
                     z.write(f, name)
                     files[k] = name
-            games.append({"id": g["id"], "title": g["title"], "source": g["source"], "platform": g.get("platform"),
+            games.append({"id": g["id"], "title": g["title"], "source": g["source"], "store": g.get("store"), "platform": g.get("platform"),
                           "steam_appid": g.get("steam_appid"), "keys": _game_key(g), "art": files, **p})
         with db.lock:
             play_log = [dict(r) for r in db.c.execute("SELECT * FROM play_log")]
@@ -104,7 +107,7 @@ def _index(db: "DB") -> dict[str, str]:
 
 
 def _apply_game(db: "DB", gid: str, b: dict, z: zipfile.ZipFile | None):
-    from gs_db import set_extra  # noqa: PLC0415
+    from gs_db import merge_extra, set_extra  # noqa: PLC0415
     g = db.get(gid)
     if not g:
         return
@@ -140,6 +143,8 @@ def _apply_game(db: "DB", gid: str, b: dict, z: zipfile.ZipFile | None):
             locked.add(k)
     upd["locked"] = json.dumps(sorted(locked))
     db.update(gid, count_play=False, **upd)
+    if not (b.get("extra") or {}).get("removed"):
+        merge_extra(db, gid, {"removed": 1}, {})          # it was still in your library then
     if b.get("extra"):
         set_extra(db, gid, **{k: v for k, v in b["extra"].items() if k in PERSONAL_EXTRA})
     if b.get("same_pc"):
@@ -188,6 +193,11 @@ def restore_backup(db: "DB", data: bytes, same_pc: bool = False) -> dict:
     for g in b.get("games") or []:
         g = {**g, "same_pc": same_pc}
         gid = next((idx[k] for k in g.get("keys") or [] if k in idx), None)
+        if not gid and g.get("hidden") and (g.get("extra") or {}).get("removed") and g.get("id"):
+            # you removed it and kept its stats: it isn't coming to this PC, so there's nothing to wait for
+            gid = g["id"]
+            db.insert({"id": gid, "source": g.get("source"), "store": g.get("store") or "", "title": g.get("title") or "", "platform": g.get("platform"),
+                       "installed": 0, "launch": "{}", "steam_appid": g.get("steam_appid"), "added_at": int(time.time())})
         if gid:
             _apply_game(db, gid, g, z)
             ids[g["id"]] = gid
@@ -224,8 +234,9 @@ def restore_backup(db: "DB", data: bytes, same_pc: bool = False) -> dict:
     settings = {k: v for k, v in (b.get("settings") or {}).items() if k not in DEVICE_SETTINGS}
     if settings and not same_pc:
         update_config(**settings)
-    if pending:
-        old = _load_pending()
+    old = _load_pending()
+    if pending or any(p.get("id") in ids for p in old):       # what this backup just restored no longer waits from an older one
+        old = [p for p in old if p.get("id") not in ids]
         keep = {json.dumps(p.get("keys")): p for p in old + pending}
         write_atomic(PENDING, json.dumps(list(keep.values())))
     log(f"restored backup from {b.get('device')} ({time.strftime('%Y-%m-%d', time.localtime(b.get('created', 0)))}): "

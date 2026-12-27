@@ -166,7 +166,52 @@ class DB:
 
 # your own settings kept in a game's extra info (launch options, notes, fixes...)
 USER_SET_EXTRA = ("rating", "notes", "plan_hours", "fixes", "perf", "proton", "args", "prefix", "kids_ok", "kids_hidden",
-                  "ps2_widescreen", "dup_ok", "share_hide", "features_manual", "link_group", "version_split", "record", "recordings", "controller_mode")
+                  "ps2_widescreen", "dup_ok", "share_hide", "features_manual", "link_group", "version_split", "record", "recordings", "controller_mode", "removed")
+
+
+def removed_info(g: dict, ex: dict | None = None) -> dict | None:
+    """{"time", "installed"} for a game you removed but kept the stats of, or None. Such a game is also hidden, so it's out
+    of every list without each of them having to know about it; only the stats pages still count it. "installed" is whether
+    it was on this PC when you removed it."""
+    if not g.get("hidden"):
+        return None
+    if ex is None:
+        try:
+            ex = json.loads(g.get("extra") or "{}")
+        except ValueError:
+            return None
+    r = ex.get("removed")
+    return r if isinstance(r, dict) else None
+
+
+def set_removed(db: "DB", gid: str, on: bool, hidden: bool = False):
+    """Take a game out of the library and keep its stats, or put it back (hidden: as a hidden game, which it was before)."""
+    with db.lock:
+        g = db.get(gid)
+        if not g:
+            return
+        if on:
+            if not removed_info(g):
+                set_extra(db, gid, removed={"time": int(time.time()), "installed": int(bool(g.get("installed")))})
+            db.update(gid, hidden=1)
+        else:
+            merge_extra(db, gid, {"removed": 1}, {})
+            if not hidden:
+                set_extra(db, gid, auto_hidden=False)       # your choice wins over hiding launchers and tools by itself
+            db.update(gid, hidden=int(hidden))
+
+
+def erase_game(db: "DB", gid: str):
+    """Forget a game and everything counted for it."""
+    with db.lock:
+        for t in ("play_log", "play_log_profile", "profile_data", "sessions"):
+            db.c.execute(f"DELETE FROM {t} WHERE game_id=?", (gid,))
+        db.delete(gid)
+
+
+def can_erase(g: dict) -> bool:
+    """Only a removed game that a rescan wouldn't just add again."""
+    return bool(removed_info(g)) and (g.get("source") == "manual" or (not g.get("installed") and g.get("source") not in ("steam", "heroic")))
 
 
 # info background jobs fill in that the library grid doesn't show (only a game's own page does)

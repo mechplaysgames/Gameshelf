@@ -156,8 +156,8 @@ def recomp_base() -> Path:
 def find_recomps(db: "DB") -> list[dict]:
     allg = db.all()
     roms = [g for g in allg if g["source"] == "rom"]
-    have_repos = {str(json.loads(g.get("extra") or "{}").get("gh_repo") or guess_repo(Path(g.get("path") or "").name) or "").lower() for g in allg}
-    have_names = " ".join(re.sub(r"[^a-z0-9]", "", Path(g.get("path") or "").name.lower()) for g in allg if g["source"] in ("folder", "manual"))
+    have_repos = {str(json.loads(g.get("extra") or "{}").get("gh_repo") or guess_repo(Path(g.get("path") or "").name) or "").lower() for g in allg if g.get("installed")}
+    have_names = " ".join(re.sub(r"[^a-z0-9]", "", Path(g.get("path") or "").name.lower()) for g in allg if g.get("installed") and g["source"] in ("folder", "manual"))
     cache = _jload(CACHE_DIR / "recomp_releases.json", {}) or {}
     out = []
     for repo, name, plays, pid in RECOMP_CATALOG:

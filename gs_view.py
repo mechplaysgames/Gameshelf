@@ -10,6 +10,7 @@ import urllib.request
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from gs_db import (can_erase, removed_info)
 from gs_util import (alt_titles, is_port, norm)
 from gs_online import (game_features, is_mature)
 from gs_installs import (guess_repo)
@@ -150,6 +151,7 @@ def public(g: dict, full=False) -> dict:
     out["features_manual"] = _ex.get("features_manual") or {}
     out["mature"] = is_mature(g, _ex)
     out["auto_hidden"] = bool(_ex.get("auto_hidden"))
+    out["removed"] = (removed_info(g, _ex) or {}).get("time") or 0      # taken out of the library, stats kept
     out["port"] = is_port(g)                                    # couch mode: the recomps shelf
     out["kids_ok"], out["kids_hidden"] = bool(_ex.get("kids_ok")), bool(_ex.get("kids_hidden"))
     out["ps2_widescreen"] = _ex.get("ps2_widescreen") or "default"
@@ -180,6 +182,7 @@ def public(g: dict, full=False) -> dict:
         extra = json.loads(g.get("extra") or "{}")
         out.update({k: g.get(k) for k in ("description", "developer", "publisher", "path", "steam_appid", "locked")})
         out["launch"] = json.loads(g.get("launch") or "{}")
+        out["can_erase"] = can_erase(g)
         out["candidates"] = extra.get("candidates", [])
         out["args"] = extra.get("args", "")
         out["prefix"] = extra.get("prefix", "")

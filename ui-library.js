@@ -12,7 +12,8 @@ function renderSide() {
   const nav = (kind, val, label, n) =>
     `<div class="nav ${S.view.kind === kind && S.view.val === val ? "on" : ""}" role="button" tabindex="0" onclick="setView(${esc(JSON.stringify({ kind, val, label }))})"><span>${esc(label)}</span><small>${n}</small></div>`;
   const off = S.games.filter((g) => !g.installed && !g.hidden).length,
-    hid = S.games.filter((g) => g.hidden).length;
+    hid = S.games.filter((g) => g.hidden && !g.removed).length,
+    rem = S.games.filter((g) => g.removed).length;
   $("#side").innerHTML = `<h4>Library</h4>${nav("page", "home", "🏠 Home", "")}${nav(
     "all",
     undefined,
@@ -97,7 +98,7 @@ function renderSide() {
    <h4>Platforms</h4>${by("platform")
      .map(([k, n]) => nav("platform", k, k, n))
      .join("")}
-   <h4>Filters</h4>${off ? nav("uninstalled", undefined, "Not installed", off) : ""}${hid ? nav("hidden", undefined, "Hidden", hid) : ""}
+   <h4>Filters</h4>${off ? nav("uninstalled", undefined, "Not installed", off) : ""}${hid ? nav("hidden", undefined, "Hidden", hid) : ""}${rem ? nav("removed", undefined, "Removed", rem) : ""}
    <label class="toggle"><input type="checkbox" ${S.showOff ? "checked" : ""} onchange="toggleOff(this.checked)"> Show games that aren't installed</label>
    <label class="toggle"><input type="checkbox" ${S.hideBeaten ? "checked" : ""} onchange="toggleBeaten(this.checked)"> Hide beaten games</label>`;
   foldSide();
@@ -253,7 +254,7 @@ function cardHtml(g) {
    <div class="poster">${poster(g)}<div class="badges"><span></span><span style="display:flex;gap:4px">${g.protondb && PDB[g.protondb] && g.protondb !== "pending" ? `<span class="chip pdb pdb-${g.protondb}" title="ProtonDB: ${PDB[g.protondb]}">${PDB[g.protondb]}</span>` : ""}${g.status === "beaten" ? '<span class="chip beat" title="Beaten">✔</span>' : ""}${g.favorite ? '<span class="chip star">★</span>' : ""}${achDone(g) ? '<span class="chip" title="Every achievement unlocked">🏆</span>' : ""}</span></div>
    ${g.versions > 1 && g.primary ? `<span class="vbadge">${g.versions} versions</span>` : ""}${g.update_available ? '<span class="ubadge">UPDATE</span>' : ""}
    ${g.installed ? `<button class="play-mini" title="Play" aria-label="Play ${esc(g.title)}" onclick="event.stopPropagation();play(${jsq(g.id)})">▶</button>` : ""}</div>
-   <div class="cname">${esc(g.title)}</div><div class="csub cfoot"><span>${g.installed ? (g.last_played ? ago(g.last_played) : esc(g.platform)) : "Not installed"}</span><span class="cstore" title="${esc(g.store)}">${esc(g.store)}</span></div></div>`;
+   <div class="cname">${esc(g.title)}</div><div class="csub cfoot"><span>${g.removed ? (hoursOf(g) ? fmtTime(hoursOf(g)) + " played" : "Never played") : g.installed ? (g.last_played ? ago(g.last_played) : esc(g.platform)) : "Not installed"}</span><span class="cstore" title="${esc(g.store)}">${esc(g.store)}</span></div></div>`;
 }
 const LCOLS = [["name", "Name"], ["platform", "Platform", "opt"], [null, "Store", "opt"], ["status", "Status", "opt"], ["playtime", "Played", "num opt"], ["recent", "Last played", "num"], ["size", "Size", "num opt"]];
 function listHead() {
@@ -358,6 +359,7 @@ function openCtx(id, x, y, from) {
     edit: () => openGame(id).then((ok) => ok && openEdit()),
     sel: () => pickCard(from),
     hide: () => quick(ids, { hidden: g.hidden ? 0 : 1 }, g.hidden ? "Unhidden" : "Hidden"),
+    remove: () => quick(ids, { removed: g.removed ? 0 : 1 }, g.removed ? "Back in your library" : REMOVED_MSG),
   };
   const b = (k, l) => `<button role="menuitem" data-k="${k}">${l}</button>`;
   const m = document.createElement("div");
@@ -366,7 +368,7 @@ function openCtx(id, x, y, from) {
   m.innerHTML = `<div class="t">${many ? `${ids.length} games` : esc(g.title)}</div>
    ${many ? "" : b("play", g.installed ? "▶ Play" : "⬇ Install") + b("open", "Open its page")}${b("fav", g.favorite ? "☆ Remove from favorites" : "★ Add to favorites")}
    <hr><div class="st">${[...STATUSES, ["", "No status"]].map(([k, l]) => `<button role="menuitem" data-s="${k}" class="${!many && (g.status || "") === k ? "on" : ""}">${l}</button>`).join("")}</div><hr>
-   ${b("coll", "＋ Add to collection…")}${many ? "" : b("cover", "🖼 Change cover") + (kids ? "" : b("edit", "✎ Edit…"))}${S.view.kind === "page" || kids || S.sel ? "" : b("sel", "☑ Select")}${kids ? "" : b("hide", g.hidden ? "👁 Unhide" : "🚫 Hide")}`;
+   ${b("coll", "＋ Add to collection…")}${many ? "" : b("cover", "🖼 Change cover") + (kids ? "" : b("edit", "✎ Edit…"))}${S.view.kind === "page" || kids || S.sel ? "" : b("sel", "☑ Select")}${kids ? "" : (g.removed ? "" : b("hide", g.hidden ? "👁 Unhide" : "🚫 Hide")) + b("remove", g.removed ? "↩ Put back in library" : REMOVE_LABEL)}`;
   m.onclick = (e) => {
     const t = e.target.closest("button");
     if (!t) return;
@@ -403,6 +405,10 @@ async function quick(ids, change, msg) {
   }
 }
 
+/* out of the library, but its play time and status still count in Play stats and Year in review */
+const REMOVE_LABEL = "➖ Remove, keep stats";
+const REMOVED_MSG = "Removed. Its play time and stats are kept";
+
 /* ---------- select several games ---------- */
 function cardClick(e, el) {
   if (S.view.kind !== "page" && (S.sel || e.ctrlKey || e.metaKey)) return pickCard(el, e.shiftKey);
@@ -437,7 +443,8 @@ function markPicked() {
      <select class="btn sm" aria-label="Set status" onchange="bulk({status:this.value==='none'?'':this.value},this)"><option value="" selected disabled>Set status…</option>${STATUSES.map(([k, l]) => `<option value="${k}">${l}</option>`).join("")}<option value="none">No status</option></select>
      <input class="in" aria-label="Add to collection" list="bulkcolls" placeholder="+ Add to collection" onkeydown="if(event.key==='Enter'&&this.value.trim())bulk({collection:this.value.trim()},this)"><datalist id="bulkcolls">${[...new Set(S.games.flatMap((x) => x.collections || []))].map((c) => `<option value="${esc(c)}">`).join("")}</datalist>
      <button class="btn sm" onclick="bulk({favorite:1},this)">★ Favorite</button>
-     <button class="btn sm" onclick="bulk({hidden:${S.view.kind === "hidden" ? 0 : 1}},this)">${S.view.kind === "hidden" ? "Unhide" : "Hide"}</button>
+     ${S.view.kind === "removed" ? "" : `<button class="btn sm" onclick="bulk({hidden:${S.view.kind === "hidden" ? 0 : 1}},this)">${S.view.kind === "hidden" ? "Unhide" : "Hide"}</button>`}
+     <button class="btn sm" title="${S.view.kind === "removed" ? "" : "Out of your library. Play time and stats are kept, and no files are deleted"}" onclick="bulk({removed:${S.view.kind === "removed" ? 0 : 1}},this)">${S.view.kind === "removed" ? "↩ Put back" : "Remove, keep stats"}</button>
      <button class="btn sm" onclick="bulk({refresh:1},this)">↻ Refresh info</button>
      <button class="btn sm ghost" onclick="document.querySelectorAll('#grid .card').forEach((c)=>S.sel.add(c.dataset.id));markPicked()">Select all</button>
      <button class="btn sm primary" onclick="stopSelect()">Done</button>`;
@@ -464,7 +471,7 @@ async function bulk(change, el) {
     const r = await api("/api/games/bulk", { ids, ...change });
     toast(`${r.changed} game${r.changed === 1 ? "" : "s"} changed`, 0, undo);
     if (el.tagName === "INPUT" || el.tagName === "SELECT") el.value = "";
-    if ("hidden" in change) S.sel.clear();
+    if ("hidden" in change || "removed" in change) S.sel.clear();
     await load();
     markPicked();
   } catch (e) {

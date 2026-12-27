@@ -618,6 +618,51 @@ class Browser(unittest.TestCase):
         self.js(f"void openGame({json.dumps(g['id'])})")
         self.pg.wait_for_selector("text=Not on this PC")
 
+    def test_remove_a_game_and_keep_its_stats(self):
+        self.seed()
+        self.open()
+        stats = lambda: self.js("api('/api/stats')")             # noqa: E731
+        was = stats()
+        gid = lambda i: f"manual:{i}"                            # noqa: E731
+        shown = lambda i: self.js(f"[...document.querySelectorAll('#grid .card')].some((c) => c.dataset.id === '{gid(i)}')")     # noqa: E731
+        self.game(7)                                             # beaten, played
+        self.pg.click("#morebtn")
+        self.pg.click("text=Remove, keep stats")
+        self.until(lambda: not self.js("$('#detail').classList.contains('show')") and not shown(7), "it's out of the library")
+        self.assertEqual(self.asked, [])                         # nothing to confirm: there's Undo
+        now = stats()
+        self.assertEqual((now["total_minutes"], now["statuses"]["beaten"]), (was["total_minutes"], was["statuses"]["beaten"]))
+        self.pg.click("#toast button")
+        self.until(lambda: shown(7), "undo")
+        # from the right-click menu, then the Removed list
+        self.pg.click(f'#grid .card[data-id="{gid(7)}"]', button="right")
+        self.pg.click(".ctx >> text=Remove, keep stats")
+        self.until(lambda: not shown(7), "removed again")
+        self.js("setView({kind:'removed',label:'Removed'})")
+        self.until(lambda: shown(7), "it's in the Removed list")
+        self.assertEqual(self.pg.locator("#grid .card").count(), 1)
+        # (a card that isn't drawn yet has no inner text: ui.css skips drawing cards until they're on screen)
+        self.assertRegex(self.pg.text_content("#grid .card .cfoot"), r"^\d.* played")
+        self.game(7)
+        self.pg.wait_for_selector("text=stats kept")
+        self.pg.click("#morebtn")
+        self.pg.click("text=Put back in library")
+        self.until(lambda: not self.db.get(gid(7))["hidden"], "put back")
+        self.until(lambda: self.pg.locator("text=stats kept").count() == 0, "the page knows")
+        # several at once, then one erased for good
+        self.js("setView({kind:'all'})")
+        self.pg.click("#selbtn")
+        for i in (7, 10):
+            self.pg.click(f'#grid .card[data-id="{gid(i)}"]')
+        self.pg.click("#bulk >> text=Remove, keep stats")
+        self.until(lambda: not shown(7) and not shown(10), "both are gone")
+        self.pg.click("#bulk .primary")
+        self.game(10)
+        self.pg.click("#morebtn")
+        self.pg.click("text=Erase its stats too")
+        self.until(lambda: self.db.get(gid(10)) is None, "erased")
+        self.assertIn("can't be undone", self.asked[-1])
+
     def test_get_backups_from_the_cloud(self):
         job, got = {"state": "idle"}, []
         info = lambda: {"connected": True, "provider": "drive", "auto": True, "last": None, "pending": not got, "job": job}   # noqa: E731

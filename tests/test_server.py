@@ -294,6 +294,20 @@ class Server(unittest.TestCase):
         now = next(x for x in self.get("/api/games") if x["id"] == g["id"])
         self.assertEqual({k: now[k] for k in was}, was)
 
+    def test_removing_games_and_undoing_it(self):
+        g = self.get("/api/games")[0]
+        find = lambda: next(x for x in self.get("/api/games") if x["id"] == g["id"])     # noqa: E731
+        self.get("/api/games/bulk", body={"ids": [g["id"]], "removed": 1})
+        self.assertTrue(find()["removed"] and find()["hidden"])
+        with self.assertRaises(urllib.error.HTTPError):            # it's still on this PC
+            self.get("/api/game/delete", body={"id": g["id"]})
+        self.get("/api/games/restore", body={"items": [{"id": g["id"], "status": "", "collections": [], "favorite": 0, "hidden": 0, "removed": 0}]})
+        self.assertFalse(find()["removed"] or find()["hidden"])
+        self.get("/api/games/restore", body={"items": [{"id": g["id"], "status": "", "collections": [], "favorite": 0, "hidden": 1, "removed": 1}]})
+        self.assertTrue(find()["removed"])
+        self.get("/api/game/flag", body={"id": g["id"], "hidden": 0})
+        self.assertFalse(find()["removed"] or find()["hidden"])
+
     def test_look_choices_and_smart_collections_are_kept(self):
         self.get("/api/settings", body={"ui": {"theme": "forest"}})
         self.get("/api/settings", body={"ui": {"motion": "less"}, "smart": [{"id": "s1", "name": "Short", "q": "short"}]})

@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from gs_util import (ACTIVE_PROFILE, HOME, load_config, names_file, notify, report, update_config)
-from gs_db import (set_extra)
+from gs_db import (removed_info, set_extra)
 from gs_steam import (running_cmdlines)
 from gs_view import (grouped, public)
 from gs_online import (is_mature)
@@ -125,9 +125,10 @@ class PlaytimeWatcher(threading.Thread):
 
 # ---------- play stats ----------
 def profile_games(db: "DB") -> list[dict]:
-    """Your visible games with the active profile's own play time, last played and status."""
+    """Your visible games, and the ones you removed but kept the stats of, with the active profile's own play time, last
+    played and status."""
     from gs_profiles import profile_rows  # noqa: PLC0415
-    allg = [g for g in db.all() if not g.get("hidden")]
+    allg = [g for g in db.all() if not g.get("hidden") or removed_info(g)]
     me = ACTIVE_PROFILE[0]
     if me == "main":
         with db.lock:
@@ -164,13 +165,15 @@ def play_stats(db: "DB") -> dict:
             recent[gid] = recent.get(gid, 0) + m
     pick = lambda g: {"id": g["id"], "title": g["title"], "cover": public(g)["cover"], "platform": g["platform"],   # noqa: E731
                       "playtime": g.get("playtime") or 0, "last_played": g.get("last_played") or 0}
+    # a game you removed counts for what you did with it, not as one you still have or plan to play
+    gone = {g["id"] for g in allg if removed_info(g)}
     statuses: dict[str, int] = {}
     for g in allg:
-        if g.get("status"):
+        if g.get("status") and (g["id"] not in gone or g["status"] in ("beaten", "dropped")):
             statuses[g["status"]] = statuses.get(g["status"], 0) + 1
     return {"total_minutes": sum(g["playtime"] for g in played), "games_played": len(played),
-            "games_owned": len({g["title"].lower() for g in allg}),
-            "never_played": sum(1 for g in allg if g.get("installed") and not g.get("playtime") and not g.get("last_played")),
+            "games_owned": len({g["title"].lower() for g in allg if g["id"] not in gone or g.get("playtime")}),
+            "never_played": sum(1 for g in allg if g["id"] not in gone and g.get("installed") and not g.get("playtime") and not g.get("last_played")),
             "top": [pick(g) for g in sorted(played, key=lambda g: -g["playtime"])[:12]],
             "month": sorted(({**pick(names[k]), "minutes": v} for k, v in recent.items()), key=lambda x: -x["minutes"])[:8],
             "by_platform": by("platform")[:10], "by_store": by("store")[:10], "weeks": weeks, "days": days,
@@ -411,7 +414,7 @@ def plan_get(db: "DB") -> dict:
     items, cum = [], 0
     for gid in plan_ids():
         g = db.get(gid)
-        if not g:
+        if not g or removed_info(g):         # (back in the plan if you put it back)
             continue
         ov = overlay_profile(db, [public(g)])
         if not ov:
