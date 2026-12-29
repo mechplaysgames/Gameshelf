@@ -282,8 +282,13 @@ select.btn {
     0 14px 30px #000a,
     0 0 0 2px var(--accent);
 }
-.card.off .poster {
+/* everything on the cover of a game that isn't installed is dimmed, except the beaten mark */
+.card.off .poster > :not(.badges),
+.card.off .poster .chip:not(.beat) {
   filter: grayscale(0.85) brightness(0.55);
+}
+.card.off .poster.fitbg::before {
+  filter: blur(18px) brightness(0.28) saturate(0.2);
 }
 .ph {
   position: absolute;
@@ -1057,10 +1062,25 @@ body.kids .kidshide {
 .pdb-pending {
   color: var(--mute);
 }
+/* the big mark on beaten games' covers */
 .chip.beat {
-  background: var(--ok);
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  background: #2fe07f;
   color: #06210f;
+  font-size: 19px;
+  font-weight: 900;
+  line-height: 1;
   backdrop-filter: none;
+  box-shadow: 0 2px 10px #000c;
+}
+.card.picked .chip.beat {
+  visibility: hidden; /* the "selected" mark goes in the same corner */
 }
 .chip.pdb {
   text-transform: uppercase;
