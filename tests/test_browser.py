@@ -241,6 +241,38 @@ class Browser(unittest.TestCase):
         self.pg.keyboard.press("Control+z")
         self.until(lambda: self.db.get(gid)["hidden"] == 0, "Ctrl+Z brings it back")
 
+    def test_hide_beaten_on_one_shelf(self):
+        for i in range(6):
+            self.db.update(f"manual:{i}", count_play=False, status="beaten" if i < 2 else "", collections=json.dumps(["Optimized"] if i < 4 else ["Other"]), genres="Action")
+        self.db.update("manual:4", count_play=False, status="beaten")
+        self.open()
+        go = lambda kind, val: self.js(f"setView({json.dumps({'kind': kind, 'val': val, 'label': val})})")   # noqa: E731
+        cards = lambda: self.pg.locator("#grid .card").count()   # noqa: E731
+        side = lambda name: self.pg.locator("#side .nav", has_text=name).first.locator("small").text_content()   # noqa: E731
+        go("coll", "Optimized")
+        self.until(lambda: cards() == 4, "every game on the shelf")
+        self.pg.click("#beatenbtn")
+        self.until(lambda: cards() == 2, "the beaten ones are hidden")
+        self.assertEqual((self.pg.text_content("#beatenbtn"), side("Optimized"), side("Other")), ("✔ Show beaten (2)", "2", "2"))
+        self.until(lambda: self.cfg()["ui"]["beaten"] == {"coll:Optimized": True}, "saved")
+        go("coll", "Other")
+        self.until(lambda: cards() == 2, "another shelf still shows its beaten game")
+        self.assertEqual(self.pg.text_content("#beatenbtn"), "✔ Hide beaten")
+        self.pg.reload()
+        self.until(lambda: self.js("!!(S.games && S.settings)"), "loaded again")
+        go("coll", "Optimized")
+        self.until(lambda: cards() == 2, "remembered")
+        self.pg.click("#beatenbtn")
+        self.until(lambda: cards() == 4, "and back")
+        self.js("toggleBeaten(true)")                            # the switch in the sidebar: everywhere, also on shelves it used to skip
+        self.until(lambda: cards() == 2, "hidden everywhere")
+        self.until(lambda: self.cfg()["ui"]["beaten"] == {} and self.cfg()["hide_beaten"] is True, "choices per shelf are cleared")
+        go("genre", "Action")
+        self.until(lambda: self.js("visible().every((g) => g.status !== 'beaten')"), "genres too")
+        go("status", "beaten")
+        self.until(lambda: cards() == 3, "the Beaten shelf keeps them")
+        self.assertFalse(self.pg.is_visible("#beatenbtn"))
+
     def test_select_several(self):
         self.open()
         self.pg.click("#selbtn")

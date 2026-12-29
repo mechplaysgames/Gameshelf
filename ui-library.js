@@ -9,8 +9,11 @@ function renderSide() {
       live.forEach((g) => (m[g[k]] = (m[g[k]] || 0) + 1));
       return Object.entries(m).sort((a, b) => b[1] - a[1]);
     };
+  const own = (S.settings.ui || {}).beaten || {};       // shelves with a choice of their own count their games by it
+  const count = (v, n) =>
+    own[placeKey(v)] === undefined ? n : v.kind === "smart" ? smartGames(smarts().find((c) => c.id === v.val)).filter((g) => g.status !== "beaten" || !beatenHidden(v)).length : inPlace(v).length;
   const nav = (kind, val, label, n) =>
-    `<div class="nav ${S.view.kind === kind && S.view.val === val ? "on" : ""}" role="button" tabindex="0" onclick="setView(${esc(JSON.stringify({ kind, val, label }))})"><span>${esc(label)}</span><small>${n}</small></div>`;
+    `<div class="nav ${S.view.kind === kind && S.view.val === val ? "on" : ""}" role="button" tabindex="0" onclick="setView(${esc(JSON.stringify({ kind, val, label }))})"><span>${esc(label)}</span><small>${count({ kind, val }, n)}</small></div>`;
   const off = S.games.filter((g) => !g.installed && !g.hidden).length,
     hid = S.games.filter((g) => g.hidden && !g.removed).length,
     rem = S.games.filter((g) => g.removed).length;
@@ -196,7 +199,15 @@ function toggleDrawerOff() {
 function toggleBeaten(on) {
   S.hideBeaten = on;
   S.settings.hide_beaten = on;
-  api("/api/settings", { hide_beaten: on });
+  S.settings.ui = { ...(S.settings.ui || {}), beaten: {} };
+  api("/api/settings", { hide_beaten: on, ui: { beaten: {} } });
+  renderSide();
+  renderGrid();
+}
+function toggleBeatenHere() {
+  const beaten = { ...((S.settings.ui || {}).beaten || {}), [placeKey(S.view)]: !beatenHidden(S.view) };
+  S.settings.ui = { ...(S.settings.ui || {}), beaten };
+  api("/api/settings", { ui: { beaten } });
   renderSide();
   renderGrid();
 }
@@ -275,6 +286,12 @@ function renderViewCtl() {
   lb.textContent = list ? "▦ Covers" : "☰ List";
   lb.title = list ? "Show covers" : "Show a list with columns";
   $("#group").value = S.group;
+  const bb = $("#beatenbtn"),
+    beat = canHideBeaten(S.view) ? inPlace(S.view, true).filter((g) => g.status === "beaten").length : 0,
+    off = beatenHidden(S.view);
+  bb.style.display = beat ? "" : "none";
+  bb.textContent = off ? `✔ Show beaten (${beat})` : "✔ Hide beaten";
+  bb.title = off ? "Show the games you've beaten here again" : "Hide the games you've beaten, only here";
   const c = S.view.kind === "smart" && smarts().find((x) => x.id === S.view.val);
   $("#smartctl").innerHTML = c
     ? `<button class="btn sm ghost" title="Finds: ${esc(c.q)}" onclick="editSmart('${esc(c.id)}')">✎ Rename</button> <button class="btn sm ghost" onclick="editSmart('${esc(c.id)}','remove')">Remove</button>`

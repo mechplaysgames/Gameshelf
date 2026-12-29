@@ -125,11 +125,31 @@ const STATUSES = [
   ["beaten", "✔ Beaten"],
   ["dropped", "✕ Dropped"],
 ];
+/* Beaten games can be hidden on one shelf, with the button at the top of it, or everywhere, with the switch in the sidebar.
+   A shelf's own choice wins; using the switch in the sidebar clears them all. */
+const placeKey = (v) => v.kind + ":" + (v.val ?? "");
+const canHideBeaten = (v) => !["page", "status", "removed", "hidden"].includes(v.kind) && !(v.kind === "shelf" && v.val === "done100");
+function beatenHidden(v) {
+  if (S._allBeaten || !canHideBeaten(v)) return false;
+  const own = (((S.settings && S.settings.ui) || {}).beaten || {})[placeKey(v)];
+  return own === undefined ? S.hideBeaten : !!own;
+}
+/* the games of a place without the search box; all: also the beaten ones hidden there */
+function inPlace(v, all) {
+  const was = [S.view, S._qp, S._allBeaten];
+  [S.view, S._qp, S._allBeaten] = [v, null, all];
+  try {
+    return S.games.filter(inView);
+  } finally {
+    [S.view, S._qp, S._allBeaten] = was;
+  }
+}
 function inView(g) {
   const v = S.view;
   if (v.kind === "removed") return !!g.removed;
   if (v.kind === "hidden") return !!g.hidden && !g.removed;
   if (g.hidden) return false;
+  if (g.status === "beaten" && beatenHidden(v) && !(S._qp && S._qp.filters.some((f) => f.label === "Beaten"))) return false; // searching "beaten" still finds them
   if (v.kind === "smart") return !!S._smart && S._smart.has(g.id);
   if (!g.primary && !["store", "platform", "uninstalled"].includes(v.kind)) return false;
   const day = 86400,
@@ -155,7 +175,6 @@ function inView(g) {
       .includes(v.val);
   if (v.kind === "decade") return g.year && Math.floor(g.year / 10) * 10 === v.val;
   if (v.kind === "status") return g.status === v.val;
-  if (S.hideBeaten && g.status === "beaten" && !(S._qp && S._qp.filters.some((f) => f.label === "Beaten"))) return false; // searching "beaten" still finds them
   if (v.kind === "coll") return (g.collections || []).includes(v.val);
   if (!g.installed && !S.showOff && v.kind !== "uninstalled") return false;
   if (v.kind === "fav") return !!g.favorite;
